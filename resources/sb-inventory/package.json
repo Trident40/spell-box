@@ -1,6 +1,6 @@
 {
   "name": "sb-inventory",
-  "version": "0.2.30",
+  "version": "0.2.31",
   "private": true,
   "description": "Spell-Box inventory: the satchel screen, for using, giving and destroying items.",
   "license": "MIT",

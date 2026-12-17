@@ -1,6 +1,6 @@
 {
   "name": "sb-login",
-  "version": "0.2.30",
+  "version": "0.2.31",
   "private": true,
   "description": "Spell-Box login: the full-screen sign-in, registration and PIN screen shown before character select.",
   "license": "MIT",

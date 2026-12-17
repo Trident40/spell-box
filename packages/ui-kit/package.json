@@ -1,6 +1,6 @@
 {
   "name": "@spellbox/ui-kit",
-  "version": "0.2.30",
+  "version": "0.2.31",
   "private": true,
   "description": "The shared Spell-Box look: theme, fonts, house crests and a few DOM helpers. Bundled into each UI page.",
   "license": "MIT",

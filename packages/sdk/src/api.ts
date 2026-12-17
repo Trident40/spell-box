@@ -157,6 +157,12 @@ export interface SpellBoxEvents {
   'billboards:placed': [board: BillboardInfo, by: number];
   /** sb-billboards: a board was taken down. */
   'billboards:removed': [id: string, by: number];
+  /** sb-shops: a customer paid at the counter. `total` is what they paid, in Knuts. */
+  'shop:purchased': [player: SpellBoxPlayer, shopId: string, lines: { item: string; count: number; price: number }[], total: number];
+  /** sb-shops: a player sold something to a shop's "we buy" list. */
+  'shop:sold': [player: SpellBoxPlayer, shopId: string, item: string, count: number, total: number];
+  /** sb-shops: a deed shop changed hands (bought, handed on, sold back, or staff set it). Citizen ids, null for the Ministry. */
+  'shop:deedChanged': [shopId: string, owner: string | null, previous: string | null];
   /** sb-admin: staff did something (kicked, banned, healed, set the weather...). The same line the staff log shows. */
   'admin:action': [activity: AdminActivity];
   /** sb-admin: a player sent a report with /report. */
@@ -910,4 +916,69 @@ export interface SpellBoxAdminApi {
   history(accountId: string): Promise<AdminRecord[]>;
   /** Restart the server in this many minutes (players get warned). */
   restart(minutes: number, reason?: string): Promise<AdminResult>;
+}
+
+/* =====================================================================================
+ * sb-shops (server)
+ * ===================================================================================== */
+
+/** Ministry-stocked (never runs out, the coin leaves the economy), run by a job, or bought with a deed. */
+export type ShopKind = 'ministry' | 'trade' | 'deed';
+
+/** One line on a shop's shelves. `count` null never runs out; `price` 0 is in the back room, not for sale. Knuts. */
+export interface ShopListing { item: string; count: number | null; price: number }
+/** One line on a shop's "we buy" list. `wanted` null takes any amount. Knuts. */
+export interface ShopWant { item: string; price: number; wanted: number | null }
+
+/** A shop as `getShops()` hands it out: a plain copy, changing it does nothing. */
+export interface ShopInfo {
+  id: string;
+  label: string;
+  kind: ShopKind;
+  /** Trade shops: the job that runs it. */
+  job: string | null;
+  /** Deed shops: what the deed costs, in Knuts. */
+  deedPrice: number;
+  spot: { area: string; x: number; y: number; z: number };
+  reach: number;
+  /** Written into config/shops.json (so it can't be moved or taken down in game). */
+  fromConfig: boolean;
+  /** Deed shops: the Proprietor, or null while it's for sale. */
+  owner: { citizenId: string; name: string } | null;
+  staff: { citizenId: string; name: string; grade: number }[];
+  closed: boolean;
+  /** Knuts in the till. Always 0 in Ministry shops. */
+  till: number;
+  stock: ShopListing[];
+  buys: ShopWant[];
+}
+
+/** Return a reason to stop the sale (shown to the customer), or nothing to let it through. */
+export type ShopBuyCheck = (player: SpellBoxPlayer, shop: ShopInfo, item: string, count: number) => string | void | Promise<string | void>;
+/** Return the price (Knuts, each) this customer pays. Runs in the order they were added. */
+export type ShopPriceModifier = (player: SpellBoxPlayer, shop: ShopInfo, item: string, price: number) => number | Promise<number>;
+
+/** What `getShops()` returns: the `shops` export of sb-shops. Amounts in Knuts. */
+export interface SpellBoxShopsApi {
+  list(): ShopInfo[];
+  get(id: string): ShopInfo | undefined;
+  /**
+   * Where the player stands in this shop: -1 nobody, 0 Shop Assistant, 1 Shopkeeper, 2 Manager,
+   * 3 Proprietor (or the job's boss, in a trade shop).
+   */
+  rankOf(player: SpellBoxPlayer, id: string): number;
+  /** Opens the counter on their screen, wherever they are. `tab`: shelves, sell, stock, till, staff, deed. */
+  open(player: SpellBoxPlayer, id: string, tab?: string): Promise<Result>;
+  /** Puts things on the shelves (a crafting bench filling its shop). A new line needs a price. False if it can't. */
+  addStock(id: string, item: string, count: number, price?: number): boolean;
+  /** Takes up to `count` off the shelves and says how many it took. They're gone, not handed to anyone. */
+  removeStock(id: string, item: string, count: number): number;
+  /** 0 takes it off sale (it stays in the back). */
+  setPrice(id: string, item: string, price: number): boolean;
+  /** Pays into (or with a negative amount, takes from) a shop's till. False if there isn't enough in it. */
+  payTill(id: string, amount: number, reason: string): boolean;
+  /** Lets another resource stop a sale: age checks, Auror-only goods, a curfew. */
+  canBuy(check: ShopBuyCheck): void;
+  /** Changes what a customer pays: discounts, haggling, a house's favourite shop. */
+  priceModifier(modifier: ShopPriceModifier): void;
 }

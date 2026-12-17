@@ -1,6 +1,6 @@
 {
   "name": "sb-core",
-  "version": "0.2.30",
+  "version": "0.2.31",
   "private": true,
   "description": "Spell-Box core: accounts, characters, money, items, jobs data, permissions, the database, the error reporter and the API every other Spell-Box resource builds on.",
   "license": "MIT",
