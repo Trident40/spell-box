@@ -1,15 +1,47 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Place, Places } from './config.js';
+import type { GameLocation } from './hogwarts.js';
 
 /** Where a player stands, as the game reports it. Positions are in centimetres. */
 export interface Spot { x: number; y: number; z: number; yaw?: number; region?: string }
+
+/** Slack around a room's box, in centimetres, so standing in the doorway or on a desk still counts. */
+const VOLUME_SLACK = 150;
+
+/** Is a spot inside a turned box (centre, half-size, yaw in degrees)? */
+export function inVolume(v: NonNullable<Place['volume']>, at: Spot, slack = VOLUME_SLACK): boolean {
+  const dx = at.x - v.center.x, dy = at.y - v.center.y, dz = at.z - v.center.z;
+  const a = (-v.yaw * Math.PI) / 180;
+  const lx = dx * Math.cos(a) - dy * Math.sin(a);
+  const ly = dx * Math.sin(a) + dy * Math.cos(a);
+  return Math.abs(lx) <= v.extent.x + slack && Math.abs(ly) <= v.extent.y + slack && Math.abs(dz) <= v.extent.z + slack;
+}
+
+/**
+ * Fills in places that nobody has set from the shipped defaults (the game's own rooms), and adds
+ * any default place the file doesn't have yet. Places staff have set are left alone. Returns the ids
+ * it filled, so a server that booted before the game data shipped picks it up without a reset.
+ */
+export function fillFromDefaults(places: Places, defaults: Places): string[] {
+  const filled: string[] = [];
+  for (const [id, d] of Object.entries(defaults)) {
+    const p = places[id];
+    if (!d.position) { if (!p) places[id] = structuredClone(d); continue; }
+    if (!p) { places[id] = structuredClone(d); filled.push(id); continue; }
+    if (!p.position && !p.region && !p.volume) {
+      places[id] = { ...structuredClone(d), label: p.label, radius: p.radius };
+      filled.push(id);
+    }
+  }
+  return filled;
+}
 
 /**
  * Classrooms and the other places the school day sends students to, from config/places.json.
  * Staff fill them in standing in the room (/place set), and the file is written back for them.
  */
-export function createPlaces(resourceDir: string | null, initial: Places) {
+export function createPlaces(resourceDir: string | null, initial: Places, defaults: Places = {}) {
   const places: Places = structuredClone(initial);
   const file = resourceDir ? path.join(resourceDir, 'config', 'places.json') : null;
 
@@ -26,11 +58,12 @@ export function createPlaces(resourceDir: string | null, initial: Places) {
     known: (id: string) => !!places[id]?.position,
     label: (id: string) => places[id]?.label ?? id,
 
-    /** Is this spot inside the place: within its radius, or in the game's own room of that name. */
+    /** Is this spot inside the place: in the game's own room of that name, in its box, or within its radius. */
     inside(id: string, at: Spot | null): boolean {
       const p = places[id];
       if (!p || !at) return false;
       if (p.region && at.region && p.region.toLowerCase() === at.region.toLowerCase()) return true;
+      if (p.volume) return inVolume(p.volume, at);
       if (!p.position) return false;
       return Math.hypot(at.x - p.position.x, at.y - p.position.y, at.z - p.position.z) <= p.radius * 100;
     },
@@ -59,10 +92,26 @@ export function createPlaces(resourceDir: string | null, initial: Places) {
       return places[id]!;
     },
 
+    /** Points a place at one of the game's own rooms (see hogwarts.ts). */
+    use(id: string, gameId: string, g: GameLocation, label?: string) {
+      const old = places[id];
+      places[id] = {
+        label: label ?? old?.label ?? id,
+        position: { ...g.position },
+        radius: old?.radius ?? 12,
+        region: gameId,
+        volume: structuredClone(g.volume),
+      };
+      save();
+      return places[id]!;
+    },
+
+    /** Forgets what staff set. Places the game knows go back to the game's own room; the rest are unset. */
     clear(id: string) {
       const p = places[id];
       if (!p) return false;
-      places[id] = { label: p.label, position: null, radius: p.radius, region: '' };
+      const d = defaults[id];
+      places[id] = d?.position ? { ...structuredClone(d), label: p.label } : { label: p.label, position: null, radius: p.radius, region: '' };
       save();
       return true;
     },

@@ -1,6 +1,6 @@
 {
   "name": "sb-admin",
-  "version": "0.2.28",
+  "version": "0.2.29",
   "private": true,
   "description": "Spell-Box admin: the staff menu (F7), a web panel, bans, warns, reports, spectating, noclip and the commands underneath.",
   "license": "MIT",

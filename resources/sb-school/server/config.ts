@@ -196,6 +196,11 @@ export const placesSchema = z.record(z.string(), z.object({
   radius: z.number().min(1).max(500).default(12),
   /** The game's own name for the room (like HOG_Class_Potions). Being in it counts too. */
   region: z.string().default(''),
+  /**
+   * The room's own shape, from the game: a box (centre and half-size in centimetres, turned `yaw`
+   * degrees). When it's there, being inside the box is what counts, and `radius` is ignored.
+   */
+  volume: z.object({ center: spot, extent: spot, yaw: z.number().default(0) }).strict().optional(),
 }).strict());
 export type Places = z.infer<typeof placesSchema>;
 export type Place = Places[string];

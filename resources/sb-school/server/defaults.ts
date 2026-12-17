@@ -1,3 +1,5 @@
+import { HOGWARTS_LOCATIONS } from './hogwarts.js';
+
 /** Shipped defaults, written to config/*.json on first boot. Server owners edit those files, not this one. */
 
 export const defaultSchool = {
@@ -109,28 +111,33 @@ export const defaultSubjects = {
 };
 
 /**
- * Where everything is. Positions start empty: a member of staff stands in each room and types
- * /place set <id> (or pastes a /getloc line into this file).
+ * Where everything is. Classrooms and common rooms come from the game's own location data, so routes,
+ * attendance and curfew work out of the box. The Great Hall and the Library aren't in that data yet:
+ * a member of staff stands in each and types /place set <id> (or pastes a /getloc line in here).
  */
-const place = (label: string, radius = 12) => ({ label, position: null, radius, region: '' });
+const place = (label: string, radius = 12, game?: string) => {
+  const g = game ? HOGWARTS_LOCATIONS[game] : undefined;
+  if (!g) return { label, position: null, radius, region: '' };
+  return { label, position: { ...g.position }, radius, region: game!, volume: structuredClone(g.volume) };
+};
 export const defaultPlaces = {
-  charms: place('the Charms Classroom'),
-  defence: place('the Defence Against the Dark Arts Classroom'),
-  transfiguration: place('the Transfiguration Classroom'),
-  potions: place('the Potions Classroom'),
-  herbology: place('Greenhouse Three'),
-  history_of_magic: place('the History of Magic Classroom'),
-  flying: place('the Quidditch pitch', 60),
-  astronomy: place('the Astronomy Tower', 20),
-  care_of_magical_creatures: place('the paddock by the forest', 30),
-  arithmancy: place('the Arithmancy Classroom'),
-  divination: place('the Divination Classroom'),
+  charms: place('the Charms Classroom', 12, 'HOG_Class_Charms'),
+  defence: place('the Defence Against the Dark Arts Classroom', 12, 'HOG_Class_DADA'),
+  transfiguration: place('the Transfiguration Classroom', 12, 'HOG_Class_Transfiguration'),
+  potions: place('the Potions Classroom', 12, 'HOG_Class_Potions'),
+  herbology: place('Greenhouse Three', 12, 'HOG_Class_Herbology'),
+  history_of_magic: place('the History of Magic Classroom', 12, 'HOG_Class_HistoryofMagic'),
+  flying: place('the Quidditch pitch', 60, 'HOG_Class_Flying'),
+  astronomy: place('the Astronomy Tower', 20, 'HOG_Class_Astronomy'),
+  care_of_magical_creatures: place('the paddock by the forest', 30, 'HOG_Class_Beasts'),
+  arithmancy: place('the Arithmancy Classroom', 12, 'HOG_Class_Arithmancy'),
+  divination: place('the Divination Classroom', 12, 'HOG_Class_Divination'),
   great_hall: place('the Great Hall', 30),
   library: place('the Library', 25),
-  common_gryffindor: place('the Gryffindor common room', 15),
-  common_hufflepuff: place('the Hufflepuff common room', 15),
-  common_ravenclaw: place('the Ravenclaw common room', 15),
-  common_slytherin: place('the Slytherin common room', 15),
+  common_gryffindor: place('the Gryffindor common room', 15, 'HOG_Gryffindor_CommonRoom'),
+  common_hufflepuff: place('the Hufflepuff common room', 15, 'HOG_Hufflepuff_CommonRoom'),
+  common_ravenclaw: place('the Ravenclaw common room', 15, 'HOG_Ravenclaw_CommonRoom'),
+  common_slytherin: place('the Slytherin common room', 15, 'HOG_Slytherin_CommonRoom'),
 };
 
 /** Place ids that aren't classrooms. */
