@@ -19,7 +19,7 @@ The finished look is sent with the new character and saved by sb-core (see its R
 
 ### The scene
 
-While someone picks or makes a character they're taken somewhere nice to stand: by default a spot out in the open world with a good view, at golden hour. (Set `position` to `null` and it uses the first Floo Flame on the `floo` list that the game knows instead.) Once they pick a character they go straight back to where they were.
+While someone picks or makes a character they're taken somewhere nice to stand: by default a spot out in the open world with a good view, at golden hour. (Set `position` to `null` and it uses the first Floo Flame on the `floo` list that the game knows instead.) Once they pick a character they go where they chose to wake up (see below).
 
 Want your own spot? Walk there with any character and type `/creatorspot` (needs the `admin.creator` permission, admins have it). It saves the exact place and the way you're facing to `config/creator.json`. Everything else lives in the `scene` block of that file: `enabled`, `position`, `yaw`, the `floo` list it tries, and the `hour` and `minute` players see.
 
@@ -37,6 +37,48 @@ The mirror sits in the middle of the screen and the camera frames the character 
 
 The rules (slots, name checks, the house, saving) all live in sb-core and sb-school. This resource just shows the screen and passes picks along, so it's a nice one to rewrite if you want a different look.
 
+## Waking up
+
+After picking a character, players choose where they wake up. The choices are:
+
+- **Where you left off.** Spell-Box remembers where each character was in the open world (it notes their spot every few seconds and writes it down every minute and when they leave). Dungeons and other maps aren't remembered, so someone who logs off inside one wakes up where they last were outside.
+- **Your common room**, for students who have been Sorted.
+- **Any spot you set up**: a Floo Flame by its name, or an exact place. Out of the box that's Hogsmeade for everyone and the Great Hall for students.
+
+If there's only one choice the screen is skipped, and someone held in a cell or Azkaban (sb-auror) skips it too, because they go back to their cell. A Floo spot only shows when the player's game can find that Floo Flame on its map. `/play <slot>` in chat wakes them where they left off, and `/play <slot> <where>` picks another spot by its id (`last`, `common_room`, or one of yours that isn't a Floo).
+
+### Setting up spots
+
+Walk to the spot and type `/spawnspot add <id> <name>`, for example `/spawnspot add leaky_cauldron The Leaky Cauldron`. It saves the place and the way you're facing to `config/spawns.json`. `/spawnspot list` shows them and `/spawnspot remove <id>` takes one away. You need the `admin.spawns` permission (admins have it).
+
+The rest lives in `config/spawns.json`:
+
+| Field | Means |
+| --- | --- |
+| `enabled` | Show the "where will you wake up?" step. Off: everyone wakes up where they left off |
+| `lastLocation` | Remember where characters were and offer it |
+| `commonRooms` | Offer students their own common room |
+| `commonRoomSpots` | Where each house's common room spawn is (`x`, `y`, `z`, `yaw`), from the game's own room data |
+| `spots` | Your spots, in the order they show (see below) |
+| `sampleSeconds` | How often to note where people are (default 10) |
+| `saveSeconds` | How often to write it down (default 60) |
+
+Each spot in `spots`:
+
+| Field | Means |
+| --- | --- |
+| `id` | Short name: lowercase letters, numbers and `_` |
+| `label` | What players see |
+| `icon` | A glyph from the ui-kit, such as `home`, `tower`, `pin`, `door`, `globe` |
+| `position` | An exact place `{ "x", "y", "z" }` (wins over `floo`), or `null` |
+| `yaw` | Which way they face there |
+| `floo` | A Floo Flame by its map name (part of it is enough) or its id |
+| `for` | `everyone`, `students` or `graduates` |
+| `jobs` | Only these jobs (names from jobs.json), for example `["auror"]`. Empty: anyone |
+| `permission` | Only accounts with this permission, or `null` |
+
+Last locations are kept in their own table, `sb_character_spawns`, one row per character.
+
 ## Commands
 
 All of these work before you've picked a character.
@@ -45,8 +87,9 @@ All of these work before you've picked a character.
 | --- | --- |
 | `/characters` | List your characters (and open the screen) |
 | `/newchar <first> <last> [male\|female] [mature] [house]` | Make a character |
-| `/play <slot>` | Play a character |
+| `/play <slot> [where]` | Play a character, optionally waking up somewhere else (`last`, `common_room` or a spot id) |
 | `/deletechar <slot> confirm` | Delete one, for good |
 | `/logout` | Back to character select |
 | `/creatorspot` | (admins) Use where you stand as the character screen scene |
+| `/spawnspot add <id> <name>` / `remove <id>` / `list` | (admins) Set up the spots players can wake up at |
 | `/sbcheck` | Says in chat what is holding your jump, sprint, dodge or controls, and which screen (if any) has the mouse and keyboard (for bug reports) |

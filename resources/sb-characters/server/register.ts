@@ -15,6 +15,7 @@ const citizenId = (input: unknown): string => {
 import fs from 'node:fs';
 import { locales } from '../locales/index.js';
 import path from 'node:path';
+import { createSpawns, type Place, type Spawns, type SpawnsOptions } from './spawns.js';
 
 interface Frame { dist: number; height: number; pitch: number; fov: number; shift: number }
 interface Spot { x: number; y: number; z: number }
@@ -39,6 +40,8 @@ export interface SceneWorld {
   floo(source: number, id: string): boolean;
   /** Back to their spawn point (getSpawn, else World.spawn). */
   home(source: number): void;
+  /** Stand them on a remembered spot, loading the open world first if they're on another map. Left out: teleport. */
+  place?(source: number, at: Place): void;
 }
 
 /**
@@ -106,7 +109,7 @@ const creatorSchema: ConfigSchema<CreatorConfig> = {
   },
 };
 
-export function register(sb: SpellBoxServerApi, options: { resourceDir?: string; config?: unknown; world?: SceneWorld } = {}): void {
+export function register(sb: SpellBoxServerApi, options: { resourceDir?: string; config?: unknown; world?: SceneWorld; spawns?: unknown; every?: SpawnsOptions['every']; now?: () => number } = {}): { spawns: Spawns } {
   sb.i18n.register('sb-characters', locales);
   const log = sb.logger('sb-characters');
   const creator: CreatorConfig = options.config !== undefined
@@ -142,8 +145,27 @@ export function register(sb: SpellBoxServerApi, options: { resourceDir?: string;
       else world.home(source);
     } catch (e) { log.warn(`could not bring ${source} back from the scene: ${(e as Error).message}`); }
   };
-  sb.on('player:loaded', (player) => fromScene(player.source));
-  sb.on('account:disconnected', (source) => { returnTo.delete(source); });
+  /* ---- waking up: where they chose, where they left off, or back from the scene ---- */
+
+  const spawns = createSpawns(sb, {
+    ...(options.resourceDir ? { resourceDir: options.resourceDir } : {}),
+    ...(options.spawns !== undefined ? { config: options.spawns } : {}),
+    ...(options.every ? { every: options.every } : {}),
+    ...(options.now ? { now: options.now } : {}),
+    ...(world ? { world: {
+      where: (s) => world.where(s),
+      place: (s, at) => (world.place ? world.place(s, at) : world.teleport(s, at, at.yaw)),
+      floo: (s, id) => world.floo(s, id),
+    } } : {}),
+  });
+
+  sb.on('player:loaded', (player) => {
+    const { source, citizenId } = player;
+    spawns.arrive(source, citizenId)
+      .then((moved) => { if (moved) returnTo.delete(source); else fromScene(source); })
+      .catch(() => fromScene(source));
+  });
+  sb.on('account:disconnected', (source) => { returnTo.delete(source); spawns.forget(source); });
 
   sb.callbacks.registerPreLogin('sb-characters:scene', (source, input) => {
     const id = (input as { id?: unknown })?.id;
@@ -195,7 +217,17 @@ export function register(sb: SpellBoxServerApi, options: { resourceDir?: string;
     if (r.ok) await showSelect(source);
     return r;
   }, { perSecond: 1 });
-  sb.callbacks.registerPreLogin('sb-characters:select', (source, input) => sb.characters.select(source, citizenId(input)), { perSecond: 1 });
+  // The wake-up choices for one character, asked for when they hit play.
+  sb.callbacks.registerPreLogin('sb-characters:spawns', (source, input) => spawns.choices(source, citizenId(input)), { perSecond: 2 });
+  // Input: the citizen id, or { citizenId, spawn: { id, flooId? } } once they've picked where to wake up.
+  sb.callbacks.registerPreLogin('sb-characters:select', async (source, input) => {
+    const pick = input && typeof input === 'object' ? input as { citizenId?: unknown; spawn?: unknown } : { citizenId: input };
+    const id = citizenId(pick.citizenId);
+    if (!(await spawns.choose(source, id, pick.spawn))) return { ok: false, reason: t(source, 'characters.spawn.gone') };
+    const r = await sb.characters.select(source, id);
+    if (!r.ok) spawns.forget(source);
+    return r;
+  }, { perSecond: 1 });
   sb.callbacks.registerPreLogin('sb-characters:delete', async (source, input) => {
     const ok = await sb.characters.remove(source, citizenId(input));
     if (ok) await showSelect(source);
@@ -234,7 +266,16 @@ export function register(sb: SpellBoxServerApi, options: { resourceDir?: string;
   sb.commands.register('play', { help: 'characters.help.play', preLogin: true }, async (_p, args, source) => {
     const pick = (await sb.characters.list(source)).find((c) => String(c.slot) === args[0] || c.citizenId === args[0]);
     if (!pick) return say(source, t(source, 'characters.chat.noSlotSee'));
+    // /play 1 common_room: wake up somewhere else than where they left off.
+    if (args[1]) {
+      const { options: list } = await spawns.choices(source, pick.citizenId);
+      const want = args[1].toLowerCase();
+      const where = list.find((o) => o.id === want && !o.floo);
+      if (!where) return say(source, t(source, 'characters.chat.spawnHelp', { list: list.filter((o) => !o.floo).map((o) => o.id).join(', ') || '-' }));
+      await spawns.choose(source, pick.citizenId, { id: where.id });
+    }
     const r = await sb.characters.select(source, pick.citizenId);
+    if (!r.ok) spawns.forget(source);
     if (!r.ok) return say(source, r.reason);
     const d = sb.getPlayer(source)!.data;
     if (d.stage === 'student') {
@@ -269,9 +310,12 @@ export function register(sb: SpellBoxServerApi, options: { resourceDir?: string;
   });
 
   sb.commands.register('logout', { help: 'characters.help.logout' }, async (_p, _a, source) => {
+    spawns.remember(source);
     await sb.characters.logout(source);
     await showSelect(source);
   });
+
+  return { spawns };
 }
 
 function loadConfigValue(value: unknown): CreatorConfig {
