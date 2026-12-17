@@ -26,5 +26,18 @@
   "admin.report.sent": "Je melding is bij het team aangekomen ({ref}). Bedankt!",
   "admin.report.saved": "Er is nu niemand van het team online, maar je melding is opgeslagen ({ref}) en ze zien hem later.",
   "admin.report.cooldown": "Wacht een minuutje voor je nog een melding stuurt.",
-  "admin.report.closed": "Het team heeft je melding {ref} gesloten: {note}"
+  "admin.report.closed": "Het team heeft je melding {ref} gesloten: {note}",
+  "admin.edit.name": "Een stafmedewerker heeft je naam veranderd. Je heet nu {name}.",
+  "admin.edit.details": "Een stafmedewerker heeft de gegevens van je personage bijgewerkt.",
+  "admin.edit.charselect": "Een stafmedewerker heeft je teruggestuurd naar de personagekeuze. Je personage is opgeslagen.",
+  "admin.edit.year": "Een stafmedewerker heeft je naar jaar {year} gezet.",
+  "admin.edit.record": "Een stafmedewerker heeft je schoolrapport bijgewerkt.",
+  "admin.edit.house": "Een stafmedewerker heeft je naar {house} verplaatst.",
+  "admin.edit.unsorted": "Een stafmedewerker heeft je uit je afdeling gehaald. Je wordt opnieuw ingedeeld.",
+  "admin.edit.graduate": "Een stafmedewerker heeft je als afgestudeerd gemarkeerd. Welkom in het leven na Zweinstein!",
+  "admin.edit.student": "Een stafmedewerker heeft je teruggestuurd naar Zweinstein, jaar {year}.",
+  "admin.edit.pointsReason": "een beslissing van de staf",
+  "admin.edit.level": "Een stafmedewerker heeft je niveau op {level} gezet.",
+  "admin.edit.job": "Een stafmedewerker heeft je {job} gemaakt.",
+  "admin.edit.jobRemoved": "Een stafmedewerker heeft je baan afgenomen. Je bent nu {job}."
 }

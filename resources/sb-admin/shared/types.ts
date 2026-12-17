@@ -18,7 +18,7 @@ export interface PlayerRow {
 export interface ActionRecord {
   id: number;
   ref: string;
-  kind: 'ban' | 'warn' | 'kick' | 'note';
+  kind: 'ban' | 'warn' | 'kick' | 'note' | 'edit';
   accountId: string | null;
   targetName: string;
   citizenId: string | null;
@@ -68,15 +68,45 @@ export interface AccountProfile {
 export interface Details {
   live: PlayerRow | null;
   connection: { ping: number; connectedAt: string; discord: string; steam: string; epic: string; arcaneId: string; ip: string; hardwareId: string } | null;
-  character: {
-    name: string; citizenId: string; stage: string; house: string; year: number | null;
-    job: { label: string; gradeLabel: string; onDuty: boolean } | null; money: Record<string, string>; birthdate: string; nationality: string;
-  } | null;
+  character: CharacterDetails | null;
   account: AccountProfile | null;
   roles: string[];
   history: ActionRecord[];
   ban: ActionRecord | null;
   spot: { area: string; x: number; y: number; z: number; yaw: number } | null;
+}
+
+/** A character in play, as the player card shows it (and staff can edit it). */
+export interface CharacterDetails {
+  name: string; firstName: string; lastName: string; citizenId: string;
+  stage: string; house: string; year: number | null;
+  birthdate: string; nationality: string; gender: string;
+  job: { name: string; label: string; grade: number; gradeLabel: string; onDuty: boolean; isBoss: boolean } | null;
+  gang: { name: string; label: string; grade: number; gradeLabel: string } | null;
+  money: Record<string, string>;
+  school: { owls: Record<string, string>; newts: Record<string, string>; housePoints: number; roles: string[]; enrolled: string[]; graduatedAt: string | null };
+  /** Null when the server doesn't run sb-leveling. */
+  level: { level: number; xp: number; title: string; maxLevel: number } | null;
+  /** Null when the server doesn't run sb-spells. */
+  spells: string[] | null;
+}
+
+/** Jobs and groups with their grades, for the pickers. */
+export interface Ranked { name: string; label: string; grades: { grade: number; label: string }[] }
+
+/** What the pickers on the player card are filled from. */
+export interface Lists {
+  items: { name: string; label: string }[];
+  jobs: Ranked[];
+  gangs: Ranked[];
+  subjects: { id: string; label: string }[];
+  /** Spells the school's lessons teach (any other spell name can be typed). */
+  spells: string[];
+  schoolRoles: string[];
+  defaultJob: string;
+  defaultGang: string;
+  /** Which optional resources the server runs. */
+  features: { school: boolean; spells: boolean; leveling: boolean };
 }
 
 export interface SearchRow { spellboxId: string; username: string | null; lastLogin: string | null; characters: string[]; online: boolean }
@@ -96,13 +126,11 @@ export interface Backend {
 }
 
 /** What the screens know about the person using them and the server's lists. */
-export interface Context {
+export interface Context extends Lists {
   backend: Backend;
   perms: Set<string>;
   durations: string[];
   weather: string[];
-  items: { name: string; label: string }[];
-  jobs: { name: string; label: string; grades: { grade: number; label: string }[] }[];
   /** Your own source in game, to hide actions on yourself. */
   self?: number;
 }

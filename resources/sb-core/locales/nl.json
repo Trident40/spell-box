@@ -63,6 +63,7 @@
   "core.accounts.kickWrong": "Te veel foute wachtwoorden.",
   "core.accounts.kickUnlinked": "Je Spell-Box-account is door de staf ontkoppeld. Kom opnieuw binnen en log in met je wachtwoord.",
   "core.characters.nameRules": "Namen moeten {min} tot {max} letters hebben (spaties, koppeltekens en apostroffen mogen).",
+  "core.characters.badDetails": "Die geboortedatum, nationaliteit of aanspreekvorm klopt niet. Een datum ziet er zo uit: 1880-09-01.",
   "core.characters.full": "Je hebt al {count, plural, one {# personage} other {# personages}}.",
   "core.characters.notYours": "Dat personage staat niet op jouw account.",
   "core.characters.inPlay": "Dat personage wordt al gespeeld.",

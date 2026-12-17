@@ -63,6 +63,7 @@
   "core.accounts.kickWrong": "รหัสผ่านผิดหลายครั้งเกินไป",
   "core.accounts.kickUnlinked": "บัญชี Spell-Box ของคุณถูกทีมงานยกเลิกการเชื่อมโยง เข้ามาใหม่แล้วเข้าสู่ระบบด้วยรหัสผ่าน",
   "core.characters.nameRules": "ชื่อต้องมี {min} ถึง {max} ตัวอักษร (เว้นวรรค ขีด และอะพอสทรอฟีใช้ได้)",
+  "core.characters.badDetails": "วันเกิด สัญชาติ หรือคำเรียกนั้นดูไม่ถูกต้อง วันเกิดเขียนแบบนี้: 1880-09-01",
   "core.characters.full": "คุณมีตัวละครแล้ว {count, plural, other {# ตัว}}",
   "core.characters.notYours": "ตัวละครนั้นไม่ได้อยู่ในบัญชีของคุณ",
   "core.characters.inPlay": "ตัวละครนั้นกำลังเล่นอยู่แล้ว",

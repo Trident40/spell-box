@@ -1,6 +1,6 @@
 {
   "name": "spell-box",
-  "version": "0.2.28",
+  "version": "0.2.30",
   "private": true,
   "description": "Spell-Box: an RP framework for ArcaneMP (Hogwarts Legacy), delivered as a server resource.",
   "license": "MIT",

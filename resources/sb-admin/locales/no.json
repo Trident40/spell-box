@@ -26,5 +26,18 @@
   "admin.report.sent": "Rapporten din har kommet frem til staben ({ref}). Takk!",
   "admin.report.saved": "Ingen i staben er pålogget nå, men rapporten din er lagret ({ref}), og de får se den.",
   "admin.report.cooldown": "Vent et minutt før du sender en ny rapport.",
-  "admin.report.closed": "Staben lukket rapporten din {ref}: {note}"
+  "admin.report.closed": "Staben lukket rapporten din {ref}: {note}",
+  "admin.edit.name": "En fra staben endret navnet ditt. Du heter nå {name}.",
+  "admin.edit.details": "En fra staben oppdaterte opplysningene om karakteren din.",
+  "admin.edit.charselect": "En fra staben sendte deg tilbake til karaktervalget. Karakteren din ble lagret.",
+  "admin.edit.year": "En fra staben flyttet deg til år {year}.",
+  "admin.edit.record": "En fra staben oppdaterte skolevitnemålet ditt.",
+  "admin.edit.house": "En fra staben flyttet deg til {house}.",
+  "admin.edit.unsorted": "En fra staben tok deg ut av huset ditt. Du blir sortert på nytt.",
+  "admin.edit.graduate": "En fra staben har markert deg som uteksaminert. Velkommen til livet etter Galtvort!",
+  "admin.edit.student": "En fra staben sendte deg tilbake til Galtvort, år {year}.",
+  "admin.edit.pointsReason": "en avgjørelse fra staben",
+  "admin.edit.level": "En fra staben satte nivået ditt til {level}.",
+  "admin.edit.job": "En fra staben gjorde deg til {job}.",
+  "admin.edit.jobRemoved": "En fra staben tok fra deg jobben. Du er nå {job}."
 }

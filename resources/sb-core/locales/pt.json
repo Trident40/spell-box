@@ -63,6 +63,7 @@
   "core.accounts.kickWrong": "Senhas erradas demais.",
   "core.accounts.kickUnlinked": "Sua conta Spell-Box foi desvinculada pela equipe. Entre de novo e use sua senha.",
   "core.characters.nameRules": "Nomes precisam de {min} a {max} letras (espaços, hífens e apóstrofos são permitidos).",
+  "core.characters.badDetails": "Essa data de nascimento, nacionalidade ou pronome não parece certa. As datas são assim: 1880-09-01.",
   "core.characters.full": "Você já tem {count, plural, one {# personagem} other {# personagens}}.",
   "core.characters.notYours": "Esse personagem não é da sua conta.",
   "core.characters.inPlay": "Esse personagem já está em jogo.",

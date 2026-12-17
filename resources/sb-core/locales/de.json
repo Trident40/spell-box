@@ -63,6 +63,7 @@
   "core.accounts.kickWrong": "Zu viele falsche Passwörter.",
   "core.accounts.kickUnlinked": "Dein Spell-Box-Konto wurde vom Serverteam getrennt. Verbinde dich neu und melde dich mit deinem Passwort an.",
   "core.characters.nameRules": "Namen brauchen {min} bis {max} Buchstaben (Leerzeichen, Bindestriche und Apostrophe sind erlaubt).",
+  "core.characters.badDetails": "Geburtsdatum, Nationalität oder Anrede stimmen nicht. Ein Geburtsdatum sieht so aus: 1880-09-01.",
   "core.characters.full": "Du hast schon {count, plural, one {# Charakter} other {# Charaktere}}.",
   "core.characters.notYours": "Dieser Charakter gehört nicht zu deinem Konto.",
   "core.characters.inPlay": "Dieser Charakter ist schon im Spiel.",
