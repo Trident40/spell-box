@@ -263,6 +263,15 @@ getJobs()?.apply(player, 'three_broomsticks');
 
 If your resource can't work without one, list it in `resourceDependencies` as well.
 
+`getShops()` is handy for anything that makes or sells things. A brewing station can put what it brews straight on a shop's shelves, and you can stop sales or change prices:
+
+```ts
+import { coins, getShops } from '@spellbox/sdk';
+
+getShops()?.addStock('pippins', 'edurus_potion', 3, coins(2));
+getShops()?.canBuy((player, shop, item) => (item === 'firewhisky' && player.data.stage !== 'graduate' ? 'Not until you leave Hogwarts.' : undefined));
+```
+
 ### Putting things on the 3rd eye
 
 The nicest way to let players use your stuff in the world is usually the 3rd eye: they hold Left Alt, look at your shopkeeper or your cauldron, and your options are right there.

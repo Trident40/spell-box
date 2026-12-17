@@ -304,6 +304,28 @@ importers:
         specifier: 5.9.3
         version: 5.9.3
 
+  resources/sb-shops:
+    dependencies:
+      '@spellbox/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+    devDependencies:
+      '@hogwartsmp/types':
+        specifier: 1.18.2
+        version: 1.18.2
+      '@spellbox/ui-kit':
+        specifier: workspace:*
+        version: link:../../packages/ui-kit
+      '@types/node':
+        specifier: 22.20.8
+        version: 22.20.8
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+
   resources/sb-spells:
     dependencies:
       '@spellbox/sdk':

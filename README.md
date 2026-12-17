@@ -40,6 +40,7 @@ Spell-Box is split up into pieces. There's a core that holds the important stuff
 | [`sb-spells`](resources/sb-spells) | Which spells each character knows, and playing the game's spell lessons. |
 | [`sb-jobs`](resources/sb-jobs) | Duty and wages, the Ministry job board, and bosses running their workplace. |
 | [`sb-gringotts`](resources/sb-gringotts) | The bank: deposits, withdrawals, transfers between vaults, statements. |
+| [`sb-shops`](resources/sb-shops) | Shops: Ministry-stocked counters, trade shops run by a job, and deed shops players buy, staff and keep the till of. Buying, selling to the shop, a ledger and the Ministry's levy. |
 | [`sb-inventory`](resources/sb-inventory) | The satchel (I): items, clothes you wear, a hotbar, trunks, chests and the ground. Item pictures by [hogwarts-icons](https://github.com/denizwp/hogwarts-icons) by denizwp. |
 | [`sb-leveling`](resources/sb-leveling) | One level per character, 1 to 100, earned by time actually spent playing (AFK doesn't count), with a proper level-up moment and `/level`. |
 | [`sb-billboards`](resources/sb-billboards) | Signs, posters, notices and live boards anywhere in the world, put up by staff with a ghost outline you aim like building. Designs, your own pictures by link (GIFs too), images and web pages. |

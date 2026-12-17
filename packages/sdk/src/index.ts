@@ -9,7 +9,7 @@ export { createManagedView, type ManagedView, type ManagedViewOptions } from './
 export { createDatabase, type SpellBoxDatabase, type SqlBridge } from './database.js';
 
 import type {
-  SpellBoxAdminApi, SpellBoxClientApi, SpellBoxGringottsApi, SpellBoxJobsApi, SpellBoxLevelingApi, SpellBoxBillboardsApi, SpellBoxSchoolApi, SpellBoxServerApi, SpellBoxSpellsApi, SpellBoxThirdEyeApi, SpellBoxUiApi,
+  SpellBoxAdminApi, SpellBoxClientApi, SpellBoxGringottsApi, SpellBoxJobsApi, SpellBoxLevelingApi, SpellBoxBillboardsApi, SpellBoxSchoolApi, SpellBoxServerApi, SpellBoxShopsApi, SpellBoxSpellsApi, SpellBoxThirdEyeApi, SpellBoxUiApi,
 } from './api.js';
 import { createDatabase } from './database.js';
 
@@ -30,6 +30,7 @@ export const RESOURCES = {
   leveling: 'sb-leveling',
   billboards: 'sb-billboards',
   thirdEye: 'sb-3rdeye',
+  shops: 'sb-shops',
 } as const;
 
 function required<T>(resource: string, name: string): T {
@@ -134,6 +135,11 @@ export function getAdmin(): SpellBoxAdminApi | undefined {
 /** sb-billboards on the server, or undefined when the server doesn't run it. */
 export function getBillboards(): SpellBoxBillboardsApi | undefined {
   return optional(RESOURCES.billboards, 'billboards');
+}
+
+/** sb-shops on the server, or undefined when the server doesn't run it. */
+export function getShops(): SpellBoxShopsApi | undefined {
+  return optional(RESOURCES.shops, 'shops');
 }
 
 /**
