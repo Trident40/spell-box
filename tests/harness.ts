@@ -13,6 +13,7 @@ import { register as registerInventory } from '../resources/sb-inventory/server/
 import { register as registerLeveling, type Leveling, type LevelingWorld } from '../resources/sb-leveling/server/register.js';
 import { register as registerBillboards, type Billboards, type BillboardWorld } from '../resources/sb-billboards/server/register.js';
 import { register as registerEye, type ThirdEye, type EyeWorld } from '../resources/sb-3rdeye/server/register.js';
+import { register as registerAuror, type Auror, type AurorWorld } from '../resources/sb-auror/server/register.js';
 import { register as registerShops, type Shops, type ShopsWorld } from '../resources/sb-shops/server/register.js';
 import { FakeHost, flush, type FakePlayer } from './fake-host.js';
 import { acrossResources } from './boundary.js';
@@ -34,7 +35,7 @@ async function database() {
   return { driver: 'mysql', mysql: { host, port: Number(port), user, password, database: name } };
 }
 
-export type ResourceName = 'sb-characters' | 'sb-school' | 'sb-spells' | 'sb-jobs' | 'sb-admin' | 'sb-gringotts' | 'sb-inventory' | 'sb-leveling' | 'sb-3rdeye' | 'sb-billboards' | 'sb-shops';
+export type ResourceName = 'sb-characters' | 'sb-school' | 'sb-spells' | 'sb-jobs' | 'sb-admin' | 'sb-gringotts' | 'sb-inventory' | 'sb-leveling' | 'sb-3rdeye' | 'sb-billboards' | 'sb-auror' | 'sb-shops';
 export const ALL: ResourceName[] = ['sb-characters', 'sb-school', 'sb-spells', 'sb-jobs', 'sb-admin', 'sb-gringotts', 'sb-inventory', 'sb-leveling', 'sb-3rdeye'];
 
 export interface World {
@@ -47,6 +48,7 @@ export interface World {
   leveling?: Leveling;
   billboards?: Billboards;
   eye?: ThirdEye;
+  auror?: Auror;
   shops?: Shops;
   admin?: AdminHandle;
   /** Debounced saves waiting to run. */
@@ -57,7 +59,7 @@ export interface World {
 }
 
 /** Boots sb-core on a fake host plus whichever resources you ask for, like a server would. */
-export async function boot(options: { core?: Record<string, unknown>; school?: Record<string, unknown>; places?: Record<string, unknown>; world?: import('../resources/sb-school/server/register.js').SchoolWorld; spells?: Record<string, unknown>; gringotts?: Record<string, unknown>; inventory?: Record<string, unknown>; game?: import('../resources/sb-inventory/server/register.js').InventoryGame; leveling?: Record<string, unknown>; levelingWorld?: LevelingWorld; eye?: Record<string, unknown>; eyeWorld?: EyeWorld; billboards?: Record<string, unknown>; billboardWorld?: BillboardWorld; shops?: Record<string, unknown>; shopsWorld?: ShopsWorld; admin?: Record<string, unknown>; adminWorld?: AdminWorld; houseCup?: () => Record<string, number>; characters?: Parameters<typeof registerCharacters>[1]; resources?: ResourceName[]; now?: () => Date; clock?: () => number; logSink?: (line: string) => void } = {}): Promise<World> {
+export async function boot(options: { core?: Record<string, unknown>; school?: Record<string, unknown>; places?: Record<string, unknown>; world?: import('../resources/sb-school/server/register.js').SchoolWorld; spells?: Record<string, unknown>; gringotts?: Record<string, unknown>; inventory?: Record<string, unknown>; game?: import('../resources/sb-inventory/server/register.js').InventoryGame; leveling?: Record<string, unknown>; levelingWorld?: LevelingWorld; eye?: Record<string, unknown>; eyeWorld?: EyeWorld; billboards?: Record<string, unknown>; billboardWorld?: BillboardWorld; admin?: Record<string, unknown>; adminWorld?: AdminWorld; shops?: Record<string, unknown>; shopsWorld?: ShopsWorld; auror?: Record<string, unknown>; aurorWorld?: AurorWorld; random?: () => number; houseCup?: () => Record<string, number>; characters?: Parameters<typeof registerCharacters>[1]; resources?: ResourceName[]; now?: () => Date; clock?: () => number; logSink?: (line: string) => void } = {}): Promise<World> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spellbox-'));
   const resourceDir = (name: string) => { const d = path.join(dir, name); fs.mkdirSync(d, { recursive: true }); return d; };
   const host = new FakeHost(resourceDir('sb-core'));
@@ -114,6 +116,10 @@ export async function boot(options: { core?: Record<string, unknown>; school?: R
         const eyeWorld: EyeWorld = options.eyeWorld ?? { find: (type, id) => (type === 'player' && host.getPlayer(id) ? { id, position: { x: 0, y: 0, z: 0 } } : null), position: () => ({ x: 0, y: 0, z: 0 }), areaId: () => null };
         world.eye = registerEye(remote, { resourceDir: resourceDir(r), config: options.eye ?? {}, world: eyeWorld });
         exports[r] = { eye: world.eye.api };
+      }
+      if (r === 'sb-auror') {
+        world.auror = await registerAuror(remote, { config: options.auror ?? {}, settleMs: 0, ...(options.aurorWorld ? { world: options.aurorWorld } : {}), ...(options.clock ? { clock: options.clock } : {}), ...(options.random ? { random: options.random } : {}) });
+        exports[r] = { auror: world.auror.api };
       }
       if (r === 'sb-shops') {
         world.shops = await registerShops(remote, {

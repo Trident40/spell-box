@@ -174,5 +174,6 @@
   "core.item.gloves_fingerless": "Guanti neri senza dita",
   "core.item.spectacles_round": "Occhiali rotondi con montatura d'argento",
   "core.item.spectacles_halfmoon": "Occhiali a mezzaluna con montatura d'oro",
-  "core.item.goggles_quidditch": "Occhialoni da Quidditch"
+  "core.item.goggles_quidditch": "Occhialoni da Quidditch",
+  "inventory.restrained": "Hai le mani legate. Non puoi farlo finché non ti liberano."
 }

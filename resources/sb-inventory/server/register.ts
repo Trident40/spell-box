@@ -479,6 +479,7 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
   };
 
   const give = (p: SpellBoxPlayer, slot: number, count: number, to: SpellBoxPlayer): Result => {
+    if (p.metadata.get('restrained') === true) return fail(p.t('inventory.restrained'));
     const s = p.items.at(slot);
     if (!s || s.count < count) return fail(p.t('inventory.notThatMany'));
     if (to.citizenId === p.citizenId) return fail(p.t('inventory.giveSelf'));
@@ -526,40 +527,44 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
   /* ---------------- what the screen calls; every reply carries the fresh view ---------------- */
 
   const answer = async (p: SpellBoxPlayer, r: Result) => ({ ...r, view: await view(p) });
+  /** Tied up by an Auror (sb-auror sets `restrained`): they can look in the satchel but not touch it. */
+  const tied = (p: SpellBoxPlayer): Result | null => (p.metadata.get('restrained') === true ? fail(p.t('inventory.restrained')) : null);
 
   sb.callbacks.register('sb-inventory:open', (p) => view(p), { perSecond: 3 });
   sb.callbacks.register('sb-inventory:side', async (p, key: string | undefined) => {
     if (key) sides.set(p.source, key);
     return answer(p, OK);
   }, { validate: sideKey, perSecond: 4 });
-  sb.callbacks.register('sb-inventory:move', async (p, i: { from: Loc; to: Loc; count?: number; side?: string }) => answer(p, await move(p, i.from, i.to, i.count, i.side)), {
+  sb.callbacks.register('sb-inventory:move', async (p, i: { from: Loc; to: Loc; count?: number; side?: string }) => answer(p, tied(p) ?? await move(p, i.from, i.to, i.count, i.side)), {
     validate: (v) => { const o = v as Record<string, unknown> | null; return { from: loc(o?.from), to: loc(o?.to), count: optCount(o?.count), side: sideKey(o?.side) }; },
     perSecond: 8,
   });
-  sb.callbacks.register('sb-inventory:quick', async (p, i: { from: Loc; side?: string }) => answer(p, await quick(p, i.from, i.side)), {
+  sb.callbacks.register('sb-inventory:quick', async (p, i: { from: Loc; side?: string }) => answer(p, tied(p) ?? await quick(p, i.from, i.side)), {
     validate: (v) => { const o = v as Record<string, unknown> | null; return { from: loc(o?.from), side: sideKey(o?.side) }; },
     perSecond: 8,
   });
-  sb.callbacks.register('sb-inventory:use', async (p, slot: number) => answer(p, await use(p, slot)), { validate: (v) => int(v, 1, 200, 'slot'), perSecond: 4 });
-  sb.callbacks.register('sb-inventory:unequip', async (p, slot: GearSlot) => answer(p, unequip(p, slot, { box: satchelOf(p), satchel: true })), { validate: gearSlot, perSecond: 4 });
+  sb.callbacks.register('sb-inventory:use', async (p, slot: number) => answer(p, tied(p) ?? await use(p, slot)), { validate: (v) => int(v, 1, 200, 'slot'), perSecond: 4 });
+  sb.callbacks.register('sb-inventory:unequip', async (p, slot: GearSlot) => answer(p, tied(p) ?? unequip(p, slot, { box: satchelOf(p), satchel: true })), { validate: gearSlot, perSecond: 4 });
   sb.callbacks.register('sb-inventory:hotbar', async (p, n: number) => {
     const it = p.items.at(n);
+    const bound = tied(p);
+    if (bound) return bound;
     if (!it) return { ok: false, reason: p.t('inventory.hotbarEmpty', { n }) };
     const r = await use(p, n);
     return r.ok ? { ok: true, label: itemLabel(p, it.name) } : r;
   }, { validate: (v) => int(v, 1, config.hotbar, 'hotbar slot'), perSecond: 4 });
   sb.callbacks.register('sb-inventory:give', async (p, input: { slot: number; count: number; to: number }) => {
     const to = sb.findPlayer(input.to);
-    return answer(p, to ? give(p, input.slot, input.count, to) : fail(p.t('inventory.nobody')));
+    return answer(p, tied(p) ?? (to ? give(p, input.slot, input.count, to) : fail(p.t('inventory.nobody'))));
   }, {
     validate: (i) => { const o = i as Record<string, unknown> | null; return { slot: int(o?.slot, 1, 200, 'slot'), count: countOf(o?.count), to: countOf(o?.to) }; },
     perSecond: 2,
   });
-  sb.callbacks.register('sb-inventory:drop', async (p, i: { from: Loc; count?: number }) => answer(p, await drop(p, i.from, i.count)), {
+  sb.callbacks.register('sb-inventory:drop', async (p, i: { from: Loc; count?: number }) => answer(p, tied(p) ?? await drop(p, i.from, i.count)), {
     validate: (v) => { const o = v as Record<string, unknown> | null; return { from: loc(o?.from), count: optCount(o?.count) }; },
     perSecond: 4,
   });
-  sb.callbacks.register('sb-inventory:destroy', async (p, input: { slot: number; count: number }) => answer(p, destroy(p, input.slot, input.count)), {
+  sb.callbacks.register('sb-inventory:destroy', async (p, input: { slot: number; count: number }) => answer(p, tied(p) ?? destroy(p, input.slot, input.count)), {
     validate: (i) => { const o = i as Record<string, unknown> | null; return { slot: int(o?.slot, 1, 200, 'slot'), count: countOf(o?.count) }; },
     perSecond: 2,
   });

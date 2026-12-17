@@ -174,5 +174,6 @@
   "core.item.gloves_fingerless": "Svarte fingerløse hansker",
   "core.item.spectacles_round": "Runde briller med sølvinnfatning",
   "core.item.spectacles_halfmoon": "Halvmånebriller med gullinnfatning",
-  "core.item.goggles_quidditch": "Rumpeldunkbriller"
+  "core.item.goggles_quidditch": "Rumpeldunkbriller",
+  "inventory.restrained": "Hendene dine er bundet. Det kan du ikke før du blir sluppet fri."
 }

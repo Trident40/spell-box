@@ -174,5 +174,6 @@
   "core.item.gloves_fingerless": "Fekete ujjatlan kesztyű",
   "core.item.spectacles_round": "Ezüstkeretes kerek szemüveg",
   "core.item.spectacles_halfmoon": "Aranykeretes félhold szemüveg",
-  "core.item.goggles_quidditch": "Kviddicsszemüveg"
+  "core.item.goggles_quidditch": "Kviddicsszemüveg",
+  "inventory.restrained": "Meg vannak kötözve a kezeid. Ezt csak szabadon engedés után teheted."
 }

@@ -117,6 +117,8 @@ export interface Admin {
   /** Details for the player window: live info, account, characters, history. */
   details(query: { source?: number; accountId?: string }): Promise<unknown>;
   activity(limit?: number): Activity[];
+  /** Adds a line to the activity feed for something done outside sb-admin (sb-auror's arrests). */
+  record(actor: Actor, action: string, target: string | null, detail: string): void;
   onActivity(fn: (a: Activity) => void): () => void;
   isFrozen(source: number): boolean;
   /** For the menu: what a spectator is watching. */
@@ -817,6 +819,7 @@ export function createAdmin(sb: SpellBoxServerApi, store: AdminStore, config: Ad
     isFrozen: (s) => frozen.has(s),
     spectating: (s) => spectators.get(s)?.target,
     activity: (limit = 100) => feed.slice(0, limit).map((a) => ({ ...a })),
+    record: (actor, action, target, detail) => record(actor, clean(action, 32), target === null ? null : clean(target, 80), clean(detail, 300)),
     onActivity: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
     async run(actor, name, input) {
       const a = actions[name];

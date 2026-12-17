@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Spell-Box Auror Office</title>
+  <link rel="stylesheet" href="fonts/fonts.css" />
+  <link rel="stylesheet" href="theme.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- The Auror Office: case files, the wanted list, records and custody. Drawn by app.ts. -->
+  <div id="office" hidden>
+    <div class="veil"></div>
+    <section class="desk frame">
+      <aside class="rail">
+        <div class="crest"></div>
+        <div class="dept" data-i18n="auror.ui.dept">Department of Magical Law Enforcement</div>
+        <h1 data-i18n="auror.ui.office">Auror Office</h1>
+        <div class="me"></div>
+        <nav class="tabs"></nav>
+        <button class="btn btn-ghost backup" type="button"></button>
+      </aside>
+      <main class="page"></main>
+      <button class="close" type="button" aria-label="Close" data-i18n-aria-label="auror.ui.close">×</button>
+    </section>
+    <div class="toasts"></div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -174,5 +174,6 @@
   "core.item.gloves_fingerless": "Siyah parmaksız eldiven",
   "core.item.spectacles_round": "Gümüş çerçeveli yuvarlak gözlük",
   "core.item.spectacles_halfmoon": "Altın çerçeveli yarım ay gözlük",
-  "core.item.goggles_quidditch": "Quidditch gözlüğü"
+  "core.item.goggles_quidditch": "Quidditch gözlüğü",
+  "inventory.restrained": "Ellerin bağlı. Serbest bırakılana kadar bunu yapamazsın."
 }

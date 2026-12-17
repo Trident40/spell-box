@@ -174,5 +174,6 @@
   "core.item.gloves_fingerless": "Czarne rękawiczki bez palców",
   "core.item.spectacles_round": "Okrągłe okulary w srebrnych oprawkach",
   "core.item.spectacles_halfmoon": "Okulary połówki w złotych oprawkach",
-  "core.item.goggles_quidditch": "Gogle do quidditcha"
+  "core.item.goggles_quidditch": "Gogle do quidditcha",
+  "inventory.restrained": "Masz związane ręce. Nie możesz tego zrobić, dopóki cię nie uwolnią."
 }

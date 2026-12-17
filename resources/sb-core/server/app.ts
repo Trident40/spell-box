@@ -16,7 +16,7 @@ import { Permissions } from './kernel/permissions.js';
 import { RateLimiter } from './kernel/ratelimit.js';
 import { Accounts } from './core/accounts.js';
 import { registerBuiltinCommands } from './core/builtin-commands.js';
-import { buildDefinitions, validateDefinitions } from './core/definitions.js';
+import { buildDefinitions, validateDefinitions, ensureBosses } from './core/definitions.js';
 import type { Player } from './core/player.js';
 import { Players } from './core/players.js';
 import { CharacterRepository } from './core/repository.js';
@@ -100,6 +100,8 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
   });
   const problems = validateDefinitions(defs, config.jobs.default, config.jobs.defaultGang);
   if (problems.length) throw new Error(`config problems:\n  - ${problems.join('\n  - ')}`);
+  const bossed = ensureBosses(defs, config.jobs.default, config.jobs.defaultGang);
+  if (bossed.length) log.info(`gave the boss menu to the top grade of: ${bossed.join(', ')} (every workplace needs someone in charge)`);
 
   const db = await openDatabase(config.database, gameHost.resourceDir, log.child('db'));
   await migrate(db, 'core', coreMigrations(config.database.driver), log.child('db'));

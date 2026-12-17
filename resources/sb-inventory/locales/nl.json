@@ -174,5 +174,6 @@
   "core.item.gloves_fingerless": "Zwarte vingerloze handschoenen",
   "core.item.spectacles_round": "Ronde bril met zilveren rand",
   "core.item.spectacles_halfmoon": "Halvemaanbril met gouden rand",
-  "core.item.goggles_quidditch": "Zwerkbalbril"
+  "core.item.goggles_quidditch": "Zwerkbalbril",
+  "inventory.restrained": "Je handen zijn vastgebonden. Dat kan pas als je wordt vrijgelaten."
 }

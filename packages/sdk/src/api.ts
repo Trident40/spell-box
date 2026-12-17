@@ -167,6 +167,20 @@ export interface SpellBoxEvents {
   'admin:action': [activity: AdminActivity];
   /** sb-admin: a player sent a report with /report. */
   'admin:report': [report: AdminReport];
+  /** sb-auror: Incarcerous landed. `by` is the officer, or null when a resource did it. */
+  'auror:restrained': [target: SpellBoxPlayer, by: SpellBoxPlayer | null];
+  /** sb-auror: the ropes came off. `how` says why: an officer, a struggle, custody or staff. */
+  'auror:released': [target: SpellBoxPlayer, by: SpellBoxPlayer | null, how: 'released' | 'escaped' | 'custody' | 'staff'];
+  /** sb-auror: a case file was written. */
+  'auror:charged': [record: AurorCase];
+  /** sb-auror: someone went into a holding cell or Azkaban. */
+  'auror:custody': [custody: AurorCustody];
+  /** sb-auror: someone came out of custody. `early` is a pardon or staff. */
+  'auror:freed': [citizenId: string, kind: 'cell' | 'azkaban', early: boolean];
+  /** sb-auror: a warrant was issued, or closed (`closedAt` set). */
+  'auror:warrant': [warrant: AurorWarrant];
+  /** sb-auror: an officer called for backup. */
+  'auror:backup': [officer: SpellBoxPlayer, at: { x: number; y: number; z: number }];
   /** A connected player's language changed (they picked one, or their browser's was detected). Redo any text you keep on their screen. */
   'player:languageChanged': [source: number, language: string];
 }
@@ -916,6 +930,112 @@ export interface SpellBoxAdminApi {
   history(accountId: string): Promise<AdminRecord[]>;
   /** Restart the server in this many minutes (players get warned). */
   restart(minutes: number, reason?: string): Promise<AdminResult>;
+  /**
+   * Adds a line to the staff activity log (and fires `admin:action`), for things done outside the
+   * staff menu that staff should see, like an arrest or a pardon. `by` is who did it.
+   */
+  log(action: string, target: string | null, detail: string, by?: string): void;
+}
+
+/* =====================================================================================
+ * sb-auror (server)
+ * ===================================================================================== */
+
+/** What an officer can be allowed to do. config/auror.json unlocks each one at a grade per job. */
+export type AurorPower = 'restrain' | 'escort' | 'search' | 'wand' | 'cell' | 'fine' | 'azkaban' | 'warrant' | 'records' | 'pardon';
+
+/** A case file. Money in Knuts. */
+export interface AurorCase {
+  /** What everyone quotes: C-7KQ2MX. */
+  ref: string;
+  citizenId: string;
+  suspect: string;
+  officer: string;
+  officerCitizenId: string | null;
+  /** Charge ids from config `charges`. */
+  charges: string[];
+  notes: string;
+  fine: number;
+  /** What actually came out of their purse and vault. Less than `fine` when they couldn't pay it all. */
+  finePaid: number;
+  /** Azkaban (or holding cell) minutes handed out. */
+  minutes: number;
+  outcome: 'caution' | 'fine' | 'cell' | 'azkaban';
+  createdAt: string;
+  pardonedAt: string | null;
+  pardonedBy: string | null;
+}
+
+export interface AurorWarrant {
+  /** W-7KQ2MX */
+  ref: string;
+  citizenId: string;
+  suspect: string;
+  charges: string[];
+  reason: string;
+  /** Knuts, shown on the poster. Paying it out is up to the Office. */
+  reward: number;
+  issuedBy: string;
+  createdAt: string;
+  closedAt: string | null;
+  closedBy: string | null;
+  /** "served" when they were brought in, otherwise what was typed. */
+  closedReason: string | null;
+}
+
+/** Someone in a holding cell or Azkaban. Only time online counts down. */
+export interface AurorCustody {
+  citizenId: string;
+  name: string;
+  kind: 'cell' | 'azkaban';
+  /** The cell's name, or "azkaban". */
+  place: string;
+  secondsLeft: number;
+  caseRef: string | null;
+  since: string;
+}
+
+export type AurorCaseResult = { ok: true; record: AurorCase } | { ok: false; reason: string };
+export type AurorWarrantResult = { ok: true; warrant: AurorWarrant } | { ok: false; reason: string };
+
+/**
+ * What `getAuror()` returns: the `auror` export of sb-auror. Calls that take `by` check that
+ * officer's powers, reach and duty, exactly as the game does. Leave `by` out and your resource is
+ * trusted (a quest, an anticheat): no checks, and the history says "the Ministry".
+ */
+export interface SpellBoxAurorApi {
+  /** What this player can do right now (nothing when they're off duty or not law enforcement). */
+  powers(player: SpellBoxPlayer): AurorPower[];
+  can(player: SpellBoxPlayer, power: AurorPower): boolean;
+  isRestrained(player: SpellBoxPlayer): boolean;
+  /** Incarcerous: they can't walk, cast, use the 3rd eye or their satchel. */
+  restrain(target: SpellBoxPlayer, by?: SpellBoxPlayer): Promise<Result>;
+  release(target: SpellBoxPlayer, by?: SpellBoxPlayer): Result;
+  /** The restrained target walks along behind the officer until stopped. */
+  escort(target: SpellBoxPlayer, by: SpellBoxPlayer): Result;
+  stopEscort(target: SpellBoxPlayer): Result;
+  hasWand(player: SpellBoxPlayer): boolean;
+  takeWand(target: SpellBoxPlayer, by?: SpellBoxPlayer): Result;
+  returnWand(target: SpellBoxPlayer, by?: SpellBoxPlayer): Result;
+  /**
+   * Writes a case file and carries it out: takes the fine, and for `cell` or `azkaban` puts them
+   * away (they must be in play for that). `minutes` defaults to what the charges add up to.
+   */
+  charge(input: { citizenId: string; charges: string[]; outcome: AurorCase['outcome']; notes?: string; minutes?: number; cell?: string; by?: SpellBoxPlayer }): Promise<AurorCaseResult>;
+  /** Where they're held, or null. */
+  custody(citizenId: string): AurorCustody | null;
+  /** Everyone in custody, in play or not. */
+  prisoners(): Promise<AurorCustody[]>;
+  /** Lets them out now (a pardon, staff). */
+  free(citizenId: string, by?: SpellBoxPlayer): Promise<Result>;
+  warrant(input: { citizenId: string; charges: string[]; reason?: string; reward?: number; by?: SpellBoxPlayer }): Promise<AurorWarrantResult>;
+  closeWarrant(ref: string, reason: string, by?: SpellBoxPlayer): Promise<Result>;
+  /** Open warrants, newest first. */
+  wanted(): Promise<AurorWarrant[]>;
+  /** A character's criminal record, newest first. */
+  record(citizenId: string): Promise<{ cases: AurorCase[]; warrants: AurorWarrant[] }>;
+  /** What the Ministry treasury holds from fines (config fines.mode "treasury"), in Knuts. */
+  treasury(): Promise<number>;
 }
 
 /* =====================================================================================

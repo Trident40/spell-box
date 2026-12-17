@@ -174,5 +174,6 @@
   "core.item.gloves_fingerless": "Luvas pretas sem dedos",
   "core.item.spectacles_round": "Óculos redondos com aro prateado",
   "core.item.spectacles_halfmoon": "Óculos meia-lua com aro dourado",
-  "core.item.goggles_quidditch": "Óculos de Quadribol"
+  "core.item.goggles_quidditch": "Óculos de Quadribol",
+  "inventory.restrained": "Tens as mãos atadas. Não podes fazer isso até seres libertado."
 }

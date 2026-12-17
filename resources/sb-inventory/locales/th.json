@@ -174,5 +174,6 @@
   "core.item.gloves_fingerless": "ถุงมือดำแบบตัดนิ้ว",
   "core.item.spectacles_round": "แว่นกลมกรอบเงิน",
   "core.item.spectacles_halfmoon": "แว่นครึ่งเสี้ยวกรอบทอง",
-  "core.item.goggles_quidditch": "แว่นควิดดิช"
+  "core.item.goggles_quidditch": "แว่นควิดดิช",
+  "inventory.restrained": "มือของคุณถูกมัดอยู่ ทำแบบนั้นไม่ได้จนกว่าจะถูกปล่อยตัว"
 }
