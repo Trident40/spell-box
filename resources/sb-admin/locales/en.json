@@ -26,5 +26,18 @@
   "admin.report.sent": "Your report reached the staff ({ref}). Thank you!",
   "admin.report.saved": "No staff are online right now, but your report is saved ({ref}) and they'll see it.",
   "admin.report.cooldown": "Give it a minute before sending another report.",
-  "admin.report.closed": "The staff closed your report {ref}: {note}"
+  "admin.report.closed": "The staff closed your report {ref}: {note}",
+  "admin.edit.name": "A member of staff changed your name. You are now {name}.",
+  "admin.edit.details": "A member of staff updated your character's details.",
+  "admin.edit.charselect": "A member of staff sent you back to character select. Your character was saved.",
+  "admin.edit.year": "A member of staff moved you to year {year}.",
+  "admin.edit.record": "A member of staff updated your school record.",
+  "admin.edit.house": "A member of staff moved you to {house}.",
+  "admin.edit.unsorted": "A member of staff took you out of your house. You'll be sorted again.",
+  "admin.edit.graduate": "A member of staff has marked you as graduated. Welcome to life after Hogwarts!",
+  "admin.edit.student": "A member of staff sent you back to Hogwarts, year {year}.",
+  "admin.edit.pointsReason": "a staff decision",
+  "admin.edit.level": "A member of staff set your level to {level}.",
+  "admin.edit.job": "A member of staff made you {job}.",
+  "admin.edit.jobRemoved": "A member of staff took your job away. You are now {job}."
 }

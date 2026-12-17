@@ -26,5 +26,18 @@
   "admin.report.sent": "Deine Meldung ist beim Team angekommen ({ref}). Danke!",
   "admin.report.saved": "Gerade ist niemand vom Team online, aber deine Meldung ist gespeichert ({ref}) und wird gelesen.",
   "admin.report.cooldown": "Warte eine Minute, bevor du die nächste Meldung schickst.",
-  "admin.report.closed": "Das Team hat deine Meldung {ref} geschlossen: {note}"
+  "admin.report.closed": "Das Team hat deine Meldung {ref} geschlossen: {note}",
+  "admin.edit.name": "Ein Teammitglied hat deinen Namen geändert. Du heißt jetzt {name}.",
+  "admin.edit.details": "Ein Teammitglied hat die Angaben deines Charakters geändert.",
+  "admin.edit.charselect": "Ein Teammitglied hat dich zur Charakterauswahl zurückgeschickt. Dein Charakter wurde gespeichert.",
+  "admin.edit.year": "Ein Teammitglied hat dich in Jahrgang {year} versetzt.",
+  "admin.edit.record": "Ein Teammitglied hat dein Schulzeugnis aktualisiert.",
+  "admin.edit.house": "Ein Teammitglied hat dich nach {house} versetzt.",
+  "admin.edit.unsorted": "Ein Teammitglied hat dich aus deinem Haus genommen. Du wirst neu eingeteilt.",
+  "admin.edit.graduate": "Ein Teammitglied hat deinen Abschluss eingetragen. Willkommen im Leben nach Hogwarts!",
+  "admin.edit.student": "Ein Teammitglied hat dich nach Hogwarts zurückgeschickt, Jahrgang {year}.",
+  "admin.edit.pointsReason": "eine Entscheidung des Teams",
+  "admin.edit.level": "Ein Teammitglied hat deine Stufe auf {level} gesetzt.",
+  "admin.edit.job": "Ein Teammitglied hat dich zu {job} gemacht.",
+  "admin.edit.jobRemoved": "Ein Teammitglied hat dir deine Arbeit genommen. Du bist jetzt {job}."
 }

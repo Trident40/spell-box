@@ -63,6 +63,7 @@
   "core.accounts.kickWrong": "Zbyt wiele błędnych haseł.",
   "core.accounts.kickUnlinked": "Twoje konto Spell-Box zostało odłączone przez administrację. Połącz się ponownie i zaloguj hasłem.",
   "core.characters.nameRules": "Imiona muszą mieć od {min} do {max} liter (spacje, łączniki i apostrofy są w porządku).",
+  "core.characters.badDetails": "Ta data urodzenia, narodowość lub forma zwracania się wygląda na błędną. Daty wpisuje się tak: 1880-09-01.",
   "core.characters.full": "Masz już {count, plural, one {# postać} few {# postacie} many {# postaci} other {# postaci}}.",
   "core.characters.notYours": "Ta postać nie należy do twojego konta.",
   "core.characters.inPlay": "Ta postać jest już w grze.",

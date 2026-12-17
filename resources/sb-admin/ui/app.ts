@@ -5,9 +5,9 @@
 import { el, glyph, on, onLanguage, send, t, useLocales } from '@spellbox/ui-kit';
 import { locales } from '../locales/index.js';
 import {
-  activityScreen, btn, dialogOpen, historyScreen, icon, playerScreen, playersScreen, reportsScreen, serverScreen, told, toast, type ServerState,
+  activityScreen, btn, dialogOpen, historyScreen, icon, playerScreen, playersScreen, reportsScreen, serverScreen, told, toast, listsFrom, type ServerState,
 } from '../shared/screens.js';
-import type { Backend, Context, PlayerRow } from '../shared/types.js';
+import type { Backend, Context, Lists, PlayerRow } from '../shared/types.js';
 
 useLocales(locales);
 
@@ -54,6 +54,13 @@ interface MenuState {
   clock?: ServerState['clock'];
   items?: Context['items'];
   jobs?: Context['jobs'];
+  gangs?: Lists['gangs'];
+  subjects?: Lists['subjects'];
+  spells?: Lists['spells'];
+  schoolRoles?: Lists['schoolRoles'];
+  defaultJob?: string;
+  defaultGang?: string;
+  features?: Lists['features'];
   web?: boolean;
 }
 
@@ -87,7 +94,7 @@ const TABS: [string, string, string, string | null][] = [
 function build(s: MenuState) {
   const perms = new Set(s.me.perms);
   ctx = {
-    backend, perms, durations: s.durations ?? [], weather: s.weather ?? [], items: s.items ?? [], jobs: s.jobs ?? [], self: s.me.source,
+    backend, perms, durations: s.durations ?? [], weather: s.weather ?? [], ...listsFrom(s), self: s.me.source,
   };
   screens = {
     players: playersScreen(ctx, openCard),

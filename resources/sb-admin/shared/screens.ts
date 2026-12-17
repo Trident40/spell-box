@@ -4,7 +4,7 @@
  * ever talk to a Backend, so the same code works over game callbacks and over HTTP.
  */
 import { el, glyph, type Kid } from '@spellbox/ui-kit';
-import type { ActionRecord, Activity, Context, Details, PlayerRow, ReportRecord, SearchRow } from './types.js';
+import type { ActionRecord, Activity, CharacterDetails, Context, Details, Lists, PlayerRow, ReportRecord, SearchRow } from './types.js';
 
 /* =====================================================================================
  * Little helpers
@@ -42,7 +42,17 @@ export const since = (iso: string) => {
 
 const KIND: Record<ActionRecord['kind'], { label: string; icon: string }> = {
   ban: { label: 'Ban', icon: 'gavel' }, warn: { label: 'Warn', icon: 'alert' }, kick: { label: 'Kick', icon: 'boot' }, note: { label: 'Note', icon: 'note' },
+  edit: { label: 'Edit', icon: 'scroll' },
 };
+
+/** The server's picker lists, with safe defaults for anything an older server didn't send. */
+export function listsFrom(x: Partial<Lists>): Lists {
+  return {
+    items: x.items ?? [], jobs: x.jobs ?? [], gangs: x.gangs ?? [], subjects: x.subjects ?? [], spells: x.spells ?? [], schoolRoles: x.schoolRoles ?? [],
+    defaultJob: x.defaultJob ?? 'unemployed', defaultGang: x.defaultGang ?? 'none',
+    features: x.features ?? { school: false, spells: false, leveling: false },
+  };
+}
 
 export const btn = (label: string, opts: { icon?: string; kind?: 'gold' | 'ghost' | 'danger' | 'quiet'; onClick?: () => void; title?: string; disabled?: boolean } = {}) => {
   const b = el('button', { class: `sbx-btn ${opts.kind ?? 'ghost'}`, type: 'button', ...(opts.title ? { title: opts.title } : {}) }, opts.icon ? icon(opts.icon) : null, label ? el('span', {}, label) : null);
@@ -78,7 +88,11 @@ export interface Field {
   /** For chips: also let them type their own. */
   free?: boolean;
   hint?: string;
+  /** For text: suggestions to pick from as they type. */
+  suggest?: string[];
 }
+
+let suggestions = 0;
 
 let openDialogs = 0;
 export const dialogOpen = () => openDialogs > 0;
@@ -115,9 +129,10 @@ export function ask(title: string, fields: Field[], opts: { confirm?: string; da
         control = chips;
         inputs.push({ f, get: () => (free?.value.trim() || picked) });
       } else {
-        const i = el('input', { type: f.type === 'number' ? 'number' : 'text', placeholder: f.placeholder ?? '', maxlength: '300' }) as HTMLInputElement;
+        const list = f.suggest?.length ? el('datalist', { id: `sbx-suggest-${++suggestions}` }, ...f.suggest.map((v) => el('option', { value: v }))) : null;
+        const i = el('input', { type: f.type === 'number' ? 'number' : 'text', placeholder: f.placeholder ?? '', maxlength: '300', ...(list ? { list: list.id } : {}) }) as HTMLInputElement;
         i.value = f.value ?? '';
-        control = i;
+        control = list ? el('span', { class: 'sbx-suggest' }, i, list) : i;
         inputs.push({ f, get: () => i.value });
       }
       body.append(el('label', { class: 'sbx-field' }, el('span', { class: 'sbx-label' }, f.label), control, f.hint ? el('small', {}, f.hint) : null));
@@ -305,6 +320,7 @@ export function playerScreen(ctx: Context, q: { source?: number; accountId?: str
       facts.push(['Life', d.character.stage === 'student' ? `Student, year ${d.character.year ?? '?'}${house(d.character.house) ? `, ${d.character.house}` : ''}` : `Graduate${house(d.character.house) ? `, ${d.character.house}` : ''}`]);
       if (d.character.job) facts.push(['Job', `${d.character.job.label}${d.character.job.gradeLabel && d.character.job.gradeLabel !== d.character.job.label ? ` · ${d.character.job.gradeLabel}` : ''}${d.character.job.onDuty ? ' (on duty)' : ''}`]);
       facts.push(['Money', Object.entries(d.character.money).map(([k, v]) => `${k} ${v}`).join(' · ')]);
+      facts.push(...characterFacts(ctx, d.character));
     }
     if (d.connection) {
       if (d.connection.discord) facts.push(['Discord', d.connection.discord]);
@@ -329,37 +345,7 @@ export function playerScreen(ctx: Context, q: { source?: number; accountId?: str
         can('admin.freeze') && !isSelf ? btn(online.frozen ? 'Unfreeze' : 'Freeze', { icon: 'snow', onClick: () => void act('freeze', { target, on: !online.frozen }) }) : null,
         can('admin.heal') ? btn('Heal', { icon: 'heart', onClick: () => void act('heal', { target }) }) : null,
       ]]);
-      if (d.character) {
-        groups.push(['Give', [
-          can('admin.money') ? btn('Money', {
-            icon: 'coins', onClick: async () => {
-              const v = await ask(`Money for ${name}`, [
-                { name: 'op', label: 'Do', type: 'chips', options: [{ value: 'give', label: 'Give' }, { value: 'take', label: 'Take' }] },
-                { name: 'account', label: 'Account', type: 'chips', options: [{ value: 'purse', label: 'Purse' }, { value: 'gringotts', label: 'Gringotts' }] },
-                { name: 'amount', label: 'Amount', required: true, placeholder: '5g 3s 2k' },
-              ], { confirm: 'Do it' });
-              if (v) await act('money', { target, account: v.account, amount: v.amount, take: v.op === 'take' });
-            },
-          }) : null,
-          can('admin.items') ? btn('Item', {
-            icon: 'box', onClick: async () => {
-              const v = await ask(`Give ${name} an item`, [
-                { name: 'item', label: 'Item', type: 'select', options: ctx.items.map((i) => ({ value: i.name, label: `${i.label} (${i.name})` })) },
-                { name: 'count', label: 'How many', type: 'number', value: '1' },
-              ], { confirm: 'Give' });
-              if (v) await act('item', { target, item: v.item, count: Number(v.count) || 1 });
-            },
-          }) : null,
-          can('admin.jobs') ? btn('Job', {
-            icon: 'case', onClick: async () => {
-              const v = await ask(`Job for ${name}`, [
-                { name: 'job', label: 'Job and grade', type: 'select', options: ctx.jobs.flatMap((j) => (j.grades.length ? j.grades : [{ grade: 0, label: '' }]).map((g) => ({ value: `${j.name}:${g.grade}`, label: `${j.label}${g.label ? ` · ${g.label}` : ''}` }))) },
-              ], { confirm: 'Set job' });
-              if (v) { const [job, grade] = v.job!.split(':'); await act('job', { target, job, grade: Number(grade) }); }
-            },
-          }) : null,
-        ]]);
-      }
+      if (d.character) groups.push(...characterGroups(ctx, d.character, target!, name, act));
     }
     if (!isSelf) {
       groups.push(['Moderate', [
@@ -391,11 +377,11 @@ export function playerScreen(ctx: Context, q: { source?: number; accountId?: str
     const banNote = d.ban ? el('div', { class: 'sbx-callout bad' }, icon('gavel'), el('div', {},
       el('b', {}, `Banned ${d.ban.expiresAt ? `until ${when(d.ban.expiresAt)}` : 'permanently'}`), el('div', {}, d.ban.reason), el('small', {}, `${d.ban.ref} · by ${d.ban.authorName} · ${ago(d.ban.createdAt)}`))) : null;
 
-    const counts = { ban: 0, warn: 0, kick: 0, note: 0 };
+    const counts = { ban: 0, warn: 0, kick: 0, note: 0, edit: 0 };
     for (const h of d.history) if (!h.revokedAt) counts[h.kind]++;
     const history = el('div', { class: 'sbx-block' },
       el('div', { class: 'sbx-row-head' }, el('h3', {}, 'History'),
-        el('span', { class: 'sbx-counts' }, ...(['warn', 'kick', 'ban', 'note'] as const).map((k) => el('i', { class: `c ${k}` }, `${counts[k]} ${KIND[k].label.toLowerCase()}${counts[k] === 1 ? '' : 's'}`)))),
+        el('span', { class: 'sbx-counts' }, ...(['warn', 'kick', 'ban', 'note', 'edit'] as const).map((k) => el('i', { class: `c ${k}` }, `${counts[k]} ${KIND[k].label.toLowerCase()}${counts[k] === 1 ? '' : 's'}`)))),
       ...(can('admin.history') || can('admin.notes') ? (d.history.length ? d.history.map((h) => historyItem(ctx, h, () => void load())) : [el('div', { class: 'sbx-empty' }, 'A clean record.')]) : [el('div', { class: 'sbx-empty' }, 'You need admin.history to see this.')]));
 
     const chars = d.account?.characters.length ? el('div', { class: 'sbx-block' }, el('h3', {}, 'Characters'),
@@ -408,6 +394,197 @@ export function playerScreen(ctx: Context, q: { source?: number; accountId?: str
 
   void load();
   return { root, reload: () => void load(), show(next: { source?: number; accountId?: string }) { current = next; root.replaceChildren(el('div', { class: 'sbx-empty' }, 'Loading…')); void load(); } };
+}
+
+/* =====================================================================================
+ * Editing a character (the player card's Character, Hogwarts, Magic, Work and Money groups)
+ * ===================================================================================== */
+
+const HOUSES = ['Gryffindor', 'Hufflepuff', 'Ravenclaw', 'Slytherin'];
+const GRADES = ['O', 'E', 'A', 'P', 'D', 'T'];
+const exams = (ctx: Context, r: Record<string, string>) => Object.entries(r).map(([id, g]) => `${ctx.subjects.find((x) => x.id === id)?.label ?? id} ${g}`).join(' · ');
+const ranked = (j: { label: string; gradeLabel: string }) => `${j.label}${j.gradeLabel && j.gradeLabel !== j.label ? ` · ${j.gradeLabel}` : ''}`;
+
+/** The school record, level and spells, for the facts grid. */
+function characterFacts(ctx: Context, c: CharacterDetails): [string, Kid][] {
+  const out: [string, Kid][] = [];
+  out.push(['Details', `${c.gender === 'female' ? 'Witch' : 'Wizard'} · born ${c.birthdate} · ${c.nationality}`]);
+  if (c.gang && c.gang.name !== ctx.defaultGang) out.push(['Group', ranked(c.gang)]);
+  if (Object.keys(c.school.owls).length) out.push(['O.W.L.s', exams(ctx, c.school.owls)]);
+  if (Object.keys(c.school.newts).length) out.push(['N.E.W.T.s', exams(ctx, c.school.newts)]);
+  if (c.stage === 'student' || c.school.housePoints) out.push(['House points', `${c.school.housePoints > 0 ? '+' : ''}${c.school.housePoints} earned`]);
+  if (c.school.roles.length) out.push(['School roles', c.school.roles.join(', ')]);
+  if (c.level) out.push(['Level', `${c.level.level} (${c.level.title}) · ${c.level.xp.toLocaleString()} XP`]);
+  if (c.spells) out.push(['Spells', c.spells.length ? `${c.spells.length}: ${c.spells.join(', ')}` : 'none yet']);
+  return out;
+}
+
+type Act = (action: string, input: Record<string, unknown>) => Promise<boolean>;
+
+/** The buttons that change a character, grouped the way staff think about them. */
+function characterGroups(ctx: Context, c: CharacterDetails, target: number | string, name: string, act: Act): [string, (HTMLElement | null)[]][] {
+  const can = (p: string) => ctx.perms.has(p);
+  const groups: [string, (HTMLElement | null)[]][] = [];
+  const student = c.stage === 'student';
+
+  groups.push(['Character', [
+    can('admin.character') ? btn('Name & details', {
+      icon: 'user', onClick: async () => {
+        const v = await ask(`${name}'s details`, [
+          { name: 'firstName', label: 'First name', value: c.firstName, required: true },
+          { name: 'lastName', label: 'Last name', value: c.lastName, required: true },
+          { name: 'gender', label: 'Witch or wizard', type: 'chips', value: c.gender, options: [{ value: 'female', label: 'Witch' }, { value: 'male', label: 'Wizard' }] },
+          { name: 'birthdate', label: 'Birthdate', value: c.birthdate, placeholder: '1880-09-01' },
+          { name: 'nationality', label: 'Nationality', value: c.nationality },
+        ], { confirm: 'Save' });
+        if (v) await act('charinfo', { target, ...v });
+      },
+    }) : null,
+    can('admin.character') ? btn('Character select', {
+      icon: 'door', title: 'Save their character and send them back to character select', onClick: async () => {
+        if (await confirmIt(`Send ${name} to character select?`, 'Their character is saved first. They can pick it (or another) again straight away.', 'Send them')) await act('charselect', { target });
+      },
+    }) : null,
+  ]]);
+
+  if (can('admin.school')) {
+    groups.push(['Hogwarts', [
+      btn(student ? `Year ${c.year ?? '?'}` : 'Year', {
+        icon: 'mortarboard', title: 'Change their school year', onClick: async () => {
+          const v = await ask(`School year for ${name}`, [
+            { name: 'year', label: student ? 'Year' : 'Last year reached', type: 'chips', value: String(c.year ?? 1), options: [1, 2, 3, 4, 5, 6, 7].map((y) => ({ value: String(y), label: String(y) })) },
+          ], { confirm: 'Set year', text: student ? 'Their classes follow the new year. The class count towards the next year starts again.' : 'They have left Hogwarts, so this only changes their record.' });
+          if (v) await act('year', { target, year: Number(v.year) });
+        },
+      }),
+      btn('House', {
+        icon: 'sorting', onClick: async () => {
+          const v = await ask(`House for ${name}`, [
+            { name: 'house', label: 'House', type: 'chips', value: c.house, options: [...HOUSES.map((h) => ({ value: h, label: h })), { value: 'Unaffiliated', label: 'Unsorted' }] },
+          ], { confirm: 'Set house', text: 'Points they earned stay with their old house.' });
+          if (v) await act('house', { target, house: v.house });
+        },
+      }),
+      btn(student ? 'Graduate' : 'Back to Hogwarts', {
+        icon: student ? 'seal' : 'tower', onClick: async () => {
+          const text = student
+            ? 'They leave Hogwarts now, whatever their N.E.W.T.s say. Their classes and school roles end.'
+            : `They become a student again, in year ${Math.min(7, Math.max(1, c.year ?? 1))}. Their job and money stay as they are.`;
+          if (await confirmIt(student ? `Graduate ${name}?` : `Send ${name} back to Hogwarts?`, text, student ? 'Graduate them' : 'Send them back')) await act('stage', { target, stage: student ? 'graduate' : 'student' });
+        },
+      }),
+      btn('Exams', {
+        icon: 'document', title: 'Set or clear an O.W.L. or N.E.W.T. result', onClick: async () => {
+          const v = await ask(`Exam results for ${name}`, [
+            { name: 'kind', label: 'Exam', type: 'chips', options: [{ value: 'owl', label: 'O.W.L.' }, { value: 'newt', label: 'N.E.W.T.' }] },
+            { name: 'subject', label: 'Subject', type: 'select', options: ctx.subjects.map((x) => ({ value: x.id, label: x.label })) },
+            { name: 'grade', label: 'Grade', type: 'chips', options: [...GRADES.map((g) => ({ value: g, label: g })), { value: 'none', label: 'Clear' }] },
+          ], { confirm: 'Save result', text: [c.school.owls, c.school.newts].some((r) => Object.keys(r).length) ? `Now: ${[exams(ctx, c.school.owls) && `O.W.L.s ${exams(ctx, c.school.owls)}`, exams(ctx, c.school.newts) && `N.E.W.T.s ${exams(ctx, c.school.newts)}`].filter(Boolean).join('. ')}` : 'No results yet.' });
+          if (v) await act('exam', { target, kind: v.kind, subject: v.subject, grade: v.grade });
+        },
+      }),
+      ctx.features.school && student ? btn('House points', {
+        icon: 'goblet', onClick: async () => {
+          const v = await ask(`House points for ${name} (${c.house})`, [
+            { name: 'op', label: 'Do', type: 'chips', options: [{ value: 'give', label: 'Award' }, { value: 'take', label: 'Take' }] },
+            { name: 'points', label: 'Points', type: 'number', value: '10', required: true },
+            { name: 'reason', label: 'Reason (they see it)', placeholder: 'Helping a first year find the Great Hall' },
+          ], { confirm: 'Do it', text: 'Counts towards the House Cup.' });
+          if (v) await act('points', { target, points: Math.abs(Number(v.points)) * (v.op === 'take' ? -1 : 1), reason: v.reason });
+        },
+      }) : null,
+      student ? btn('School role', {
+        icon: 'crown', onClick: async () => {
+          const v = await ask(`School role for ${name}`, [
+            { name: 'op', label: 'Do', type: 'chips', options: [{ value: 'add', label: 'Give' }, { value: 'remove', label: 'Take away' }] },
+            { name: 'role', label: 'Role', type: 'chips', free: true, placeholder: 'or type one', options: [...new Set([...ctx.schoolRoles, ...c.school.roles])].map((r) => ({ value: r, label: r.replace(/_/g, ' ') })) },
+          ], { confirm: 'Save', text: c.school.roles.length ? `Now: ${c.school.roles.join(', ')}` : 'No school roles yet.' });
+          if (v) await act('schoolRole', { target, role: v.role, remove: v.op === 'remove' });
+        },
+      }) : null,
+    ]]);
+  }
+
+  const magic: (HTMLElement | null)[] = [];
+  if (can('admin.spells') && c.spells) {
+    magic.push(btn('Spells', {
+      icon: 'wand', onClick: async () => {
+        const known = c.spells ?? [];
+        const v = await ask(`Spells for ${name}`, [
+          { name: 'op', label: 'Do', type: 'chips', options: [{ value: 'learn', label: 'Teach' }, { value: 'forget', label: 'Take away' }] },
+          { name: 'spell', label: 'Spell', required: true, placeholder: 'Lumos', suggest: [...new Set([...ctx.spells, ...known])].sort() },
+          { name: 'lesson', label: 'When teaching', type: 'chips', value: 'no', options: [{ value: 'no', label: 'Just unlock it' }, { value: 'yes', label: 'Play the lesson' }] },
+        ], { confirm: 'Do it', text: known.length ? `Knows ${known.length}: ${known.join(', ')}` : "Doesn't know any spells yet." });
+        if (v) await act('spell', { target, spell: v.spell, remove: v.op === 'forget', lesson: v.lesson === 'yes' });
+      },
+    }));
+  }
+  if (can('admin.level') && c.level) {
+    magic.push(btn(`Level ${c.level.level}`, {
+      icon: 'star', title: 'Set their level, or give or take XP', onClick: async () => {
+        const v = await ask(`Level for ${name}`, [
+          { name: 'mode', label: 'Do', type: 'chips', options: [{ value: 'set', label: 'Set level' }, { value: 'add', label: 'Give XP' }, { value: 'take', label: 'Take XP' }] },
+          { name: 'value', label: 'Level or XP', type: 'number', required: true, value: String(c.level!.level) },
+        ], { confirm: 'Do it', text: `Level ${c.level!.level} of ${c.level!.maxLevel} (${c.level!.title}), ${c.level!.xp.toLocaleString()} XP. Setting a level skips level-up rewards.` });
+        if (v) await act('level', { target, mode: v.mode, value: Number(v.value) });
+      },
+    }));
+  }
+  if (magic.length) groups.push(['Magic', magic]);
+
+  if (can('admin.jobs')) {
+    const jobOptions = ctx.jobs.flatMap((j) => (j.grades.length ? j.grades : [{ grade: 0, label: '' }]).map((g) => ({ value: `${j.name}:${g.grade}`, label: `${j.label}${g.label && g.label !== j.label ? ` · ${g.label}` : ''}${j.grades.length > 1 ? ` (grade ${g.grade})` : ''}` })));
+    const gangOptions = ctx.gangs.flatMap((j) => (j.grades.length ? j.grades : [{ grade: 0, label: '' }]).map((g) => ({ value: `${j.name}:${g.grade}`, label: `${j.label}${g.label && g.label !== j.label ? ` · ${g.label}` : ''}` })));
+    const hasJob = !!c.job && c.job.name !== ctx.defaultJob;
+    groups.push(['Work', [
+      btn('Job', {
+        icon: 'case', onClick: async () => {
+          const v = await ask(`Job for ${name}`, [
+            { name: 'job', label: 'Job and grade', type: 'select', value: c.job ? `${c.job.name}:${c.job.grade}` : undefined, options: jobOptions },
+          ], { confirm: 'Set job', text: `Now: ${c.job ? ranked(c.job) : 'none'}. Staff can give any job, whatever its requirements.` });
+          if (v) { const [job, grade] = v.job!.split(':'); await act('job', { target, job, grade: Number(grade) }); }
+        },
+      }),
+      hasJob ? btn('Remove job', {
+        icon: 'close', onClick: async () => {
+          if (await confirmIt(`Take ${name}'s job away?`, `They stop being ${ranked(c.job!)} and go back to the default job.`, 'Remove job')) await act('job', { target, remove: true });
+        },
+      }) : null,
+      hasJob ? btn(c.job!.onDuty ? 'Off duty' : 'On duty', { icon: 'clock', onClick: () => void act('duty', { target, on: !c.job!.onDuty }) }) : null,
+      gangOptions.length > 1 ? btn('Group', {
+        icon: 'users', title: 'Their gang or group', onClick: async () => {
+          const v = await ask(`Group for ${name}`, [
+            { name: 'gang', label: 'Group and rank', type: 'select', value: c.gang ? `${c.gang.name}:${c.gang.grade}` : undefined, options: gangOptions },
+          ], { confirm: 'Set group' });
+          if (v) { const [gang, grade] = v.gang!.split(':'); await act('gang', gang === ctx.defaultGang ? { target, remove: true } : { target, gang, grade: Number(grade) }); }
+        },
+      }) : null,
+    ]]);
+  }
+
+  groups.push(['Money & items', [
+    can('admin.money') ? btn('Money', {
+      icon: 'coins', onClick: async () => {
+        const v = await ask(`Money for ${name}`, [
+          { name: 'op', label: 'Do', type: 'chips', options: [{ value: 'give', label: 'Give' }, { value: 'take', label: 'Take' }, { value: 'set', label: 'Set to' }] },
+          { name: 'account', label: 'Account', type: 'chips', options: Object.keys(c.money).map((k) => ({ value: k, label: k === 'gringotts' ? 'Gringotts' : k[0]!.toUpperCase() + k.slice(1) })) },
+          { name: 'amount', label: 'Amount', required: true, placeholder: '5g 3s 2k' },
+        ], { confirm: 'Do it', text: `Now: ${Object.entries(c.money).map(([k, m]) => `${k} ${m}`).join(' · ')}` });
+        if (v) await act('money', { target, account: v.account, amount: v.amount, op: v.op });
+      },
+    }) : null,
+    can('admin.items') ? btn('Item', {
+      icon: 'box', onClick: async () => {
+        const v = await ask(`Items for ${name}`, [
+          { name: 'op', label: 'Do', type: 'chips', options: [{ value: 'give', label: 'Give' }, { value: 'take', label: 'Take' }] },
+          { name: 'item', label: 'Item', type: 'select', options: ctx.items.map((i) => ({ value: i.name, label: `${i.label} (${i.name})` })) },
+          { name: 'count', label: 'How many', type: 'number', value: '1' },
+        ], { confirm: 'Do it' });
+        if (v) await act('item', { target, item: v.item, count: Number(v.count) || 1, take: v.op === 'take' });
+      },
+    }) : null,
+  ]]);
+  return groups;
 }
 
 function copyable(text: string, copy: (t: string) => void): HTMLElement {
@@ -437,7 +614,7 @@ export function historyScreen(ctx: Context) {
     return c;
   };
   const paintChips = () => chips.querySelectorAll<HTMLElement>('.sbx-chip').forEach((c) => c.classList.toggle('on', active ? c.dataset.v === 'active' : c.dataset.v === kind));
-  chips.append(chip('all', 'All'), chip('active', 'Bans in force'), chip('ban', 'Bans'), chip('warn', 'Warns'), chip('kick', 'Kicks'), chip('note', 'Notes'));
+  chips.append(chip('all', 'All'), chip('active', 'Bans in force'), chip('ban', 'Bans'), chip('warn', 'Warns'), chip('kick', 'Kicks'), chip('note', 'Notes'), chip('edit', 'Edits'));
   let timer = 0;
   search.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(() => { offset = 0; void load(); }, 300); });
 

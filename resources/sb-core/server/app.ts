@@ -297,7 +297,7 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
       },
     },
     jobs: { get: (n) => defs.jobs[n], all: () => ({ ...defs.jobs }), default: config.jobs.default },
-    gangs: { get: (n) => defs.gangs[n], all: () => ({ ...defs.gangs }) },
+    gangs: { get: (n) => defs.gangs[n], all: () => ({ ...defs.gangs }), default: config.jobs.defaultGang },
     subjects: {
       get: (n) => defs.subjects[n],
       all: () => ({ ...defs.subjects }),

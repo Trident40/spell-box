@@ -68,9 +68,6 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
 
   /* ---------------- the in-game menu ---------------- */
 
-  const items = () => Object.entries(sb.items.all()).map(([name, d]) => ({ name, label: sb.i18n.label('en', `items.${name}`, d.label) })).sort((a, b) => a.label.localeCompare(b.label));
-  const jobs = () => Object.entries(sb.jobs.all()).map(([name, d]) => ({ name, label: d.label, grades: Object.entries(d.grades ?? {}).map(([g, v]) => ({ grade: Number(g), label: (v as { label?: string }).label ?? g })) }));
-
   async function menuState(source: number, full: boolean) {
     const actor = admin.actor(source);
     const perms = await admin.allowed(actor);
@@ -83,8 +80,7 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
         durations: config.bans.durations,
         weather: config.world.weather,
         clock: world?.clock() ?? null,
-        items: perms.includes('admin.items') ? items() : [],
-        jobs: perms.includes('admin.jobs') ? jobs() : [],
+        ...admin.lists(perms),
         web: !!web && perms.includes('admin.web'),
       } : {}),
     };
@@ -108,7 +104,7 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
   pre('sb-admin:history', async (s, i) => {
     if (!sb.permissions.has(s, 'admin.history')) return { rows: [], total: 0 };
     const kind = String(i.kind ?? 'all');
-    return store.history({ kind: (['ban', 'warn', 'kick', 'note'].includes(kind) ? kind : 'all') as 'all', search: String(i.search ?? ''), activeBans: i.active === true, offset: Number(i.offset) || 0, limit: 40 });
+    return store.history({ kind: (['ban', 'warn', 'kick', 'note', 'edit'].includes(kind) ? kind : 'all') as 'all', search: String(i.search ?? ''), activeBans: i.active === true, offset: Number(i.offset) || 0, limit: 40 });
   });
   pre('sb-admin:reports', async (s, i) => (sb.permissions.has(s, 'admin.reports') ? store.reports(i.all === true ? 'all' : 'open') : []));
   pre('sb-admin:activity', () => admin.activity(100));
@@ -202,6 +198,18 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
     if (!t) return;
     void admin.run(admin.actor(source), 'item', { target: t.source, item: args[1] ?? '', count: Number(args[2] ?? 1) }).then((r) => say(source, r.ok ? 'Item given.' : "Couldn't give that (unknown item or full pockets)."));
   });
+
+  /* ---- editing a character (the player card's Character section, typed) ---- */
+
+  cmd('setyear', '/setyear <id> <1-7>', 'admin.school', (s, a) => run(s, 'year', { target: a[0], year: Number(a[1]) }));
+  cmd('sethouse', '/sethouse <id> <Gryffindor|Hufflepuff|Ravenclaw|Slytherin|none>', 'admin.school', (s, a) => run(s, 'house', { target: a[0], house: a[1] === 'none' ? 'Unaffiliated' : a[1] }));
+  cmd('setstage', '/setstage <id> student|graduate', 'admin.school', (s, a) => run(s, 'stage', { target: a[0], stage: a[1] }));
+  cmd('setexam', '/setexam <id> owl|newt <subject> <O|E|A|P|D|T|none>', 'admin.school', (s, a) => run(s, 'exam', { target: a[0], kind: a[1], subject: a[2], grade: a[3] }));
+  cmd('removejob', '/removejob <id>: back to the default job', 'admin.jobs', (s, a) => run(s, 'job', { target: a[0], remove: true }));
+  cmd('setname', '/setname <id> <first name> <last name>', 'admin.character', (s, a) => run(s, 'charinfo', { target: a[0], firstName: a[1], lastName: rest(a, 2) }));
+  cmd('setmoney', '/setmoney <id> purse|gringotts <amount, e.g. 5g 3s>', 'admin.money', (s, a) => run(s, 'money', { target: a[0], account: a[1], amount: rest(a, 2), op: 'set' }));
+  cmd('takeitem', '/takeitem <id> <item> [count]', 'admin.items', (s, a) => run(s, 'item', { target: a[0], item: a[1], count: Number(a[2] ?? 1), take: true }));
+  cmd('charselect', '/charselect <id>: save them and send them to character select', 'admin.character', (s, a) => run(s, 'charselect', { target: a[0] }));
 
   /* ---- where am I: for filling in configs ---- */
 

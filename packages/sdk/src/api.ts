@@ -1,5 +1,5 @@
 import type {
-  CharacterLook, CharacterSummary, ExamGrade, GangDefinition, House, ItemDefinition, ItemSlot, JobDefinition, LifeStage, MenuItem,
+  CharacterLook, CharacterSummary, CharInfo, ExamGrade, GangDefinition, House, ItemDefinition, ItemSlot, JobDefinition, LifeStage, MenuItem,
   NewCharacterInput, PlayerData, Result, SchoolRecord, SpellBoxAccount, SubjectDefinition, Unsubscribe,
   JoinGate, LogLine, SpellBoxAccountProfile, SpellBoxConnection,
 } from './types.js';
@@ -45,9 +45,17 @@ export interface SpellBoxPlayer {
     move(from: number, to: number, count?: number): boolean;
   };
 
-  setJob(name: string, grade: number): Result;
+  /** `force` skips the job's requirements (staff tools). Grade and job must still exist. */
+  setJob(name: string, grade: number, options?: { force?: boolean }): Result;
   setDuty(onDuty: boolean): void;
-  setGang(name: string, grade: number): Result;
+  setGang(name: string, grade: number, options?: { force?: boolean }): Result;
+
+  /**
+   * Changes the character's name, birthdate, nationality or Witch/Wizard pick (staff tools, a
+   * Ministry name change). Names follow the same rules as character creation. Fires
+   * `player:infoChanged`.
+   */
+  setInfo(change: Partial<CharInfo>): Result;
 
   metadata: {
     get<T = unknown>(key: string): T | undefined;
@@ -114,6 +122,8 @@ export interface SpellBoxEvents {
   'player:gangChanged': [player: SpellBoxPlayer, gang: PlayerData['gang'], previous: PlayerData['gang']];
   'player:dutyChanged': [player: SpellBoxPlayer, onDuty: boolean];
   'player:stageChanged': [player: SpellBoxPlayer, stage: LifeStage, previous: LifeStage];
+  /** Name, birthdate, nationality or Witch/Wizard pick changed (`setInfo`). */
+  'player:infoChanged': [player: SpellBoxPlayer, info: CharInfo, previous: CharInfo];
   'player:itemUsed': [player: SpellBoxPlayer, item: string];
   /** The saved look changed: through `appearance.set`, or the game (and the change was kept). */
   'player:appearanceChanged': [player: SpellBoxPlayer, look: CharacterLook];
@@ -303,7 +313,12 @@ export interface SpellBoxServerApi {
     /** The job everyone starts with (and goes back to when they quit or get fired). */
     readonly default: string;
   };
-  gangs: { get(name: string): GangDefinition | undefined; all(): Record<string, GangDefinition> };
+  gangs: {
+    get(name: string): GangDefinition | undefined;
+    all(): Record<string, GangDefinition>;
+    /** The gang everyone starts in (config `jobs.defaultGang`, "none" out of the box). */
+    readonly default: string;
+  };
   /** Filled by sb-school. Jobs use it to name subjects in their exam requirements. */
   subjects: {
     get(id: string): SubjectDefinition | undefined;
@@ -851,10 +866,13 @@ export interface SpellBoxThirdEyeClientApi {
 /** One thing staff did, as the staff log shows it. `via` is where they did it from. */
 export interface AdminActivity { at: string; by: string; via: 'game' | 'web' | 'console'; action: string; target: string | null; detail: string }
 
-/** A ban, warn, kick or staff note. `ref` is what staff and players quote (B-7KQ2MX). */
+/**
+ * A ban, warn, kick, staff note or character edit. `ref` is what staff and players quote
+ * (B-7KQ2MX). Edits (E-...) are staff changing a character: school year, house, job, name...
+ */
 export interface AdminRecord {
   ref: string;
-  kind: 'ban' | 'warn' | 'kick' | 'note';
+  kind: 'ban' | 'warn' | 'kick' | 'note' | 'edit';
   accountId: string | null;
   targetName: string;
   reason: string;
@@ -894,7 +912,7 @@ export interface SpellBoxAdminApi {
   announce(text: string, by?: string): Promise<AdminResult>;
   /** The ban in force on this Spell-Box id, or null. */
   banOf(accountId: string): AdminRecord | null;
-  /** Bans, warns, kicks and notes on an account, newest first. */
+  /** Bans, warns, kicks, notes and character edits on an account, newest first. */
   history(accountId: string): Promise<AdminRecord[]>;
   /** Restart the server in this many minutes (players get warned). */
   restart(minutes: number, reason?: string): Promise<AdminResult>;

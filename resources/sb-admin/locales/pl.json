@@ -26,5 +26,18 @@
   "admin.report.sent": "Twoje zgłoszenie dotarło do administracji ({ref}). Dziękujemy!",
   "admin.report.saved": "Nikogo z administracji nie ma teraz online, ale twoje zgłoszenie jest zapisane ({ref}) i je zobaczą.",
   "admin.report.cooldown": "Odczekaj minutę przed wysłaniem kolejnego zgłoszenia.",
-  "admin.report.closed": "Administracja zamknęła twoje zgłoszenie {ref}: {note}"
+  "admin.report.closed": "Administracja zamknęła twoje zgłoszenie {ref}: {note}",
+  "admin.edit.name": "Członek ekipy zmienił twoje imię. Teraz nazywasz się {name}.",
+  "admin.edit.details": "Członek ekipy zaktualizował dane twojej postaci.",
+  "admin.edit.charselect": "Członek ekipy odesłał cię do wyboru postaci. Twoja postać została zapisana.",
+  "admin.edit.year": "Członek ekipy przeniósł cię na rok {year}.",
+  "admin.edit.record": "Członek ekipy zaktualizował twoje świadectwo szkolne.",
+  "admin.edit.house": "Członek ekipy przeniósł cię do domu {house}.",
+  "admin.edit.unsorted": "Członek ekipy zabrał cię z twojego domu. Zostaniesz przydzielony ponownie.",
+  "admin.edit.graduate": "Członek ekipy oznaczył cię jako absolwenta. Witaj w życiu po Hogwarcie!",
+  "admin.edit.student": "Członek ekipy odesłał cię z powrotem do Hogwartu, rok {year}.",
+  "admin.edit.pointsReason": "decyzja ekipy",
+  "admin.edit.level": "Członek ekipy ustawił twój poziom na {level}.",
+  "admin.edit.job": "Członek ekipy dał ci posadę: {job}.",
+  "admin.edit.jobRemoved": "Członek ekipy odebrał ci pracę. Teraz jesteś: {job}."
 }
