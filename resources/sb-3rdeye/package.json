@@ -1,6 +1,6 @@
 {
   "name": "sb-3rdeye",
-  "version": "0.2.29",
+  "version": "0.2.33",
   "private": true,
   "description": "Spell-Box 3rd eye: hold a key, look at a player, an NPC, a beast, a prop or a spot on the map, and pick what to do with it. Comes with player interactions out of the box.",
   "license": "MIT",

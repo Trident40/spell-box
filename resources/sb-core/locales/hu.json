@@ -63,6 +63,7 @@
   "core.accounts.kickWrong": "Túl sok hibás jelszó.",
   "core.accounts.kickUnlinked": "A Spell-Box-fiókodat a stáb leválasztotta. Lépj be újra, és jelentkezz be a jelszavaddal.",
   "core.characters.nameRules": "A névnek {min}–{max} betűből kell állnia (szóköz, kötőjel és aposztróf megengedett).",
+  "core.characters.badDetails": "A születési dátum, az állampolgárság vagy a megszólítás nem tűnik helyesnek. A dátum így néz ki: 1880-09-01.",
   "core.characters.full": "Már van {count, plural, one {# karaktered} other {# karaktered}}.",
   "core.characters.notYours": "Ez a karakter nem a te fiókodhoz tartozik.",
   "core.characters.inPlay": "Ez a karakter már játékban van.",

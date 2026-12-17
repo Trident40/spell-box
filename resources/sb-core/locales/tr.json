@@ -63,6 +63,7 @@
   "core.accounts.kickWrong": "Çok fazla yanlış şifre.",
   "core.accounts.kickUnlinked": "Spell-Box hesabının bağlantısı ekip tarafından kaldırıldı. Yeniden bağlan ve şifrenle giriş yap.",
   "core.characters.nameRules": "Adlar {min} ile {max} harf arasında olmalı (boşluk, kısa çizgi ve kesme işareti olabilir).",
+  "core.characters.badDetails": "Bu doğum tarihi, uyruk ya da hitap doğru görünmüyor. Tarihler şöyle yazılır: 1880-09-01.",
   "core.characters.full": "Zaten {count, plural, one {# karakterin} other {# karakterin}} var.",
   "core.characters.notYours": "Bu karakter senin hesabında değil.",
   "core.characters.inPlay": "Bu karakter zaten oyunda.",

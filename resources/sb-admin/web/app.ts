@@ -3,9 +3,9 @@
 
 import { el, glyph } from '@spellbox/ui-kit';
 import {
-  activityLine, activityScreen, ago, ask, btn, confirmIt, historyScreen, icon, playerScreen, playersScreen, reportsScreen, serverScreen, toast, told,
+  activityLine, activityScreen, ago, ask, btn, confirmIt, historyScreen, icon, playerScreen, playersScreen, reportsScreen, serverScreen, toast, told, listsFrom,
 } from '../shared/screens.js';
-import type { Activity, Backend, Context, PlayerRow, ReportRecord } from '../shared/types.js';
+import type { Activity, Backend, Context, Lists, PlayerRow, ReportRecord } from '../shared/types.js';
 
 /* =====================================================================================
  * The API
@@ -87,7 +87,7 @@ function showLogin(message = '') {
  * The shell
  * ===================================================================================== */
 
-interface Me { name: string; accountId: string; console: boolean; online: boolean; perms: string[]; server: { version: string; durations: string[]; weather: string[] }; items: Context['items']; jobs: Context['jobs'] }
+interface Me extends Partial<Lists> { name: string; accountId: string; console: boolean; online: boolean; perms: string[]; server: { version: string; durations: string[]; weather: string[] } }
 
 let stream: EventSource | null = null;
 let ctx: Context;
@@ -103,7 +103,7 @@ async function start() {
   let me: Me;
   try { me = await get<Me>('me'); } catch (e) { if (e instanceof SignedOut) return showLogin(); throw e; }
   const perms = new Set(me.perms);
-  ctx = { backend, perms, durations: me.server.durations, weather: me.server.weather, items: me.items ?? [], jobs: me.jobs ?? [], ...(me.online ? { self: -1 } : {}) };
+  ctx = { backend, perms, durations: me.server.durations, weather: me.server.weather, ...listsFrom(me), ...(me.online ? { self: -1 } : {}) };
 
   const players = playersScreen(ctx, openCard);
   const history = historyScreen(ctx);

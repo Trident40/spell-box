@@ -1,6 +1,6 @@
 {
   "name": "sb-leveling",
-  "version": "0.2.29",
+  "version": "0.2.33",
   "private": true,
   "description": "Spell-Box leveling: one level per character, 1 to 100, earned by time actually spent playing (not AFK), with a proper level-up moment.",
   "license": "MIT",

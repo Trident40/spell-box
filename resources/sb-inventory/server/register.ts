@@ -670,6 +670,8 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     give,
     /** What a character wears, by slot: item names. */
     equipment: (p: SpellBoxPlayer): Partial<Record<GearSlot, string>> => Object.fromEntries(Object.entries(equipmentOf(p)).map(([k, v]) => [k, v!.name])),
+    /** Web addresses an item's picture can load from, best first (empty when the icon CDN is off). Other screens use it (sb-shops). */
+    icons: (name: string, p?: SpellBoxPlayer): string[] => iconsFor(name, def(name), p).filter((u) => /^https?:\/\//.test(u)),
     /** Puts a wearable item from their satchel on them. */
     equip: (p: SpellBoxPlayer, slot: number) => equip(p, { box: satchelOf(p), satchel: true }, slot),
     unequip: (p: SpellBoxPlayer, slot: GearSlot) => unequip(p, slot, { box: satchelOf(p), satchel: true }),

@@ -1,0 +1,46 @@
+{
+  "name": "sb-shops",
+  "version": "0.2.33",
+  "private": true,
+  "description": "Spell-Box shops: counters players buy from, trade shops run by a job, and deed shops players own and staff.",
+  "license": "MIT",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p client/tsconfig.json && tsc -p ui/tsconfig.json"
+  },
+  "dependencies": {
+    "@spellbox/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@hogwartsmp/types": "1.18.2",
+    "@types/node": "22.20.8",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3",
+    "@spellbox/ui-kit": "workspace:*"
+  },
+  "mafiahub": {
+    "serverScripts": [
+      "dist/server.js"
+    ],
+    "clientScripts": [
+      "dist/client.js"
+    ],
+    "files": [
+      "dist/client.js",
+      "dist/ui/**"
+    ],
+    "exports": [
+      "shops"
+    ],
+    "resourceDependencies": [
+      {
+        "name": "sb-core"
+      },
+      {
+        "name": "sb-ui"
+      }
+    ],
+    "errorBehavior": "stop"
+  }
+}

@@ -2,15 +2,15 @@ import crypto from 'node:crypto';
 import type { SpellBoxServerApi } from '@spellbox/sdk';
 
 /*
- * Everything sb-admin remembers: one table of staff actions (bans, warns, kicks, notes) and one of
- * player reports. Bans are also kept in memory, because every join checks them.
+ * Everything sb-admin remembers: one table of staff actions (bans, warns, kicks, notes, character
+ * edits) and one of player reports. Bans are also kept in memory, because every join checks them.
  */
 
-export type ActionKind = 'ban' | 'warn' | 'kick' | 'note';
+export type ActionKind = 'ban' | 'warn' | 'kick' | 'note' | 'edit';
 
 export interface ActionRecord {
   id: number;
-  /** What staff and players quote: B-7KQ2MX for a ban, W-... for a warn, K-... kick, N-... note. */
+  /** What staff and players quote: B-7KQ2MX for a ban, W-... for a warn, K-... kick, N-... note, E-... a character edit. */
   ref: string;
   kind: ActionKind;
   /** The Spell-Box id it's about (null only for a ban on a PC nobody has signed in from). */
@@ -158,7 +158,7 @@ export class AdminStore {
   }
 
   async add(a: Omit<ActionRecord, 'id' | 'ref' | 'createdAt' | 'revokedAt' | 'revokedBy' | 'revokeReason' | 'ackedAt'> & { ackedAt?: string | null }): Promise<ActionRecord> {
-    const prefix = { ban: 'B', warn: 'W', kick: 'K', note: 'N' }[a.kind];
+    const prefix = { ban: 'B', warn: 'W', kick: 'K', note: 'N', edit: 'E' }[a.kind];
     const row = {
       ref: newRef(prefix), kind: a.kind, account_id: a.accountId, target_name: a.targetName.slice(0, 80), citizen_id: a.citizenId,
       ids: JSON.stringify(a.ids.slice(0, 50)), reason: a.reason.slice(0, 500), author_id: a.authorId.slice(0, 32), author_name: a.authorName.slice(0, 80),
@@ -231,7 +231,7 @@ export class AdminStore {
   /** How many of each kind an account has (revoked ones left out). */
   async counts(accountId: string): Promise<Record<ActionKind, number>> {
     const rows = await this.db.selectFrom('sb_admin_actions').select(['kind']).where('account_id', '=', accountId).where('revoked_at', 'is', null).execute();
-    const out: Record<ActionKind, number> = { ban: 0, warn: 0, kick: 0, note: 0 };
+    const out: Record<ActionKind, number> = { ban: 0, warn: 0, kick: 0, note: 0, edit: 0 };
     for (const r of rows) out[r.kind as ActionKind] = (out[r.kind as ActionKind] ?? 0) + 1;
     return out;
   }

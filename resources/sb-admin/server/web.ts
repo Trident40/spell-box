@@ -193,8 +193,7 @@ export function createWebPanel(sb: SpellBoxServerApi, admin: Admin, stats: Stats
         name: s.actor.name, accountId: s.actor.accountId, console: s.actor.via === 'console', online: s.actor.source !== undefined,
         perms: s.actor.via === 'console' ? Object.keys(PERMISSIONS) : s.allowed,
         server: { version: sb.version, durations: admin.config.bans.durations, weather: admin.config.world.weather },
-        items: may(s, 'admin.items') ? Object.entries(sb.items.all()).map(([name, d]) => ({ name, label: d.label })).sort((a, b) => a.label.localeCompare(b.label)) : [],
-        jobs: may(s, 'admin.jobs') ? Object.entries(sb.jobs.all()).map(([name, d]) => ({ name, label: d.label, grades: Object.entries(d.grades ?? {}).map(([g, v]) => ({ grade: Number(g), label: (v as { label?: string }).label ?? g })) })) : [],
+        ...admin.lists(s.actor.via === 'console' ? Object.keys(PERMISSIONS) : s.allowed),
       });
     }
 
@@ -243,7 +242,7 @@ export function createWebPanel(sb: SpellBoxServerApi, admin: Admin, stats: Stats
       if (!may(s, 'admin.history')) return send(res, 403, { error: 'You need admin.history.' });
       const kind = url.searchParams.get('kind') ?? 'all';
       return send(res, 200, await admin.store.history({
-        kind: (['ban', 'warn', 'kick', 'note'].includes(kind) ? kind : 'all') as 'all',
+        kind: (['ban', 'warn', 'kick', 'note', 'edit'].includes(kind) ? kind : 'all') as 'all',
         search: url.searchParams.get('q') ?? '', activeBans: url.searchParams.get('active') === '1',
         limit: 50, offset: Number(url.searchParams.get('offset') ?? 0) || 0,
       }));

@@ -361,3 +361,159 @@ describe('sb-admin web panel', () => {
     } finally { await web.close(); }
   });
 });
+
+describe('sb-admin character editing', () => {
+  // Straight to the actions as staff on session 1 (the menu callback is rate limited, and these tests click fast).
+  const act = (action: string, input: Record<string, unknown>): Promise<any> => w.admin!.admin.run(w.admin!.admin.actor(1), action, { target: 2, ...input });
+  const ada = () => w.sb.getPlayer(2)!;
+  /** Runs an edit that should work, and shows the error when it doesn't. */
+  const done = async (action: string, input: Record<string, unknown>) => { const r = await act(action, input); assert.equal(r.ok, true, r.error); return r; };
+
+  it('moves a student between years, re-enrolling their classes', async () => {
+    const { ada: player } = await two();
+    const r = await act('year', { year: 4 });
+    assert.equal(r.ok, true, r.error);
+    assert.equal(ada().data.school.year, 4);
+    assert.ok(ada().data.school.enrolled.length > 0);
+    for (const id of ada().data.school.enrolled) assert.ok(w.sb.subjects.get(id)!.years.includes(4), `${id} is taught in year 4`);
+    assert.equal(ada().metadata.get('school:yearClasses'), 0);
+    assert.match(player.pushed('notify').at(-1)?.message ?? '', /year 4/);
+    assert.equal((await act('year', { year: 9 })).ok, false);
+    assert.equal((await act('year', { year: 4 })).ok, false, 'already there');
+  });
+
+  it('changes house, stage and exam results, past the school rules', async () => {
+    await two();
+    await done('house', { house: 'gryffindor' });
+    assert.equal(ada().data.school.house, 'Gryffindor');
+    // A year 1 can't sit N.E.W.T.s under the school's rules; staff can still write one down.
+    await done('exam', { kind: 'newt', subject: 'charms', grade: 'o' });
+    assert.equal(ada().data.school.newts.charms, 'O');
+    await done('exam', { kind: 'newt', subject: 'charms', grade: 'none' });
+    assert.equal(ada().data.school.newts.charms, undefined);
+    assert.equal((await act('exam', { kind: 'owl', subject: 'charms', grade: 'Q' })).ok, false);
+
+    await done('stage', { stage: 'graduate' });
+    assert.equal(ada().data.stage, 'graduate');
+    assert.deepEqual(ada().data.school.enrolled, []);
+    assert.ok(ada().data.school.graduatedAt);
+    await done('stage', { stage: 'student' });
+    assert.equal(ada().data.stage, 'student');
+    assert.equal(ada().data.school.graduatedAt, null);
+    assert.ok(ada().data.school.enrolled.length > 0);
+    await done('house', { house: 'Unaffiliated' });
+    assert.equal(ada().data.school.house, 'Unaffiliated');
+  });
+
+  it('awards house points and gives school roles', async () => {
+    await two();
+    await act('house', { house: 'Hufflepuff' });
+    await done('points', { points: 25, reason: 'Kindness' });
+    assert.equal(ada().data.school.housePoints, 25);
+    assert.equal((await w.school!.api.housePoints()).Hufflepuff, 25);
+    await done('schoolRole', { role: 'prefect' });
+    assert.deepEqual(ada().data.school.roles, ['prefect']);
+    await done('schoolRole', { role: 'prefect', remove: true });
+    assert.deepEqual(ada().data.school.roles, []);
+  });
+
+  it('teaches and takes spells, and sets levels', async () => {
+    await two();
+    await done('spell', { spell: 'Accio' });
+    assert.ok(w.sb.getPlayer(2)!.metadata.get<string[]>('spells')!.includes('Accio'));
+    assert.equal((await act('spell', { spell: 'Accio' })).ok, false, 'already known');
+    await done('spell', { spell: 'Accio', remove: true });
+    assert.equal((await act('spell', { spell: 'not a spell!' })).ok, false);
+
+    await done('level', { mode: 'set', value: 12 });
+    assert.equal(w.leveling!.api.level(ada()), 12);
+    assert.equal((await act('level', { mode: 'set', value: 1000 })).ok, false);
+    const xp = w.leveling!.api.get(ada()).xp;
+    await done('level', { mode: 'add', value: 50 });
+    assert.equal(w.leveling!.api.get(ada()).xp, xp + 50);
+  });
+
+  it('gives any job at any grade (requirements skipped), and takes it away', async () => {
+    await two();
+    // A first-year with no N.E.W.T.s can't be an Auror by the rules. Staff can make them one.
+    assert.equal(ada().setJob('auror', 1).ok, false);
+    const r = await act('job', { job: 'auror', grade: 1 });
+    assert.equal(r.ok, true, r.error);
+    assert.equal(ada().data.job.name, 'auror');
+    assert.equal(ada().data.job.grade, 1);
+    assert.equal((await act('job', { job: 'auror', grade: 99 })).ok, false);
+    await done('duty', { on: true });
+    assert.equal(ada().data.job.onDuty, true);
+    await done('job', { remove: true });
+    assert.equal(ada().data.job.name, 'unemployed');
+  });
+
+  it('renames a character and changes their details', async () => {
+    const { ada: player } = await two();
+    const r = await act('charinfo', { firstName: 'Ada', lastName: 'Thornfield', birthdate: '1878-03-02' });
+    assert.equal(r.ok, true, r.error);
+    assert.equal(ada().data.charinfo.lastName, 'Thornfield');
+    assert.equal(ada().data.charinfo.birthdate, '1878-03-02');
+    assert.match(player.pushed('notify').at(-1)?.message ?? '', /Ada Thornfield/);
+    assert.equal((await act('charinfo', { firstName: 'X' })).ok, false, 'too short');
+    assert.equal((await act('charinfo', { birthdate: 'last tuesday' })).ok, false);
+  });
+
+  it('sets money and takes items', async () => {
+    await two();
+    await done('money', { account: 'purse', amount: '2g', op: 'set' });
+    assert.equal(ada().money.get('purse'), 2 * 493);
+    assert.equal((await act('money', { account: 'purse', amount: '3g', op: 'take' })).ok, false, "she doesn't have that much");
+    const item = Object.keys(w.sb.items.all())[0]!;
+    await done('item', { item, count: 2 });
+    await done('item', { item, count: 1, take: true });
+    assert.equal(ada().items.count(item), 1);
+    assert.equal((await act('item', { item, count: 5, take: true })).ok, false);
+  });
+
+  it('logs every edit on the player\'s record, and moderators can\'t edit', async () => {
+    const { adaId } = await two();
+    await act('year', { year: 3 });
+    await act('job', { job: 'auror', grade: 0 });
+    const edits = (await w.admin!.api.history(adaId)).filter((h) => h.kind === 'edit');
+    assert.equal(edits.length, 2);
+    assert.match(edits.map((e) => e.reason).join('\n'), /year 1 → 3/);
+    assert.match(edits[0]!.reason, /Unemployed → Auror/);
+    assert.ok(edits.every((e) => /^E-[A-Z0-9]{6}$/.test(e.ref)));
+    assert.ok(w.admin!.admin.activity().some((a) => a.action === 'set the school year of'));
+
+    await playable(w, 3, 'acc-3');
+    await w.host.consoleCommand('sbadmin role add 3 moderator');
+    for (const [action, input] of [['year', { year: 5 }], ['job', { job: 'auror' }], ['charinfo', { lastName: 'Nope' }], ['spell', { spell: 'Lumos' }], ['level', { value: 5 }]] as const) {
+      const r = await call(3, 'sb-admin:act', { action, target: 2, ...input });
+      assert.equal(r.ok, false, `${action} needs more than moderator`);
+    }
+    assert.equal(ada().data.school.year, 3);
+  });
+
+  it('chat commands and the menu lists', async () => {
+    const { staff } = await two();
+    await w.host.command(1, '/setyear 2 6');
+    assert.equal(ada().data.school.year, 6);
+    await w.host.command(1, '/sethouse 2 Slytherin');
+    assert.equal(ada().data.school.house, 'Slytherin');
+    await w.host.command(1, '/setexam 2 owl potions E');
+    assert.equal(ada().data.school.owls.potions, 'E');
+    await w.host.command(1, '/setname 2 Ada Van Der Berg');
+    assert.equal(ada().data.charinfo.lastName, 'Van Der Berg');
+    await w.host.command(1, '/setstage 2 graduate');
+    assert.equal(ada().data.stage, 'graduate');
+    assert.match(staff.chat.at(-1)!, /left Hogwarts/);
+
+    const s = await call(1, 'sb-admin:open');
+    assert.ok(s.jobs.some((j: { name: string }) => j.name === 'auror'));
+    assert.ok(s.subjects.length > 0);
+    assert.equal(s.defaultJob, 'unemployed');
+    assert.deepEqual(s.features, { school: true, spells: true, leveling: true });
+    const d = await call(1, 'sb-admin:details', { source: 2 });
+    assert.equal(d.character.school.owls.potions, 'E');
+    assert.equal(d.character.lastName, 'Van Der Berg');
+    assert.ok(d.character.level.level >= 1);
+    assert.ok(Array.isArray(d.character.spells));
+  });
+});

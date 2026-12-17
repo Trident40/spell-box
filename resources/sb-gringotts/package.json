@@ -1,6 +1,6 @@
 {
   "name": "sb-gringotts",
-  "version": "0.2.29",
+  "version": "0.2.33",
   "private": true,
   "description": "Spell-Box Gringotts: deposits, withdrawals, transfers between vaults and statements.",
   "license": "MIT",

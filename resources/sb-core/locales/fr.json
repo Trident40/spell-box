@@ -63,6 +63,7 @@
   "core.accounts.kickWrong": "Trop de mots de passe incorrects.",
   "core.accounts.kickUnlinked": "Ton compte Spell-Box a été dissocié par l'équipe. Reconnecte-toi et utilise ton mot de passe.",
   "core.characters.nameRules": "Les noms doivent faire de {min} à {max} lettres (espaces, traits d'union et apostrophes acceptés).",
+  "core.characters.badDetails": "Cette date de naissance, nationalité ou civilité ne semble pas correcte. Les dates s'écrivent ainsi : 1880-09-01.",
   "core.characters.full": "Tu as déjà {count, plural, one {# personnage} other {# personnages}}.",
   "core.characters.notYours": "Ce personnage n'est pas sur ton compte.",
   "core.characters.inPlay": "Ce personnage est déjà en jeu.",

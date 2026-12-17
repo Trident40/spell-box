@@ -26,5 +26,18 @@
   "admin.report.sent": "Bildirimin ekibe ulaştı ({ref}). Teşekkürler!",
   "admin.report.saved": "Şu anda çevrimiçi ekip üyesi yok ama bildirimin kaydedildi ({ref}) ve görecekler.",
   "admin.report.cooldown": "Yeni bir bildirim göndermeden önce bir dakika bekle.",
-  "admin.report.closed": "Ekip {ref} numaralı bildirimini kapattı: {note}"
+  "admin.report.closed": "Ekip {ref} numaralı bildirimini kapattı: {note}",
+  "admin.edit.name": "Bir yetkili adını değiştirdi. Artık adın {name}.",
+  "admin.edit.details": "Bir yetkili karakterinin bilgilerini güncelledi.",
+  "admin.edit.charselect": "Bir yetkili seni karakter seçimine geri gönderdi. Karakterin kaydedildi.",
+  "admin.edit.year": "Bir yetkili seni {year}. sınıfa geçirdi.",
+  "admin.edit.record": "Bir yetkili okul kaydını güncelledi.",
+  "admin.edit.house": "Bir yetkili seni {house} binasına aldı.",
+  "admin.edit.unsorted": "Bir yetkili seni binandan çıkardı. Yeniden seçileceksin.",
+  "admin.edit.graduate": "Bir yetkili seni mezun olarak işaretledi. Hogwarts sonrası hayata hoş geldin!",
+  "admin.edit.student": "Bir yetkili seni Hogwarts'a geri gönderdi, {year}. sınıf.",
+  "admin.edit.pointsReason": "yetkili kararı",
+  "admin.edit.level": "Bir yetkili seviyeni {level} yaptı.",
+  "admin.edit.job": "Bir yetkili seni {job} yaptı.",
+  "admin.edit.jobRemoved": "Bir yetkili işini elinden aldı. Artık {job} olarak devam ediyorsun."
 }

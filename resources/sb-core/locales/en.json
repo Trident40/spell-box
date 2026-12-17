@@ -71,6 +71,7 @@
   "core.accounts.kickUnlinked": "Your Spell-Box account was unlinked by staff. Rejoin and sign in with your password.",
 
   "core.characters.nameRules": "Names need {min} to {max} letters (spaces, hyphens and apostrophes are fine).",
+  "core.characters.badDetails": "That birthdate, nationality or pronoun doesn't look right. Birthdates look like 1880-09-01.",
   "core.characters.full": "You already have {count, plural, one {# character} other {# characters}}.",
   "core.characters.notYours": "That character is not on your account.",
   "core.characters.inPlay": "That character is already in play.",
