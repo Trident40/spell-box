@@ -1,6 +1,6 @@
 {
   "name": "@spellbox/tests",
-  "version": "0.2.32",
+  "version": "0.2.33",
   "private": true,
   "description": "Runs every Spell-Box resource together on a fake ArcaneMP host.",
   "license": "MIT",

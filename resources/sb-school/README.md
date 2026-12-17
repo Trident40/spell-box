@@ -18,7 +18,11 @@ Each year is split into sections by house pairing (Gryffindor with Slytherin, Hu
 
 At every bell, students get the game's gold mission route to their classroom on the map, minimap and compass. Walk into the room and you're marked present. `/pointme` casts the Four-Point Spell if you'd rather be told which way to go.
 
-For that, sb-school needs to know where the rooms are. Stand in each one and type `/place set <id>` (a subject id, `great_hall`, `library` or `common_<house>`). It's saved to `config/places.json`. `/getloc` output pastes straight into that file too.
+Every classroom and all four common rooms come already placed, using the game's own room data: the spot in the room and the room's actual shape, so "in class" and "in bed" mean inside the walls rather than near a dot. Nothing to set up there.
+
+Two places aren't in that data yet: the Great Hall and the Library. Stand in each and type `/place set <id>`. It's saved to `config/places.json`, and `/getloc` output pastes straight into that file too.
+
+Want a subject somewhere else? `/place set <id>` where you stand, or `/place use <id> <game room>` to point it at another of the game's rooms (`/place rooms` lists them: Alchemy, Muggle Studies, Music, Detention and more). `/place clear <id>` puts it back. A server that already has a `places.json` picks up the game's rooms for anything nobody had set, and keeps everything staff did set.
 
 ## Learning spells
 

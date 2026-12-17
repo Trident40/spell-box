@@ -9,7 +9,8 @@ import { createClasses, fromNow, GUIDANCE_KEY, type Classes, type SchoolWorld } 
 import { locales } from '../locales/index.js';
 import { clockText, createDay } from './day.js';
 import { createHouseCup, houseCupMigration, type HouseCup } from './housecup.js';
-import { createPlaces, type PlacesApi } from './places.js';
+import { createPlaces, fillFromDefaults, type PlacesApi } from './places.js';
+import { findGameLocation, HOGWARTS_LOCATIONS } from './hogwarts.js';
 import { createTranscripts, transcriptMigration, type Transcripts } from './transcript.js';
 
 export type { SchoolWorld } from './classes.js';
@@ -64,7 +65,12 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
   const placeList: Places = options.places !== undefined
     ? placesSchema.parse(options.places)
     : loadConfig(options.resourceDir, 'places', placesSchema, defaultPlaces, (m) => log.info(m));
-  const places = createPlaces(options.places !== undefined ? null : options.resourceDir, placeList);
+  const shippedPlaces = placesSchema.parse(defaultPlaces);
+  if (options.places === undefined) {
+    const filled = fillFromDefaults(placeList, shippedPlaces);
+    if (filled.length) log.info(`using the game's own rooms for ${filled.length} places nobody had set (${filled.join(', ')}).`);
+  }
+  const places = createPlaces(options.places !== undefined ? null : options.resourceDir, placeList, shippedPlaces);
   const world = options.world;
 
   sb.i18n.register('sb-school', locales);
@@ -673,12 +679,27 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
 
   /* ---- places: where the classrooms are ---- */
 
-  sb.commands.register('place', { help: '/place set <id> [radius] | clear <id> | list | here', permission: 'school.places', preLogin: true }, (_p, args, source) => {
+  sb.commands.register('place', { help: '/place set <id> [radius] | use <id> <game room> | clear <id> | list | here | rooms', permission: 'school.places', preLogin: true }, (_p, args, source) => {
     const [action, raw, radiusArg] = args;
     const id = raw?.toLowerCase();
     if (action === 'list') {
-      for (const [pid, pl] of Object.entries(places.all())) say(source, `${pid}: ${pl.label} ${pl.position ? `(set, ${pl.radius} m${pl.region ? `, ${pl.region}` : ''})` : '- not set'}`);
+      for (const [pid, pl] of Object.entries(places.all())) {
+        const how = pl.volume ? `the game's room${pl.region ? ` ${pl.region}` : ''}` : `${pl.radius} m${pl.region ? `, ${pl.region}` : ''}`;
+        say(source, `${pid}: ${pl.label} ${pl.position ? `(set, ${how})` : '- not set'}`);
+      }
       return;
+    }
+    if (action === 'rooms') {
+      const filter = raw?.toLowerCase();
+      const ids = Object.keys(HOGWARTS_LOCATIONS).filter((k) => !filter || k.toLowerCase().includes(filter));
+      return say(source, ids.length ? `The game's rooms: ${ids.join(', ')}` : `No game room matches "${raw}".`);
+    }
+    if (action === 'use' && id) {
+      if (!places.get(id) && !subjects[id]) return say(source, `There's no place "${id}". Use a subject id, great_hall, library or common_<house> (see /place list).`);
+      const found = radiusArg ? findGameLocation(radiusArg) : undefined;
+      if (!found) return say(source, `Usage: /place use <id> <game room>, like /place use potions HOG_Class_Potions. /place rooms lists them.`);
+      const pl = places.use(id, found[0], found[1], places.get(id)?.label ?? subjects[id]?.label);
+      return say(source, `${pl.label} is now the game's ${found[0]}. Saved to config/places.json.`);
     }
     const here = world?.where(source) ?? null;
     if (action === 'here') {
@@ -693,8 +714,11 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
       const pl = places.set(id, here, radius, places.get(id)?.label ?? subjects[id]?.label);
       return say(source, `${pl.label} is here now (${pl.radius} m around you${pl.region ? `, and anywhere the game calls ${pl.region}` : ''}). Saved to config/places.json.`);
     }
-    if (action === 'clear' && id) return say(source, places.clear(id) ? `${places.label(id)} is no longer set.` : `There's no place "${id}".`);
-    say(source, 'Usage: /place set <id> [radius in metres] | /place clear <id> | /place list | /place here');
+    if (action === 'clear' && id) {
+      if (!places.clear(id)) return say(source, `There's no place "${id}".`);
+      return say(source, places.known(id) ? `${places.label(id)} is back to the game's own room.` : `${places.label(id)} is no longer set.`);
+    }
+    say(source, 'Usage: /place set <id> [radius in metres] | /place use <id> <game room> | /place clear <id> | /place list | /place here | /place rooms [filter]');
   });
 
   sb.commands.register('attend', { help: 'school.help.attend', studentsOnly: true }, (p, args, source) => {

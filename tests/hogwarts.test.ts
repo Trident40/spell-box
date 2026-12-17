@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { getSchool, getSpells } from '@spellbox/sdk';
-import { defaultSchool } from '../resources/sb-school/server/defaults.js';
+import { defaultPlaces, defaultSchool } from '../resources/sb-school/server/defaults.js';
 import { boot, flush, playable, type World } from './harness.js';
 
 let w: World;
 const start = async (options?: Parameters<typeof boot>[0]) => { w = await boot(options); return w; };
 afterEach(async () => { await w?.stop(); });
+/** No classroom marked, so nobody has to stand anywhere (these tests have no world positions). */
+const unplaced = Object.fromEntries(Object.entries(defaultPlaces).map(([id, p]) => [id, { label: p.label, position: null, radius: p.radius, region: '' }]));
 
 describe('spell locking', () => {
   it('sends the spell policy on load, and relocks a revoked spell', async () => {
@@ -29,7 +31,7 @@ describe('spell locking', () => {
 
 describe('classes', () => {
   it('runs a class: students attend, get the theory, practise, and earn points', async () => {
-    await start();
+    await start({ places: unplaced });
     const student = await playable(w, 1, 'acc-1');
     const prof = w.host.join(2, 'acc-owner');
     await flush();
@@ -58,7 +60,7 @@ describe('classes', () => {
   });
 
   it('lets a fumbled practice be tried again with /practice', async () => {
-    await start({ school: { day: { enabled: false }, learning: { practiceCooldownSeconds: 0 } } });
+    await start({ school: { day: { enabled: false }, learning: { practiceCooldownSeconds: 0 } }, places: unplaced });
     const student = await playable(w, 1, 'acc-1');
     w.host.join(2, 'acc-owner');
     await flush();
@@ -80,7 +82,7 @@ describe('classes', () => {
   });
 
   it('passes a lesson with no spell on the theory alone', async () => {
-    await start();
+    await start({ places: unplaced });
     await playable(w, 1, 'acc-1');
     w.host.join(2, 'acc-owner');
     await flush();
@@ -91,7 +93,7 @@ describe('classes', () => {
   });
 
   it("only tells students who take the subject, and won't let others in", async () => {
-    await start();
+    await start({ places: unplaced });
     const student = await playable(w, 1, 'acc-1');
     w.host.join(2, 'acc-owner');
     await flush();
