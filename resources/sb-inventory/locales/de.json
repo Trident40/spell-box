@@ -174,5 +174,6 @@
   "core.item.gloves_fingerless": "Schwarze fingerlose Handschuhe",
   "core.item.spectacles_round": "Runde Brille mit Silberrand",
   "core.item.spectacles_halfmoon": "Halbmondbrille mit Goldrand",
-  "core.item.goggles_quidditch": "Quidditch-Brille"
+  "core.item.goggles_quidditch": "Quidditch-Brille",
+  "inventory.restrained": "Deine Hände sind gefesselt. Das geht erst, wenn du freigelassen wirst."
 }

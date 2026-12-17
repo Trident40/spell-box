@@ -1,6 +1,6 @@
 {
   "name": "sb-shops",
-  "version": "0.2.31",
+  "version": "0.2.32",
   "private": true,
   "description": "Spell-Box shops: counters players buy from, trade shops run by a job, and deed shops players own and staff.",
   "license": "MIT",

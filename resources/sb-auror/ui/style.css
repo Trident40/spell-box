@@ -1,0 +1,220 @@
+/* sb-auror: the Auror Office. Midnight glass and candlelight gold like the rest of Spell-Box,
+   with parchment for the paperwork and a touch of Ministry red. */
+
+body { pointer-events: none; }
+#office, #office * { pointer-events: auto; }
+#office { --ministry: #8e2a24; --ministry-hi: #d9655a; position: fixed; inset: 0; display: grid; place-items: center; z-index: 10; animation: fade-in .35s var(--ease); }
+#office.leaving { animation: fade-out .26s var(--ease) forwards; }
+#office.busy .page { cursor: progress; }
+#office .veil {
+  position: absolute; inset: 0;
+  background:
+    radial-gradient(900px 500px at 50% 115%, rgba(142, 42, 36, .22), transparent 60%),
+    radial-gradient(ellipse at center, rgba(10, 11, 24, .55), rgba(4, 4, 10, .9));
+}
+
+/* ---------- the desk ---------- */
+.desk {
+  position: relative; display: grid; grid-template-columns: 250px 1fr; width: min(1240px, 94vw); height: min(760px, 90vh);
+  background: linear-gradient(180deg, rgba(20, 21, 42, .96), rgba(9, 10, 22, .97));
+  border: 1px solid var(--hairline); border-radius: 6px; overflow: hidden;
+  box-shadow: 0 40px 90px -20px rgba(0, 0, 0, .85), 0 0 0 1px rgba(0, 0, 0, .5), var(--sheen);
+  animation: rise .45s var(--ease);
+}
+.close {
+  position: absolute; top: 12px; right: 14px; width: 34px; height: 34px; border-radius: 50%; cursor: pointer;
+  background: transparent; border: 1px solid var(--hairline); color: var(--text-dim); font-size: 22px; line-height: 1;
+  transition: color .2s, border-color .2s, transform .2s var(--ease);
+}
+.close:hover { color: var(--gold-hi); border-color: var(--gold); transform: rotate(90deg); }
+
+/* ---------- the rail ---------- */
+.rail {
+  position: relative; display: flex; flex-direction: column; gap: 14px; padding: 28px 20px 20px;
+  background:
+    linear-gradient(180deg, rgba(142, 42, 36, .16), transparent 45%),
+    linear-gradient(90deg, rgba(5, 5, 12, .45), rgba(5, 5, 12, .15));
+  border-right: 1px solid rgba(212, 175, 55, .18);
+}
+.rail .crest {
+  width: 74px; height: 74px; margin: 0 auto; border-radius: 50%;
+  background:
+    radial-gradient(circle at 35% 30%, rgba(255, 240, 200, .25), transparent 40%),
+    radial-gradient(circle, #a8322b 0 52%, #6e1712 53% 62%, var(--gold) 63% 66%, transparent 67%);
+  box-shadow: 0 0 0 1px rgba(0,0,0,.5), 0 10px 30px -8px rgba(142, 42, 36, .8), 0 0 40px -10px rgba(212, 175, 55, .4);
+  position: relative;
+}
+.rail .crest::after { /* the M of the Ministry, pressed into the wax */
+  content: 'M'; position: absolute; inset: 0; display: grid; place-items: center;
+  font: 700 30px/1 var(--display); color: #ffd9cc; text-shadow: 0 -1px 0 rgba(60,0,0,.7), 0 1px 0 rgba(255,200,170,.3);
+}
+.rail .dept { text-align: center; font-family: var(--display); font-size: 9.5px; letter-spacing: .2em; text-transform: uppercase; color: var(--text-dim); line-height: 1.5; }
+.rail h1 {
+  margin: -6px 0 0; text-align: center; font-family: var(--display); font-size: 24px; letter-spacing: .12em; font-weight: 700;
+  background: linear-gradient(180deg, #fff6d6, var(--gold-hi) 45%, var(--gold) 75%, var(--gold-lo)); -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.rail .me { display: grid; gap: 2px; justify-items: center; text-align: center; padding: 12px 8px 14px; border-top: 1px solid rgba(212,175,55,.15); border-bottom: 1px solid rgba(212,175,55,.15); }
+.rail .me .name { font-size: 20px; font-weight: 600; }
+.rail .me .grade { font-family: var(--display); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--gold-hi); }
+.rail .me .job { font-style: italic; color: var(--text-dim); font-size: 15px; margin-bottom: 6px; }
+.tabs { display: grid; gap: 4px; }
+.tab {
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px; cursor: pointer; text-align: left;
+  background: transparent; border: 1px solid transparent; border-radius: 3px; color: var(--text-dim);
+  font-family: var(--display); font-size: 12px; letter-spacing: .12em; text-transform: uppercase;
+  transition: color .2s, background .2s, border-color .2s;
+}
+.tab .sb-glyph { font-size: 20px; }
+.tab span:first-of-type { flex: 1; }
+.tab:hover { color: var(--text); background: rgba(212, 175, 55, .05); }
+.tab.on { color: var(--gold-hi); border-color: var(--hairline); background: linear-gradient(90deg, rgba(212, 175, 55, .14), rgba(212, 175, 55, .02)); box-shadow: inset 2px 0 0 var(--gold); }
+.backup { margin-top: auto; display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 12px; padding: 12px 14px; color: #ffcbc3; border-color: rgba(224, 103, 90, .5); }
+.backup:hover { color: #fff; border-color: var(--ministry-hi); background: rgba(142, 42, 36, .25); box-shadow: 0 0 24px -6px rgba(224, 103, 90, .6); }
+.backup .sb-glyph { font-size: 18px; }
+
+/* ---------- the page ---------- */
+.page { padding: 30px 36px 30px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; animation: rise .35s var(--ease); }
+.head h2 { display: flex; align-items: center; gap: 12px; margin: 0; font-family: var(--display); font-size: 22px; letter-spacing: .1em; text-transform: uppercase; color: var(--gold-hi); }
+.head h2 .sb-glyph { font-size: 28px; color: var(--gold); }
+.head p { margin: 4px 0 0; font-style: italic; color: var(--text-dim); font-size: 17px; }
+h3 { margin: 6px 0 8px; font-family: var(--display); font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: var(--text-dim); font-weight: 600; }
+.cols { display: grid; grid-template-columns: minmax(250px, 320px) 1fr; gap: 24px; min-height: 0; }
+.col { display: flex; flex-direction: column; min-width: 0; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.row.end { justify-content: flex-end; }
+.btn.small { padding: 6px 12px; font-size: 10.5px; }
+.hint { margin: 0; font-style: italic; color: var(--text-dim); font-size: 15px; }
+.empty { display: flex; align-items: center; gap: 10px; padding: 18px; color: var(--text-dim); font-style: italic; border: 1px dashed rgba(212,175,55,.2); border-radius: 4px; }
+.empty .sb-glyph { font-size: 22px; opacity: .6; }
+.input.notes { min-height: 64px; resize: vertical; font-size: 17px; border: 1px solid rgba(212,175,55,.2); border-radius: 3px; padding: 8px 10px; background: rgba(5,5,12,.3); }
+.input.minutes { width: 130px; font-size: 17px; }
+.input.cell { font-size: 16px; min-width: 180px; }
+
+/* ---------- picking a person ---------- */
+.picker { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.picker > .input { font-size: 17px; }
+.people { display: grid; gap: 4px; max-height: 380px; overflow-y: auto; padding-right: 4px; }
+.person {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px; cursor: pointer; text-align: left;
+  background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.05); border-radius: 3px; transition: border-color .2s, background .2s;
+}
+.person:hover { border-color: var(--hairline); background: rgba(212,175,55,.06); }
+.person.on { border-color: var(--gold); }
+.person .who { display: grid; flex: 1; min-width: 0; }
+.person .who b { font-weight: 600; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.person .who small { color: var(--text-dim); font-size: 13px; }
+.person .marks { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; max-width: 50%; }
+.lookup { display: flex; gap: 8px; align-items: flex-end; }
+.lookup .input { flex: 1; font-size: 16px; }
+.chosen { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--hairline); border-radius: 4px; background: rgba(212,175,55,.06); }
+.chosen b { flex: 1; font-size: 19px; }
+.chosen .sb-glyph { font-size: 22px; color: var(--gold); }
+
+/* ---------- charges ---------- */
+.charges { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; }
+.charge {
+  display: grid; grid-template-columns: 22px 1fr; grid-template-rows: auto auto; column-gap: 8px; align-items: start; text-align: left;
+  padding: 9px 10px; cursor: pointer; border-radius: 3px; background: rgba(5,5,12,.35); border: 1px solid rgba(255,255,255,.06);
+  transition: border-color .2s, background .2s, transform .15s var(--ease);
+}
+.charge:hover { border-color: var(--hairline); }
+.charge:active { transform: scale(.99); }
+.charge .tick { grid-row: span 2; width: 20px; height: 20px; margin-top: 1px; display: grid; place-items: center; border: 1px solid var(--hairline); border-radius: 2px; color: transparent; }
+.charge .tick .sb-glyph { font-size: 15px; }
+.charge .what { font-size: 16px; line-height: 1.2; }
+.charge .cost { font-family: var(--display); font-size: 10.5px; letter-spacing: .08em; color: var(--text-dim); display: flex; gap: 8px; margin-top: 3px; }
+.charge .cost em { font-style: normal; color: #f3a69c; }
+.charge.on { border-color: rgba(224,103,90,.6); background: linear-gradient(180deg, rgba(142,42,36,.28), rgba(142,42,36,.12)); }
+.charge.on .tick { background: var(--ministry); border-color: var(--ministry-hi); color: #ffe6d2; }
+
+.totals { display: flex; gap: 12px; margin-top: 12px; }
+.totals > div { flex: 1; display: grid; gap: 2px; padding: 10px 14px; border-radius: 3px; background: rgba(5,5,12,.4); border: 1px solid rgba(212,175,55,.15); }
+.totals span { font-family: var(--display); font-size: 10px; letter-spacing: .18em; text-transform: uppercase; color: var(--text-dim); }
+.totals b { font-size: 21px; font-weight: 600; color: var(--gold-hi); }
+.outcomes { display: grid; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(212,175,55,.12); }
+
+/* ---------- wanted posters ---------- */
+.posters { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
+.poster {
+  position: relative; display: grid; gap: 6px; justify-items: center; text-align: center; padding: 18px 16px 14px;
+  color: var(--parchment-ink); border-radius: 2px;
+  background:
+    radial-gradient(circle at 20% 10%, rgba(255,255,255,.35), transparent 40%),
+    radial-gradient(circle at 80% 90%, rgba(120,80,30,.25), transparent 50%),
+    linear-gradient(180deg, #f1e3bf, #e2cc97);
+  box-shadow: 0 16px 30px -12px rgba(0,0,0,.8), inset 0 0 40px rgba(120,80,30,.25);
+  transform: rotate(-.6deg); transition: transform .3s var(--ease);
+  animation: rise .5s var(--ease) both;
+}
+.poster:nth-child(2n) { transform: rotate(.7deg); }
+.poster:hover { transform: rotate(0) translateY(-3px); }
+.poster::before { content: ''; position: absolute; top: 7px; left: 50%; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #e98a7e, #7d1d16); box-shadow: 0 2px 3px rgba(0,0,0,.5); }
+.poster .ministry { font-family: var(--display); font-size: 8.5px; letter-spacing: .18em; text-transform: uppercase; color: #6b4a22; margin-top: 6px; }
+.poster h4 { margin: 0; font-family: var(--display); font-size: 30px; letter-spacing: .16em; color: var(--ministry); text-shadow: 0 1px 0 rgba(255,255,255,.4); }
+.poster .pname { font-size: 23px; font-weight: 700; line-height: 1.1; }
+.poster .pfor { font-size: 15px; font-style: italic; line-height: 1.25; }
+.poster .preason { font-size: 14px; color: #5a3d1c; }
+.poster .preward { display: grid; margin-top: 2px; }
+.poster .preward span { font-family: var(--display); font-size: 9px; letter-spacing: .2em; text-transform: uppercase; color: #6b4a22; }
+.poster .preward b { font-size: 20px; color: var(--ministry); }
+.poster footer { width: 100%; display: flex; justify-content: space-between; gap: 6px; margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(90,60,20,.3); font-size: 12px; color: #6b4a22; }
+.poster .btn-ghost { color: var(--parchment-ink); border-color: rgba(90,60,20,.45); }
+.poster .btn-ghost:hover { color: var(--ministry); border-color: var(--ministry); }
+.issue { padding: 16px; border: 1px solid var(--hairline); border-radius: 4px; background: rgba(212,175,55,.04); }
+.issue .row .input { flex: 1; min-width: 180px; font-size: 17px; }
+
+/* ---------- records ---------- */
+.summary { display: flex; gap: 12px; }
+.summary > div { flex: 1; display: grid; justify-items: center; padding: 12px; border: 1px solid rgba(212,175,55,.15); border-radius: 3px; background: rgba(5,5,12,.35); }
+.summary b { font-family: var(--display); font-size: 24px; color: var(--gold-hi); }
+.summary span { font-size: 14px; color: var(--text-dim); font-style: italic; }
+.cases { display: grid; gap: 8px; }
+.case { display: grid; gap: 4px; padding: 12px 14px; border-radius: 3px; background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.06); border-left: 2px solid var(--ministry); }
+.case.pardoned { opacity: .65; border-left-color: var(--gold); }
+.case .top { display: flex; align-items: center; gap: 6px; }
+.case .top b { font-family: var(--display); letter-spacing: .08em; font-size: 13px; }
+.case .date { margin-left: auto; color: var(--text-dim); font-size: 13px; }
+.case .who { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.case .for { font-style: italic; }
+.case .facts { display: flex; gap: 14px; flex-wrap: wrap; font-size: 14px; color: var(--text-dim); }
+.case .notes-text { margin: 2px 0 0; padding: 6px 10px; font-size: 15px; background: rgba(5,5,12,.35); border-radius: 2px; white-space: pre-wrap; }
+.case .btn { justify-self: start; }
+.warrant-line { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,.05); }
+.warrant-line b { font-family: var(--display); font-size: 12px; }
+.warrant-line .date { margin-left: auto; color: var(--text-dim); font-size: 13px; }
+
+/* ---------- custody ---------- */
+.treasury { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 3px; border: 1px solid var(--hairline); background: rgba(212,175,55,.06); }
+.treasury .sb-glyph { font-size: 22px; color: var(--gold); }
+.treasury span { flex: 1; font-family: var(--display); font-size: 11px; letter-spacing: .16em; text-transform: uppercase; color: var(--text-dim); }
+.treasury b { font-size: 20px; color: var(--gold-hi); }
+.cells { display: grid; gap: 6px; }
+.prisoner {
+  display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 3px;
+  background: repeating-linear-gradient(90deg, rgba(255,255,255,.025) 0 2px, transparent 2px 46px), rgba(5,5,12,.4);
+  border: 1px solid rgba(255,255,255,.06);
+}
+.prisoner.azkaban { border-left: 2px solid #6d7bb8; }
+.prisoner.cell { border-left: 2px solid var(--gold-lo); }
+.prisoner .who { flex: 1; display: grid; }
+.prisoner .who b { font-size: 18px; }
+.prisoner .who small { color: var(--text-dim); font-size: 13px; }
+.prisoner .left { font-family: var(--display); font-size: 20px; color: var(--gold-hi); min-width: 70px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ---------- toasts and questions ---------- */
+.toasts { position: fixed; top: 22px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; z-index: 30; pointer-events: none; }
+.toast {
+  display: flex; align-items: center; gap: 10px; padding: 10px 18px; border-radius: 3px; font-size: 17px;
+  background: linear-gradient(180deg, rgba(20,21,42,.97), rgba(10,11,24,.97)); border: 1px solid var(--hairline);
+  box-shadow: 0 14px 30px -10px rgba(0,0,0,.8); animation: rise .3s var(--ease); transition: opacity .5s, transform .5s var(--ease);
+}
+.toast.ok .sb-glyph { color: var(--ok); }
+.toast.err { border-color: rgba(224,103,90,.6); }
+.toast.err .sb-glyph { color: var(--err); }
+.toast.out { opacity: 0; transform: translateY(-8px); }
+.ask { position: fixed; inset: 0; z-index: 25; display: grid; place-items: center; background: rgba(4,4,10,.6); animation: fade-in .2s var(--ease); }
+.ask-box { position: relative; display: grid; gap: 14px; width: min(460px, 90vw); padding: 26px 28px; border-radius: 4px; background: linear-gradient(180deg, var(--night-2), var(--night-1)); border: 1px solid var(--hairline); box-shadow: 0 30px 60px -10px rgba(0,0,0,.9); animation: rise .25s var(--ease); }
+.ask-box p { margin: 0; font-size: 19px; }
+.ask-box .input { font-size: 18px; }
+
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

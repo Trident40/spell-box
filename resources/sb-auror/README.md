@@ -1,0 +1,104 @@
+# sb-auror ⚖️
+
+Law and order for your town. Aurors and the Magical Law Enforcement Patrol can tie people up with Incarcerous, lead them by the arm, search them, take their wand, and then decide what happens in the **Auror Office**: a caution, a fine, a holding cell or a stretch in Azkaban. Everything goes on a criminal record that stays in the database, and wanted posters go up on your sb-billboards boards by themselves.
+
+It needs **sb-core**. It gets a lot better with **sb-3rdeye** (all the hands-on stuff lives there), **sb-inventory** (searching and seizing), **sb-gringotts** (fines that dip into the vault) and **sb-billboards** (wanted posters).
+
+## Who can do what
+
+By default two jobs from `jobs.json` are law enforcement. Each power unlocks at a grade, and you can move any of them in `config/auror.json`:
+
+| Power | Auror Office | Magical Law Enforcement Patrol |
+| --- | --- | --- |
+| Restrain, escort, search, holding cells, fines, records | Trainee Auror (0) | Patrol Wizard (0) |
+| Take a wand | Trainee Auror (0) | Senior Patrol Wizard (1) |
+| Send to Azkaban | Auror (1) | never |
+| Issue warrants | Senior Auror (2) | Patrol Captain (2) |
+| Pardon a case | Head of the Auror Office (3) | never |
+
+Officers have to be on duty (`/duty`) unless you turn `dutyRequired` off. The top grade of each force is its boss, so they hire, fire and promote from the usual jobs boss menu.
+
+## On the street
+
+Hold the 3rd eye on someone within reach:
+
+- **Incarcerous (restrain)**: a short cast, then ropes. They can't walk, cast, or touch their satchel. If they log out tied up, they come back tied up where they were.
+- **Relashio (release)**: off come the ropes.
+- **Lead them by the arm**: they walk behind you until you let go.
+- **Search them**: you see their purse and satchel. Contraband (a Cursed Artefact by default) can be seized as evidence. Senior officers can seize anything.
+- **Confiscate their wand / Give it back**: no wand, no spells.
+- **Open a case file / Check their record**: jumps straight into the Office with them picked.
+
+Someone who's tied up can press **Space** to struggle. It takes a few seconds and works one time in five, with a breather in between. Nobody can struggle while they're being led. Officers on duty nearby (within 50 m) hear about it when someone breaks free. Don't like it? Set `restrain.struggle` to `false`.
+
+There are commands too, for when the eye isn't handy: `/incarcerous <id>`, `/relashio <id>`, `/escort <id>`, `/search <id>`, and `/backup`, which sends a Patronus to every officer on duty and puts a marker on their map.
+
+## The Auror Office
+
+**F5** (or `/auror`) opens it for officers. Players can move the key under the game's Controls.
+
+- **Case file**: pick the suspect (anyone in town, or a citizen id for someone who isn't), tick the charges, add notes, and choose: caution, fine, holding cell or Azkaban. The fine and the time add up from the charges. Fines come out of the purse first and then the vault. Anything they can't pay is noted on the case.
+- **Wanted**: open warrants as parchment posters. Issue a new one with a reason and an optional reward, or withdraw one. Filing a case against someone serves their warrants.
+- **Records**: every case and warrant for a person, with the total fines and Azkaban sentences. Heads of the Office can pardon a case here: it stays on file, marked as pardoned, and lets them out if they're still inside.
+- **Custody**: everyone in a cell or Azkaban, how long they've got left, and a button to let them out early.
+
+## Cells and Azkaban
+
+Time only counts down while the prisoner is in town, so nobody waits out their sentence by logging off. Anyone who wanders too far gets pulled back. When the time's up they're let out at the release point.
+
+Staff set the places up in game. Stand where you want it and type:
+
+```
+/aurorplace azkaban                 where Azkaban prisoners are kept
+/aurorplace release                 where people are let out
+/aurorplace cell <name> [label]     a holding cell (add as many as you like)
+/aurorplace remove <name>
+/aurorplace list
+```
+
+Until Azkaban and a release point exist, the Office won't send anyone there and says so. A holding cell goes to whichever one is emptiest.
+
+Staff with `admin.auror` also get `/release <id>` (out of custody, ropes off, wand back) and `/clearrecord <id or citizen id>` (pardons every case on their record and closes their warrants).
+
+## Wanted posters
+
+If sb-billboards is running, every board whose name contains `wanted` shows the open warrants as posters, and a "no one is wanted" notice when there aren't any. Change the word with `billboards.match`.
+
+## Config
+
+`config/auror.json` is written the first time the server starts. The bits you'll most likely touch:
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `key` | `"f5"` | Opens the Office. F9 and F12 can't be used. |
+| `dutyRequired` | `true` | Only work while on duty. |
+| `forces` | auror, mlep | Which jobs are law enforcement and the grade each power unlocks at. |
+| `reach` | `250` | How close you have to be for hands-on stuff, in cm. |
+| `restrain.castMs` | `1500` | How long Incarcerous takes. |
+| `restrain.struggle` / `breakChance` / `struggleCooldown` | `true` / `0.2` / `30` | Struggling free. |
+| `restrain.keepOnLogout` | `true` | Logging out doesn't untie you. |
+| `search.contraband` | `["dark_artefact"]` | Items any officer can seize. |
+| `search.seizeAnythingFrom` | `2` | Grade that can seize anything. `-1` for nobody. |
+| `cells.maxMinutes` / `defaultMinutes` | `15` / `5` | Holding cell limits. |
+| `azkaban.maxMinutes` | `60` | Longest Azkaban sentence. |
+| `fines.max` | `"1000g"` | Biggest fine on one case. |
+| `fines.mode` | `"vanish"` | `"vanish"` takes fines out of the game, `"treasury"` keeps them in a Ministry treasury the Office can see. |
+| `fines.fromVault` | `true` | Take the rest from Gringotts when the purse runs dry. |
+| `charges` | 12 charges | Every charge with its fine and Azkaban minutes. Add your own. |
+| `warrants.maxReward` | `"500g"` | Biggest reward on a warrant. |
+| `billboards.enabled` / `match` | `true` / `"wanted"` | Posters on sb-billboards boards. |
+| `backup.seconds` | `180` | How long a backup marker stays on the map. |
+
+## For developers
+
+```ts
+import { getAuror } from '@spellbox/sdk';
+
+const auror = await getAuror();
+if (auror && auror.isRestrained(player)) { /* ... */ }
+const record = await auror?.record(citizenId);
+```
+
+The export has `powers`, `can`, `isRestrained`, `restrain`, `release`, `escort`, `stopEscort`, `hasWand`, `takeWand`, `returnWand`, `charge`, `custody`, `prisoners`, `free`, `warrant`, `closeWarrant`, `wanted`, `record` and `treasury`. Events on the bus: `auror:restrained`, `auror:released`, `auror:charged`, `auror:custody`, `auror:freed`, `auror:warrant`, `auror:backup`.
+
+Every officer action also lands in the sb-admin activity log.

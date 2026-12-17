@@ -305,6 +305,7 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
     banOf: (accountId) => { const b = store.findBan(String(accountId).toUpperCase(), []); return b ? record(b) : null; },
     history: async (accountId) => (await store.history({ accountId: String(accountId).toUpperCase(), limit: 200 })).rows.map(record),
     restart: async (minutes, reason) => plain(await admin.run(as(), 'restart', { minutes, reason: reason ?? '' })),
+    log: (action, target, detail, by) => admin.record({ ...as(by), via: 'game' }, String(action ?? ''), target == null ? null : String(target), String(detail ?? '')),
   };
 
   log.info(`staff tools ready (${Object.keys(PERMISSIONS).length} permissions, ${store.activeBans().length} ban(s) in force)`);

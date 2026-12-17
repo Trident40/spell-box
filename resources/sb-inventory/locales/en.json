@@ -174,5 +174,6 @@
   "core.item.gloves_fingerless": "Black Fingerless Gloves",
   "core.item.spectacles_round": "Silver Rimmed Circular Spectacles",
   "core.item.spectacles_halfmoon": "Gold Rimmed Half-moon Spectacles",
-  "core.item.goggles_quidditch": "Quidditch Goggles"
+  "core.item.goggles_quidditch": "Quidditch Goggles",
+  "inventory.restrained": "Your hands are bound. You can't do that until you're released."
 }
