@@ -66,6 +66,7 @@ select option { background: #11121f; }
 
 .sbx-chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
 .sbx-chips input { flex: 1; min-width: 90px; padding: 5px 8px; font-size: 15px; }
+.sbx-suggest { display: contents; }
 .sbx-chip { cursor: pointer; font-size: 10.5px; padding: .5em 1.3em .42em; transition: color .15s, opacity .15s; --ribbon: var(--text-dim); --ribbon-bg: rgba(255,255,255,.03); --ribbon-line: rgba(255,255,255,.16); }
 .sbx-chip:hover { --ribbon: var(--gold-hi); --ribbon-line: rgba(212,175,55,.5); }
 .sbx-chip.on { --ribbon: #1a1206; background: linear-gradient(180deg, var(--gold-hi), var(--gold)); }
@@ -120,7 +121,7 @@ select option { background: #11121f; }
 .sbx-callout small { color: var(--text-dim); }
 .sbx-counts { display: flex; gap: 8px; margin-left: auto; }
 .sbx-counts .c { font-style: normal; font-size: 13.5px; color: var(--text-dim); }
-.sbx-counts .c.warn { color: var(--sbx-warn); } .sbx-counts .c.ban { color: var(--sbx-bad); } .sbx-counts .c.kick { color: var(--sbx-blue); }
+.sbx-counts .c.warn { color: var(--sbx-warn); } .sbx-counts .c.ban { color: var(--sbx-bad); } .sbx-counts .c.kick { color: var(--sbx-blue); } .sbx-counts .c.edit { color: var(--sbx-good); }
 
 /* ---------- history ---------- */
 .sbx-hist { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border-radius: 6px; background: var(--sbx-card); border: 1px solid transparent; }
@@ -129,6 +130,8 @@ select option { background: #11121f; }
 .sbx-hist.warn .sbx-hist-ic { color: var(--sbx-warn); border-color: rgba(227,164,58,.5); }
 .sbx-hist.kick .sbx-hist-ic { color: var(--sbx-blue); border-color: rgba(122,167,232,.45); }
 .sbx-hist.note .sbx-hist-ic { color: var(--gold-hi); }
+.sbx-hist.edit .sbx-hist-ic { color: var(--sbx-good); border-color: rgba(111,191,115,.4); }
+.sbx-hist.edit .sbx-hist-reason { font-size: 15.5px; }
 .sbx-hist.live { border-color: rgba(224,103,90,.4); background: rgba(224,103,90,.06); }
 .sbx-hist.revoked { opacity: .55; }
 .sbx-hist.revoked .sbx-hist-reason { text-decoration: line-through; text-decoration-color: rgba(255,255,255,.3); }

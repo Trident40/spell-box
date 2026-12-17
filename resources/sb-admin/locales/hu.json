@@ -26,5 +26,18 @@
   "admin.report.sent": "A bejelentésed megérkezett a stábhoz ({ref}). Köszönjük!",
   "admin.report.saved": "Most nincs online stábtag, de a bejelentésed el van mentve ({ref}), és látni fogják.",
   "admin.report.cooldown": "Várj egy percet a következő bejelentés előtt.",
-  "admin.report.closed": "A stáb lezárta a(z) {ref} bejelentésedet: {note}"
+  "admin.report.closed": "A stáb lezárta a(z) {ref} bejelentésedet: {note}",
+  "admin.edit.name": "Egy stábtag megváltoztatta a neved. Mostantól {name} vagy.",
+  "admin.edit.details": "Egy stábtag frissítette a karaktered adatait.",
+  "admin.edit.charselect": "Egy stábtag visszaküldött a karakterválasztáshoz. A karaktered mentve lett.",
+  "admin.edit.year": "Egy stábtag áttett a(z) {year}. évfolyamba.",
+  "admin.edit.record": "Egy stábtag frissítette az iskolai bizonyítványodat.",
+  "admin.edit.house": "Egy stábtag áttett a(z) {house} házba.",
+  "admin.edit.unsorted": "Egy stábtag kivett a házadból. Újra beosztanak.",
+  "admin.edit.graduate": "Egy stábtag végzettnek jelölt. Üdv a Roxfort utáni életben!",
+  "admin.edit.student": "Egy stábtag visszaküldött a Roxfortba, {year}. évfolyam.",
+  "admin.edit.pointsReason": "a stáb döntése",
+  "admin.edit.level": "Egy stábtag {level}. szintre állított.",
+  "admin.edit.job": "Egy stábtag {job} munkakörbe helyezett.",
+  "admin.edit.jobRemoved": "Egy stábtag elvette a munkádat. Mostantól {job} vagy."
 }

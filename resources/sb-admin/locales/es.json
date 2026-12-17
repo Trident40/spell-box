@@ -26,5 +26,18 @@
   "admin.report.sent": "Tu reporte ha llegado al staff ({ref}). ¡Gracias!",
   "admin.report.saved": "Ahora mismo no hay staff conectado, pero tu reporte está guardado ({ref}) y lo verán.",
   "admin.report.cooldown": "Espera un minuto antes de enviar otro reporte.",
-  "admin.report.closed": "El staff cerró tu reporte {ref}: {note}"
+  "admin.report.closed": "El staff cerró tu reporte {ref}: {note}",
+  "admin.edit.name": "Un miembro del staff cambió tu nombre. Ahora eres {name}.",
+  "admin.edit.details": "Un miembro del staff actualizó los datos de tu personaje.",
+  "admin.edit.charselect": "Un miembro del staff te devolvió a la selección de personaje. Tu personaje se guardó.",
+  "admin.edit.year": "Un miembro del staff te pasó al curso {year}.",
+  "admin.edit.record": "Un miembro del staff actualizó tu expediente escolar.",
+  "admin.edit.house": "Un miembro del staff te cambió a {house}.",
+  "admin.edit.unsorted": "Un miembro del staff te sacó de tu casa. Volverás a ser seleccionado.",
+  "admin.edit.graduate": "Un miembro del staff te ha dado por graduado. ¡Bienvenido a la vida después de Hogwarts!",
+  "admin.edit.student": "Un miembro del staff te devolvió a Hogwarts, curso {year}.",
+  "admin.edit.pointsReason": "una decisión del staff",
+  "admin.edit.level": "Un miembro del staff puso tu nivel en {level}.",
+  "admin.edit.job": "Un miembro del staff te hizo {job}.",
+  "admin.edit.jobRemoved": "Un miembro del staff te quitó el trabajo. Ahora eres {job}."
 }

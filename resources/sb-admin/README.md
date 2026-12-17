@@ -12,17 +12,25 @@ Press **F7** (or type `/admin`). You get a panel on the left with tabs:
 - **Main**: quick toggles for noclip, invisible, god mode and session numbers over heads, plus heal
   yourself, teleport to your map marker and copy your position.
 - **Players**: everyone online with ping and job. Click one to open their card: message, go to,
-  bring, send back, spectate, freeze, heal, give money/items/jobs, warn, kick, ban, note. Their
-  details and full history sit underneath.
+  bring, send back, spectate, freeze, heal, warn, kick, ban, note, plus everything to edit their
+  character (see below). Their details and full history sit underneath.
 - **Reports**: what players sent with `/report`. Take one so the others know you've got it, then
   close it with a note (the player gets told).
-- **History**: every ban, warn, kick and note, searchable. Active bans have a filter of their own.
+- **History**: every ban, warn, kick, note and character edit, searchable. Active bans have a filter of their own.
 - **Log**: what the rest of the staff did, live.
 - **Server**: announcements, scheduled restarts, game time and weather.
 
 Warnings aren't just a chat line. The player gets a big box in the middle of the screen they have to
 sit through for a few seconds and then click "I understand". If they were offline, it's waiting for
 them next time they join. Frozen players get a little bar at the top so they know why they can't move.
+
+The card can also change pretty much anything about a character that's in play: name and details,
+school year, house, student or graduate, O.W.L.s and N.E.W.T.s, house points, school roles, spells,
+level, job and grade (any job, requirements skipped), remove job, duty, group, money (give, take or
+set) and items (give or take). These are overrides, so the school's rules don't get in the way. Every
+change goes in the Log tab and is saved on the player's record as an edit (`E-...`) with the before
+and after, so it's still there after a restart. Typed versions: `/setyear`, `/sethouse`, `/setstage`,
+`/setexam`, `/removejob`, `/setname`, `/charselect`, `/setmoney`, `/takeitem`.
 
 Spectate glides your camera along behind someone. Backspace (or `/spectate` again) stops it and puts
 you back where you were.
@@ -83,7 +91,16 @@ The session number is the one from `/id`. Most commands also take a Spell-Box id
 | `/settime <hour> [minute]`, `/setweather <name>` | `admin.world` |
 | `/restartin <minutes> [reason]`, `/restartin cancel` | `admin.server` |
 | `/givemoney <id> purse\|gringotts <amount>` (like `5g 3s`), `/takemoney ...` | `admin.money` |
+| `/setmoney <id> purse\|gringotts <amount>` | `admin.money` |
 | `/giveitem <id> <item> [count]` | `admin.items` |
+| `/takeitem <id> <item> [count]` | `admin.items` |
+| `/setyear <id> <1-7>` | `admin.school` |
+| `/sethouse <id> <house or none>` | `admin.school` |
+| `/setstage <id> student\|graduate` | `admin.school` |
+| `/setexam <id> owl\|newt <subject> <grade or none>` | `admin.school` |
+| `/removejob <id>` | `admin.jobs` |
+| `/setname <id> <first name> <last name>` | `admin.character` |
+| `/charselect <id>` | `admin.character` |
 | `/getloc [note]` | `admin.getloc` |
 | `/noclip` (or F8) | `admin.noclip` |
 | `/report [id] <what happened>` | everyone |
@@ -105,13 +122,13 @@ Server console: `sbadmin players`, `sbadmin kick|warn <who> <reason>`, `sbadmin 
 
 Roles live in sb-core's `core.json`. Spell-Box ships `owner`, `admin` and a new `moderator` role
 that can do the day-to-day stuff (kick, warn, notes, reports, spectate, freeze, teleport, heal,
-noclip) but not ban, give money or touch the server. Hand roles out with `sbadmin role add` or from
+noclip) but not ban, give money, edit characters or touch the server. Hand roles out with `sbadmin role add` or from
 the web panel.
 
 Full permission list: `admin.panel`, `admin.players`, `admin.kick`, `admin.warn`, `admin.ban`,
 `admin.notes`, `admin.history`, `admin.dm`, `admin.announce`, `admin.teleport`, `admin.spectate`,
 `admin.freeze`, `admin.heal`, `admin.noclip`, `admin.ghost`, `admin.ids`, `admin.money`,
-`admin.items`, `admin.jobs`, `admin.reports`, `admin.world`, `admin.server`, `admin.web`,
+`admin.items`, `admin.jobs`, `admin.character`, `admin.school`, `admin.spells`, `admin.level`, `admin.reports`, `admin.world`, `admin.server`, `admin.web`,
 `admin.console`, `admin.roles`, `admin.getloc`. IPs and hardware ids only show to people with
 `admin.ban`.
 

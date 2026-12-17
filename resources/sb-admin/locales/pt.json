@@ -26,5 +26,18 @@
   "admin.report.sent": "Sua denúncia chegou à staff ({ref}). Valeu!",
   "admin.report.saved": "Ninguém da staff está online agora, mas sua denúncia foi salva ({ref}) e eles vão ver.",
   "admin.report.cooldown": "Espere um minuto antes de enviar outra denúncia.",
-  "admin.report.closed": "A staff fechou sua denúncia {ref}: {note}"
+  "admin.report.closed": "A staff fechou sua denúncia {ref}: {note}",
+  "admin.edit.name": "Um membro da staff mudou o teu nome. Agora és {name}.",
+  "admin.edit.details": "Um membro da staff atualizou os dados da tua personagem.",
+  "admin.edit.charselect": "Um membro da staff mandou-te de volta à escolha de personagem. A tua personagem foi guardada.",
+  "admin.edit.year": "Um membro da staff passou-te para o {year}.º ano.",
+  "admin.edit.record": "Um membro da staff atualizou o teu registo escolar.",
+  "admin.edit.house": "Um membro da staff mudou-te para {house}.",
+  "admin.edit.unsorted": "Um membro da staff tirou-te da tua casa. Vais ser selecionado de novo.",
+  "admin.edit.graduate": "Um membro da staff marcou-te como graduado. Bem-vindo à vida depois de Hogwarts!",
+  "admin.edit.student": "Um membro da staff mandou-te de volta a Hogwarts, {year}.º ano.",
+  "admin.edit.pointsReason": "uma decisão da staff",
+  "admin.edit.level": "Um membro da staff pôs o teu nível em {level}.",
+  "admin.edit.job": "Um membro da staff fez de ti {job}.",
+  "admin.edit.jobRemoved": "Um membro da staff tirou-te o emprego. Agora és {job}."
 }

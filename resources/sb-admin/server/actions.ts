@@ -1,4 +1,5 @@
-import { formatCoins, parseCoins, type SpellBoxPlayer, type SpellBoxServerApi } from '@spellbox/sdk';
+import { type SpellBoxPlayer, type SpellBoxServerApi } from '@spellbox/sdk';
+import { characterDetails, editLists, registerCharacterActions } from './character.js';
 import { formatDuration, parseDuration, type AdminConfig } from './config.js';
 import type { ActionRecord, AdminStore, ReportRecord } from './store.js';
 
@@ -66,9 +67,13 @@ export const PERMISSIONS: Record<string, string> = {
   'admin.noclip': 'Noclip',
   'admin.ghost': 'Go invisible and god mode (yourself)',
   'admin.ids': 'Show session numbers over heads',
-  'admin.money': 'Give and take money',
-  'admin.items': 'Give items',
-  'admin.jobs': 'Set jobs',
+  'admin.money': 'Give, take and set money',
+  'admin.items': 'Give and take items',
+  'admin.jobs': 'Set any job at any grade (requirements skipped), remove jobs, duty and groups',
+  'admin.character': "Change a character's name, birthdate, nationality and Witch/Wizard pick, and send them to character select",
+  'admin.school': 'Change school records: year, house, student or graduate, O.W.L.s and N.E.W.T.s, house points, school roles',
+  'admin.spells': 'Teach and take away spells',
+  'admin.level': 'Set levels and give or take XP',
   'admin.reports': 'Read and handle player reports',
   'admin.world': 'Change the time of day and the weather',
   'admin.server': 'Restarts and kicking everyone',
@@ -107,6 +112,8 @@ export interface Admin {
   run(actor: Actor, action: string, input: Record<string, unknown>): Promise<ActResult>;
   players(): PlayerRow[];
   player(source: number): PlayerRow | undefined;
+  /** What the staff screens fill their pickers from (items, jobs, groups, subjects, spells), for someone with these permissions. */
+  lists(perms: string[]): StaffLists;
   /** Details for the player window: live info, account, characters, history. */
   details(query: { source?: number; accountId?: string }): Promise<unknown>;
   activity(limit?: number): Activity[];
@@ -121,6 +128,11 @@ export interface Admin {
   /** The staff member's own switches, for the menu. */
   selfState(source: number): { noclip: boolean; invisible: boolean; god: boolean; ids: boolean; spectating: number | null };
 }
+
+export type StaffLists = ReturnType<typeof editLists> & {
+  items: { name: string; label: string }[];
+  jobs: { name: string; label: string; grades: { grade: number; label: string }[] }[];
+};
 
 export function createAdmin(sb: SpellBoxServerApi, store: AdminStore, config: AdminConfig, world: AdminWorld | undefined, clock: () => number): Admin {
   const log = sb.logger('sb-admin');
@@ -598,40 +610,9 @@ export function createAdmin(sb: SpellBoxServerApi, store: AdminStore, config: Ad
     return ok(on ? 'Session numbers shown over heads.' : 'Session numbers hidden.', { on });
   });
 
-  action('money', 'admin.money', (actor, input) => {
-    const p = needCharacter(input); if (isResult(p)) return p;
-    const account = clean(input.account, 24) || 'purse';
-    const amount = typeof input.amount === 'number' ? Math.round(input.amount) : parseCoins(String(input.amount ?? ''));
-    if (amount === null || !Number.isFinite(amount) || amount === 0) return no('Amounts look like 5g, 12s, 40k or 5g 3s 2k.');
-    const take = input.take === true || amount < 0;
-    const abs = Math.abs(amount);
-    const why = `admin ${take ? 'removal' : 'grant'} by ${actor.name}`;
-    const done = take ? p.money.remove(account, abs, why) : p.money.add(account, abs, why);
-    if (!done) return no(take ? "They don't have that much (or the account is wrong)." : 'The account is purse or gringotts.');
-    record(actor, take ? 'took money from' : 'gave money to', label(p.source), `${formatCoins(abs)} (${account})`);
-    return ok(`${take ? 'Took' : 'Gave'} ${formatCoins(abs)} ${take ? 'from' : 'to'} ${label(p.source)} (${account}).`);
-  });
-
-  action('item', 'admin.items', (actor, input) => {
-    const p = needCharacter(input); if (isResult(p)) return p;
-    const item = clean(input.item, 64);
-    const count = Math.max(1, Math.min(Math.round(Number(input.count ?? 1)) || 1, 1000));
-    if (!sb.items.get(item)) return no(`No item called ${item || '?'}.`);
-    if (!p.items.add(item, count)) return no("Couldn't give that (full pockets?).");
-    record(actor, 'gave', label(p.source), `${count}x ${item}`);
-    return ok(`Gave ${count}x ${item} to ${label(p.source)}.`);
-  });
-
-  action('job', 'admin.jobs', (actor, input) => {
-    const p = needCharacter(input); if (isResult(p)) return p;
-    const job = clean(input.job, 32);
-    const grade = Math.max(0, Math.round(Number(input.grade ?? 0)) || 0);
-    if (!sb.jobs.get(job)) return no(`No job called ${job || '?'}.`);
-    const r = p.setJob(job, grade);
-    if (!r.ok) return no(r.reason);
-    record(actor, 'set the job of', label(p.source), `${job} ${grade}`);
-    return ok(`${label(p.source)} is now ${sb.jobs.get(job)!.label} (grade ${grade}).`);
-  });
+  // Everything that changes a character (school, spells, level, job, money, items, name) lives in
+  // character.ts, and is logged there as an edit on the player's record too.
+  registerCharacterActions({ sb, store, action, needCharacter, record, label });
 
   action('time', 'admin.world', (actor, input) => {
     const h = Number(input.hour), m = Number(input.minute ?? 0);
@@ -808,10 +789,7 @@ export function createAdmin(sb: SpellBoxServerApi, store: AdminStore, config: Ad
     return {
       live: live ?? null,
       connection: conn ? { ping: conn.ping, connectedAt: conn.connectedAt, discord: conn.discordName || conn.discordId || '', steam: conn.steamId, epic: conn.epicId, arcaneId: conn.arcaneId, ip: conn.ip, hardwareId: conn.hardwareId } : null,
-      character: p ? {
-        name: `${p.data.charinfo.firstName} ${p.data.charinfo.lastName}`, citizenId: p.citizenId, stage: p.data.stage, house: p.data.school?.house ?? 'Unaffiliated', year: p.data.school?.year ?? null,
-        job: p.data.job, money: Object.fromEntries(Object.entries(p.data.money).map(([k, v]) => [k, formatCoins(v as number)])), birthdate: p.data.charinfo.birthdate, nationality: p.data.charinfo.nationality,
-      } : null,
+      character: p ? characterDetails(sb, p) : null,
       account: profile ?? null,
       roles,
       history,
@@ -827,6 +805,14 @@ export function createAdmin(sb: SpellBoxServerApi, store: AdminStore, config: Ad
     selfState: (s) => ({ noclip: noclip.has(s), invisible: ghosts.invisible.has(s), god: ghosts.god.has(s), ids: showingIds.has(s), spectating: spectators.get(s)?.target ?? null }),
     player: row,
     details,
+    lists(perms) {
+      const has = new Set(perms);
+      return {
+        items: has.has('admin.items') ? Object.entries(sb.items.all()).map(([name, d]) => ({ name, label: sb.i18n.label('en', `items.${name}`, d.label) })).sort((a, b) => a.label.localeCompare(b.label)) : [],
+        jobs: has.has('admin.jobs') ? Object.entries(sb.jobs.all()).map(([name, d]) => ({ name, label: d.label, grades: Object.entries(d.grades ?? {}).map(([g, v]) => ({ grade: Number(g), label: (v as { label?: string }).label ?? g })) })) : [],
+        ...editLists(sb, has),
+      };
+    },
     actor: actorFor,
     isFrozen: (s) => frozen.has(s),
     spectating: (s) => spectators.get(s)?.target,

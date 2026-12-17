@@ -26,5 +26,18 @@
   "admin.report.sent": "Ton signalement est bien arrivé au staff ({ref}). Merci !",
   "admin.report.saved": "Aucun membre du staff n'est en ligne, mais ton signalement est enregistré ({ref}) et il sera lu.",
   "admin.report.cooldown": "Attends une minute avant d'envoyer un autre signalement.",
-  "admin.report.closed": "Le staff a fermé ton signalement {ref} : {note}"
+  "admin.report.closed": "Le staff a fermé ton signalement {ref} : {note}",
+  "admin.edit.name": "Un membre du staff a changé ton nom. Tu t'appelles maintenant {name}.",
+  "admin.edit.details": "Un membre du staff a mis à jour les informations de ton personnage.",
+  "admin.edit.charselect": "Un membre du staff t'a renvoyé à la sélection de personnage. Ton personnage a été sauvegardé.",
+  "admin.edit.year": "Un membre du staff t'a fait passer en année {year}.",
+  "admin.edit.record": "Un membre du staff a mis à jour ton dossier scolaire.",
+  "admin.edit.house": "Un membre du staff t'a placé à {house}.",
+  "admin.edit.unsorted": "Un membre du staff t'a retiré de ta maison. Tu seras réparti à nouveau.",
+  "admin.edit.graduate": "Un membre du staff t'a déclaré diplômé. Bienvenue dans la vie après Poudlard !",
+  "admin.edit.student": "Un membre du staff t'a renvoyé à Poudlard, en année {year}.",
+  "admin.edit.pointsReason": "une décision du staff",
+  "admin.edit.level": "Un membre du staff a mis ton niveau à {level}.",
+  "admin.edit.job": "Un membre du staff t'a nommé {job}.",
+  "admin.edit.jobRemoved": "Un membre du staff t'a retiré ton emploi. Tu es maintenant {job}."
 }

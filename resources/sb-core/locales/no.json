@@ -63,6 +63,7 @@
   "core.accounts.kickWrong": "For mange feil passord.",
   "core.accounts.kickUnlinked": "Spell-Box-kontoen din ble koblet fra av staben. Koble til på nytt og logg inn med passordet ditt.",
   "core.characters.nameRules": "Navn må ha {min} til {max} bokstaver (mellomrom, bindestreker og apostrofer går fint).",
+  "core.characters.badDetails": "Fødselsdatoen, nasjonaliteten eller tiltaleformen ser ikke riktig ut. Datoer skrives slik: 1880-09-01.",
   "core.characters.full": "Du har allerede {count, plural, one {# karakter} other {# karakterer}}.",
   "core.characters.notYours": "Den karakteren er ikke på kontoen din.",
   "core.characters.inPlay": "Den karakteren er allerede i spill.",

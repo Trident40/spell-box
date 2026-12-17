@@ -1,5 +1,5 @@
 import type {
-  CharacterLook, GangState, House, HudTrack, ItemSlot, JobState, LifeStage, MenuItem, PlayerData, SchoolRecord, SpellBoxPlayer, TranslationVars,
+  CharacterLook, CharInfo, GangState, House, HudTrack, ItemSlot, JobState, LifeStage, MenuItem, PlayerData, SchoolRecord, SpellBoxPlayer, TranslationVars,
 } from '@spellbox/sdk';
 import type { CoreConfig } from '../config-schema.js';
 import type { HostPlayer } from '../host.js';
@@ -30,6 +30,8 @@ export interface PlayerContext {
 }
 
 const MAX_SLOTS = 40;
+/** The same name rule character creation uses. */
+const NAME = /^[\p{L}][\p{L}' -]*$/u;
 
 /** Two stacks only merge when their metadata matches. */
 const sameMeta = (a: Record<string, unknown>, b: Record<string, unknown>) => JSON.stringify(a) === JSON.stringify(b);
@@ -69,7 +71,7 @@ export class Player implements SpellBoxPlayer {
     this.#d = d;
     this.#ctx = ctx;
     // So other resources see the methods and getters too. Keep in step with SpellBoxPlayer.
-    exposeOwn(this, ['data', 'source', 'citizenId', 'setJob', 'setDuty', 'setGang', 'setStage', 'setHouse', 'updateSchool', 'notify', 't', 'language', 'push', 'save']);
+    exposeOwn(this, ['data', 'source', 'citizenId', 'setJob', 'setDuty', 'setGang', 'setInfo', 'setStage', 'setHouse', 'updateSchool', 'notify', 't', 'language', 'push', 'save']);
   }
 
   /** The connection behind this player. Only for sb-core itself. */
@@ -347,12 +349,12 @@ export class Player implements SpellBoxPlayer {
 
   /* ---------------- job & gang ---------------- */
 
-  setJob(name: string, grade: number): Result {
+  setJob(name: string, grade: number, options: { force?: boolean } = {}): Result {
     const def = this.#ctx.defs.jobs[name];
     if (!def) return fail(this.t('core.player.noJob', { name }));
     const next = jobState(this.#ctx.defs, name, grade);
     if (!next) return fail(this.t('core.player.noGrade', { name: this.#ctx.label(this.source, `core.job.${name}`, def.label), grade }));
-    const why = checkRequirements(this.#d, def.requires, (s) => this.subjectLabel(s), (k, v) => this.t(k, v));
+    const why = options.force ? null : checkRequirements(this.#d, def.requires, (s) => this.subjectLabel(s), (k, v) => this.t(k, v));
     if (why) return fail(why);
     const previous = this.#d.job;
     this.#d.job = next;
@@ -368,17 +370,54 @@ export class Player implements SpellBoxPlayer {
     this.#ctx.bus.emit('player:dutyChanged', this, onDuty);
   }
 
-  setGang(name: string, grade: number): Result {
+  setGang(name: string, grade: number, options: { force?: boolean } = {}): Result {
     const def = this.#ctx.defs.gangs[name];
     if (!def) return fail(this.t('core.player.noGang', { name }));
     const next = gangState(this.#ctx.defs, name, grade);
     if (!next) return fail(this.t('core.player.noGrade', { name: this.#ctx.label(this.source, `core.gang.${name}`, def.label), grade }));
-    const why = checkRequirements(this.#d, def.requires, (s) => this.subjectLabel(s), (k, v) => this.t(k, v));
+    const why = options.force ? null : checkRequirements(this.#d, def.requires, (s) => this.subjectLabel(s), (k, v) => this.t(k, v));
     if (why) return fail(why);
     const previous = this.#d.gang;
     this.#d.gang = next;
     this.changed();
     this.#ctx.bus.emit('player:gangChanged', this, next, previous);
+    return { ok: true };
+  }
+
+  /* ---------------- who they are ---------------- */
+
+  setInfo(change: Partial<CharInfo>): Result {
+    const cfg = this.#ctx.config.characters;
+    const next: CharInfo = { ...this.#d.charinfo };
+    for (const key of ['firstName', 'lastName'] as const) {
+      if (change[key] === undefined) continue;
+      const n = String(change[key]).trim().replace(/\s+/g, ' ');
+      if (n.length < cfg.nameMinLength || n.length > cfg.nameMaxLength || !NAME.test(n)) {
+        return fail(this.t('core.characters.nameRules', { min: cfg.nameMinLength, max: cfg.nameMaxLength }));
+      }
+      next[key] = n;
+    }
+    if (change.birthdate !== undefined) {
+      const b = String(change.birthdate).trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(b) || Number.isNaN(Date.parse(`${b}T00:00:00Z`))) return fail(this.t('core.characters.badDetails'));
+      next.birthdate = b;
+    }
+    if (change.nationality !== undefined) {
+      const n = String(change.nationality).replace(/[\u0000-\u001f\u007f]/g, '').trim();
+      if (!n || n.length > 40) return fail(this.t('core.characters.badDetails'));
+      next.nationality = n;
+    }
+    if (change.gender !== undefined) {
+      if (change.gender !== 'male' && change.gender !== 'female') return fail(this.t('core.characters.badDetails'));
+      next.gender = change.gender;
+    }
+    const previous = this.#d.charinfo;
+    if (JSON.stringify(previous) === JSON.stringify(next)) return { ok: true };
+    this.#d.charinfo = next;
+    // The saved look carries the name the game shows on it.
+    if (this.#d.appearance?.name) this.#d.appearance = { ...this.#d.appearance, name: { first: next.firstName, last: next.lastName } };
+    this.changed();
+    this.#ctx.bus.emit('player:infoChanged', this, { ...next }, { ...previous });
     return { ok: true };
   }
 
