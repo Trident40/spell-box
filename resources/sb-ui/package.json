@@ -1,6 +1,6 @@
 {
   "name": "sb-ui",
-  "version": "0.2.28",
+  "version": "0.2.31",
   "private": true,
   "description": "Spell-Box UI: the HUD (health, breath, purse, the lesson that's on), notifications, menus, text input and progress bar.",
   "license": "MIT",
