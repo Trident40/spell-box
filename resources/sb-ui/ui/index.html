@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Spell-Box UI</title>
+  <link rel="stylesheet" href="fonts/fonts.css" />
+  <link rel="stylesheet" href="theme.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <canvas id="motes" hidden></canvas>
+  <!-- The HUD: who you are and your purse (top right), your health and breath (bottom middle). -->
+  <div id="vignette" aria-hidden="true"></div>
+  <div id="hud" hidden></div>
+  <div id="vitals" class="centre" hidden></div>
+  <div id="wounded" hidden></div>
+  <div id="toasts"></div>
+  <div id="progress" hidden><div class="label"></div><div class="bar"><div class="fill"><span class="spark"></span></div></div></div>
+  <div id="screen" hidden></div>
+  <aside id="menu" class="frame" hidden></aside>
+  <script src="app.js"></script>
+</body>
+</html>

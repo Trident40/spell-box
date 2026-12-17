@@ -1,0 +1,150 @@
+export * from './types.js';
+export * from './api.js';
+export * from './money.js';
+export * from './focus.js';
+export * from './errors.js';
+export * from './i18n.js';
+export { SPELLBOX_VERSION } from './version.js';
+export { createManagedView, type ManagedView, type ManagedViewOptions } from './view.js';
+export { createDatabase, type SpellBoxDatabase, type SqlBridge } from './database.js';
+
+import type {
+  SpellBoxAdminApi, SpellBoxClientApi, SpellBoxGringottsApi, SpellBoxJobsApi, SpellBoxLevelingApi, SpellBoxBillboardsApi, SpellBoxSchoolApi, SpellBoxServerApi, SpellBoxSpellsApi, SpellBoxThirdEyeApi, SpellBoxUiApi,
+} from './api.js';
+import { createDatabase } from './database.js';
+
+declare const Imports: { get(resourceName: string): Record<string, unknown> | undefined };
+declare function setTimeout(fn: () => void, ms: number): unknown;
+
+/** The names of the Spell-Box resources. Handy for `resourceDependencies` and `Imports.get`. */
+export const RESOURCES = {
+  core: 'sb-core',
+  ui: 'sb-ui',
+  characters: 'sb-characters',
+  school: 'sb-school',
+  spells: 'sb-spells',
+  jobs: 'sb-jobs',
+  admin: 'sb-admin',
+  gringotts: 'sb-gringotts',
+  inventory: 'sb-inventory',
+  leveling: 'sb-leveling',
+  billboards: 'sb-billboards',
+  thirdEye: 'sb-3rdeye',
+} as const;
+
+function required<T>(resource: string, name: string): T {
+  const value = Imports.get(resource)?.[name] as T | undefined;
+  if (!value) throw new Error(`${resource} isn't running. Add it to your server and list it in resourceDependencies.`);
+  return value;
+}
+
+function optional<T>(resource: string, name: string): T | undefined {
+  try { return Imports.get(resource)?.[name] as T | undefined; } catch { return undefined; }
+}
+
+/** sb-core on the server. List `sb-core` in your `resourceDependencies` so it starts first. */
+export function getSpellBox(): SpellBoxServerApi {
+  return withOwnDatabase(required(RESOURCES.core, 'core'));
+}
+
+const prepared = new WeakMap<object, SpellBoxServerApi>();
+
+/**
+ * sb-core's API as it arrives in your resource, with `sb.database` swapped for one your resource
+ * owns. Values that cross between resources lose their class methods, so the core's own Kysely
+ * instance would be useless here; this one sends its SQL to sb-core instead.
+ */
+export function withOwnDatabase(api: SpellBoxServerApi): SpellBoxServerApi {
+  const done = prepared.get(api);
+  if (done) return done;
+  const raw = api.database;
+  const own = createDatabase(
+    { dialect: raw.dialect, execute: (...a) => raw.execute(...a), reserve: () => raw.reserve(), release: (c) => raw.release(c) },
+    api.logger('sb-core:db'),
+  );
+  const out: SpellBoxServerApi = { ...api, database: { ...own, execute: raw.execute, reserve: raw.reserve, release: raw.release } };
+  prepared.set(api, out);
+  return out;
+}
+
+/**
+ * Waits for sb-core to finish starting (it connects to the database first), then hands you the API.
+ * Use this in your resource's entry point:
+ *
+ *   waitForSpellBox().then((sb) => { ... });
+ */
+export function waitForSpellBox(timeoutMs = 60_000): Promise<SpellBoxServerApi> {
+  const started = Date.now();
+  return new Promise((resolve, reject) => {
+    const attempt = () => {
+      const api = optional<SpellBoxServerApi>(RESOURCES.core, 'core');
+      if (api) return resolve(withOwnDatabase(api));
+      if (Date.now() - started > timeoutMs) return reject(new Error('sb-core did not start in time. Check its log for errors.'));
+      setTimeout(attempt, 100);
+    };
+    attempt();
+  });
+}
+
+/** sb-core on the client. */
+export function getSpellBoxClient(): SpellBoxClientApi {
+  return required(RESOURCES.core, 'client');
+}
+
+/** sb-ui on the client, or undefined when the server runs a different UI. */
+export function getSpellBoxUi(): SpellBoxUiApi | undefined {
+  return optional(RESOURCES.ui, 'ui');
+}
+
+/** sb-school on the server, or undefined when the server doesn't run it. */
+export function getSchool(): SpellBoxSchoolApi | undefined {
+  return optional(RESOURCES.school, 'school');
+}
+
+/** sb-spells on the server, or undefined when the server doesn't run it. */
+export function getSpells(): SpellBoxSpellsApi | undefined {
+  return optional(RESOURCES.spells, 'spells');
+}
+
+/** sb-jobs on the server, or undefined when the server doesn't run it. */
+export function getJobs(): SpellBoxJobsApi | undefined {
+  return optional(RESOURCES.jobs, 'jobs');
+}
+
+/** sb-gringotts on the server, or undefined when the server doesn't run it. */
+export function getGringotts(): SpellBoxGringottsApi | undefined {
+  return optional(RESOURCES.gringotts, 'gringotts');
+}
+
+/** sb-leveling on the server, or undefined when the server doesn't run it. */
+export function getLeveling(): SpellBoxLevelingApi | undefined {
+  return optional(RESOURCES.leveling, 'leveling');
+}
+
+/** sb-3rdeye on the server, or undefined when the server doesn't run it. */
+export function getThirdEye(): SpellBoxThirdEyeApi | undefined {
+  return optional(RESOURCES.thirdEye, 'eye');
+}
+
+/** sb-admin on the server, or undefined when the server doesn't run it. */
+export function getAdmin(): SpellBoxAdminApi | undefined {
+  return optional(RESOURCES.admin, 'admin');
+}
+
+/** sb-billboards on the server, or undefined when the server doesn't run it. */
+export function getBillboards(): SpellBoxBillboardsApi | undefined {
+  return optional(RESOURCES.billboards, 'billboards');
+}
+
+/**
+ * Sends an error you caught on the server to sb-core's error reporter (server console with a
+ * reference, and the red box for `source` or for staff). Safe to call when sb-core isn't running:
+ * then it does nothing and returns ''. Most errors don't need this: commands, callbacks, event
+ * listeners and `sb.logger(...).error(msg, err)` are reported already.
+ */
+export function reportServerError(resource: string, error: unknown, options: { source?: number; context?: string } = {}): string {
+  try {
+    const api = optional<SpellBoxServerApi>(RESOURCES.core, 'core');
+    return api?.errors?.report(error, { resource, ...options }) ?? '';
+  } catch { return ''; }
+}

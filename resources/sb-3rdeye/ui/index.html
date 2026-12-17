@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Spell-Box 3rd Eye</title>
+  <link rel="stylesheet" href="fonts/fonts.css" />
+  <link rel="stylesheet" href="theme.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="root" hidden>
+    <!-- The eye sits dead centre, where the camera's ray goes. -->
+    <div id="eye" aria-hidden="true">
+      <svg viewBox="0 0 120 120" width="120" height="120">
+        <defs>
+          <radialGradient id="iris" cx="50%" cy="50%" r="50%">
+            <stop offset="0" stop-color="#fff3c4" />
+            <stop offset=".45" stop-color="#e3bb4f" />
+            <stop offset="1" stop-color="#7a5a14" />
+          </radialGradient>
+          <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="2.2" result="b" />
+            <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+          </filter>
+        </defs>
+        <g class="ring">
+          <circle cx="60" cy="60" r="46" class="ring-line" />
+          <g class="runes"></g>
+        </g>
+        <g class="lids" filter="url(#glow)">
+          <path class="lid" d="M22 60 C38 36, 82 36, 98 60 C82 84, 38 84, 22 60 Z" />
+          <circle class="iris" cx="60" cy="60" r="12" />
+          <circle class="pupil" cx="60" cy="60" r="4.5" />
+          <circle class="glint" cx="64.5" cy="55.5" r="1.8" />
+        </g>
+      </svg>
+    </div>
+
+    <div id="panel">
+      <ol id="options"></ol>
+      <div id="hint"></div>
+    </div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

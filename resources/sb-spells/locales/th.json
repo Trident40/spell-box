@@ -1,0 +1,6 @@
+{
+  "spells.learned": "คุณเรียนรู้ {spell} แล้ว!",
+  "spells.known": "คาถาที่คุณรู้: {spells}",
+  "spells.none": "คุณยังไม่รู้คาถาใดเลย ไปเข้าเรียนสิ!",
+  "spells.help.spells": "คาถาที่คุณรู้"
+}

@@ -1,0 +1,67 @@
+/* Tiny DOM helpers. No framework: the pages are small and have to start fast inside the game. */
+
+declare function callEvent(name: string, payloadJson: string): void;
+
+/** Talk back to the client script that owns this web view. */
+export const send = (name: string, payload: unknown = {}) => {
+  try { callEvent(name, JSON.stringify(payload)); } catch { /* running in a normal browser */ }
+};
+
+/** Listen for an event the client script sent with Web.emit. */
+export const on = (name: string, fn: (detail: any) => void) => window.addEventListener(name, (e) => fn((e as CustomEvent).detail));
+
+/*
+ * Every page does two things for the client's focus manager, without being asked:
+ *  - lets go of the keyboard when the client says the screen closed (a text box left focused in a
+ *    closed page can keep hold of it)
+ *  - says when it gets a key or a click, so a page that still gets them after closing is caught
+ * Capture phase, so the report goes out before the page's own handler closes anything.
+ */
+let lastTold = 0;
+const tell = (t: string) => {
+  const now = Date.now();
+  if (now - lastTold < 250) return;
+  lastTold = now;
+  send('sb:input', { t });
+};
+if (typeof window !== 'undefined') {
+  window.addEventListener('keydown', () => tell('a key'), true);
+  window.addEventListener('mousedown', () => tell('a click'), true);
+  // Script errors in the page go to the client, which shows them in the red error box.
+  let sent = 0;
+  const report = (message: string, stack: string) => {
+    if (++sent > 30) return; // a page stuck in a loop of errors doesn't flood anyone
+    send('sb:error', { message: String(message).slice(0, 500), stack: String(stack ?? '').slice(0, 4000) });
+  };
+  window.addEventListener('error', (e) => {
+    const err = e.error as Error | undefined;
+    report(err?.message ?? e.message ?? 'Script error', err?.stack ?? (e.filename ? `    at ${e.filename}:${e.lineno}:${e.colno}` : ''));
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    const r = e.reason as Error | undefined;
+    report(r && typeof r === 'object' && 'message' in r ? `Unhandled promise rejection: ${r.message}` : `Unhandled promise rejection: ${String(r)}`, (r as Error)?.stack ?? '');
+  });
+  window.addEventListener('sb:blur', () => {
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active !== document.body) active.blur?.();
+  });
+}
+
+export type Kid = Node | string | null | false | undefined;
+
+export const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
+
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...kids: Kid[]): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') node.className = v; else node.setAttribute(k, v);
+  }
+  node.append(...(kids.filter(Boolean) as (Node | string)[]));
+  return node;
+}
+
+export const svg = (markup: string) => {
+  const t = document.createElement('template');
+  t.innerHTML = markup.trim();
+  return t.content.firstElementChild as SVGElement;
+};

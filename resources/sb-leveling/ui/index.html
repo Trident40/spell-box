@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Spell-Box Leveling</title>
+  <link rel="stylesheet" href="fonts/fonts.css" />
+  <link rel="stylesheet" href="theme.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- The thin XP bar along the bottom edge, with the level on the left. -->
+  <div id="bar" hidden>
+    <div class="badge"><span class="lv" data-i18n="leveling.ui.lv">Lv</span><span class="num">1</span></div>
+    <div class="track"><div class="fill"><span class="glint"></span></div><div class="ticks"></div></div>
+    <div class="away sb-ribbon red" hidden><span data-i18n="leveling.ui.awayShort">Away · your time isn't counting</span></div>
+  </div>
+  <div id="gains"></div>
+
+  <!-- The level-up moment. -->
+  <div id="levelup" hidden>
+    <div class="veil"></div>
+    <div class="rays"></div>
+    <canvas id="sparks"></canvas>
+    <div class="sigil"></div>
+    <div class="core">
+      <div class="kicker">Level up</div>
+      <div class="number"><span class="old"></span><span class="new"></span></div>
+      <div class="flash"></div>
+      <div class="title"></div>
+      <div class="newtitle" hidden data-i18n="leveling.ui.newTitle">New title</div>
+      <div class="lines"></div>
+      <div class="meter"><div class="meter-fill"></div></div>
+    </div>
+  </div>
+
+  <!-- /level -->
+  <div id="panel" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

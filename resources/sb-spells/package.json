@@ -1,0 +1,41 @@
+{
+  "name": "sb-spells",
+  "version": "0.2.28",
+  "private": true,
+  "description": "Spell-Box spells: which spells a character knows, taught by lessons or by your own resources.",
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p client/tsconfig.json"
+  },
+  "dependencies": {
+    "@spellbox/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@hogwartsmp/types": "1.18.2",
+    "@types/node": "22.20.8",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  },
+  "main": "dist/server.js",
+  "mafiahub": {
+    "serverScripts": [
+      "dist/server.js"
+    ],
+    "clientScripts": [
+      "dist/client.js"
+    ],
+    "files": [
+      "dist/client.js"
+    ],
+    "exports": [
+      "spells"
+    ],
+    "resourceDependencies": [
+      {
+        "name": "sb-core"
+      }
+    ],
+    "errorBehavior": "stop"
+  }
+}

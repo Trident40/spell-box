@@ -1,0 +1,6 @@
+{
+  "spells.learned": "{spell} büyüsünü öğrendin!",
+  "spells.known": "Bildiklerin: {spells}",
+  "spells.none": "Henüz hiç büyü bilmiyorsun. Derse git!",
+  "spells.help.spells": "Bildiğin büyüler"
+}

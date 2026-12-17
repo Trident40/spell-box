@@ -1,0 +1,78 @@
+# sb-ui
+
+The UI you see while playing: the HUD, the notifications, the side menu, the text input and the progress bar. One web view, in the midnight-and-gold Spell-Box look. sb-core tells it what to show (`player.notify(...)`, `await player.ui.menu(...)` from any server script) and it sends the answers back.
+
+## The HUD
+
+**Top right**
+
+- Where you are (Hogwarts Castle and the floor, Hogsmeade, the Highlands) and the castle clock, when sb-school runs the game's time.
+- Your name card: the house crest (Spell-Box's own crest art, made for the project), name, session number, house and year (or your job and whether you're on duty), and your purse in Galleons, Sickles and Knuts. Money coming in or going out glints and floats off the purse. Grown-ups get their Gringotts vault underneath.
+- The tracker: lines other resources keep on screen with a countdown. sb-school puts the lesson that's on there (then lunch, free time, curfew).
+
+**Bottom middle** (clear of the game's minimap; `"vitals": "bottom-left"` puts it back in the corner)
+
+- Health, straight from the game, with a pale trail when you take a hit, a glow when you heal, and a heartbeat plus red screen edges when it's low.
+- Breath (stamina). Sprinting, jumping and dodging spend it, and it comes back once you stop. Run it dry and you're winded: no sprinting until you've got about a third back. It tucks itself away when full.
+- Broom boost while you're on a broom, and your mount's health while you're riding one.
+- A little Spell-Box mark, or your server's name.
+
+When you go down, the screen darkens and "Gravely wounded" comes up until you're back on your feet. Everything fades out while the game's pause menu is open, and the HUD steps aside while another resource's screen is up (the satchel, a shop): any view that claims the screen through `createManagedView` counts.
+
+## Config
+
+`config/hud.json` is written with the defaults on first start:
+
+```json
+{
+  "health": { "show": true, "numbers": true, "lowAt": 25 },
+  "stamina": { "enabled": true, "max": 100, "sprintPerSecond": 12, "jumpCost": 6, "dodgeCost": 10, "regenPerSecond": 18, "regenDelay": 1.2, "windedBelow": 30 },
+  "mounts": true,
+  "location": true,
+  "clock": true,
+  "tracker": true,
+  "session": true,
+  "brand": { "show": true, "text": "" },
+  "scale": 1,
+  "vitals": "bottom-centre",
+  "crests": "crests/{house}.webp",
+  "hideGameHud": []
+}
+```
+
+| Setting | What it does |
+| --- | --- |
+| `health.lowAt` | Percentage where the heartbeat and red edges start. `0` turns that off. |
+| `stamina.enabled` | `false` drops the breath meter and leaves sprinting to the game. |
+| `stamina.windedBelow` | After running out, the percentage you need back before you can sprint again. |
+| `brand.text` | Put your server's name here. Empty shows Spell-Box. |
+| `scale` | Bigger or smaller than the default, 0.6 to 1.6. The HUD already scales with screen height. |
+| `vitals` | `"bottom-centre"` (default) or `"bottom-left"`. The game's minimap sits bottom left. |
+| `crests` | Where the house crest pictures come from. The default is the crests that ship in `dist/ui/crests/` (the same art character select uses). Swap in your own files there, or point it at an address; `{house}` becomes Gryffindor, Hufflepuff, Ravenclaw or Slytherin (`{house_lower}` for lowercase). If a picture doesn't load (or it's `""`), a drawn shield shows instead. |
+| `hideGameHud` | The game's own HUD groups to hide while playing. The names are written to the client console when a character loads. |
+
+## Putting things on the tracker
+
+From the server:
+
+```ts
+player.ui.track('my-job:shift', { title: 'Shift at Honeydukes', detail: 'Restock the shelves', icon: 'briefcase', endsInMs: 20 * 60_000 });
+player.ui.track('my-job:shift', null); // take it off
+```
+
+From a client script, `getSpellBoxUi().track(key, entry)` does the same. Use your resource name in the key. A line with `startsInMs` counts down to its start, then to its end, and lines drop off a moment after they end. The icon is any Spell-Box glyph by name (`bell`, `book`, `goblet`, `hourglass`, `case`, `potion`...); an unknown name shows the star.
+
+## Making it your own
+
+Restyle it, or throw it out and write your own. If you replace it, keep the `ui` export (`notify`, `menu`, `input`, `progress`, `cancelProgress`, `track`) and listen to sb-core's client pushes:
+
+| Push | What to do |
+| --- | --- |
+| `notify` | Show a toast: `{ message, kind }` |
+| `ui` | The server is waiting on a menu, input or progress bar. Answer with `getSpellBoxClient().respond(id, value)` |
+| `characters` | Character select is open, hide your HUD |
+| `hud:track` | A tracker line: `{ key, title, detail?, icon?, startsInMs?, endsInMs? }`, or `{ key, off: true }` |
+| `hud:clock` | The game's time: `{ minute, perSecond }` (minutes after midnight, game minutes per real second) |
+| `sb-ui:hud` | This resource's own config and the player's session number |
+
+The player's data arrives through `getSpellBoxClient().onPlayerData(...)`.

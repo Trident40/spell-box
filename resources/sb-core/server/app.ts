@@ -1,0 +1,374 @@
+import { z } from 'zod';
+import { SPELLBOX_VERSION, type ItemSlot, type NewCharacterInput, type SpellBoxServerApi, type Unsubscribe } from '@spellbox/sdk';
+import { coreConfigSchema, gangsSchema, itemsSchema, jobsSchema, type CoreConfig } from './config-schema.js';
+import { defaultCore, defaultGangs, defaultItems, defaultJobs } from './defaults.js';
+import type { Host } from './host.js';
+import { Bus } from './kernel/bus.js';
+import { Callbacks } from './kernel/callbacks.js';
+import { Commands } from './kernel/commands.js';
+import { loadConfig } from './kernel/config.js';
+import { ConsoleCommands } from './kernel/console.js';
+import { LogFeed } from './kernel/log-feed.js';
+import { registerFocusReports } from './core/focus-reports.js';
+import { coreMigrations, createSqlBridge, migrate, openDatabase, type DB } from './kernel/db.js';
+import { createLogger, type Logger } from './kernel/log.js';
+import { Permissions } from './kernel/permissions.js';
+import { RateLimiter } from './kernel/ratelimit.js';
+import { Accounts } from './core/accounts.js';
+import { registerBuiltinCommands } from './core/builtin-commands.js';
+import { buildDefinitions, validateDefinitions } from './core/definitions.js';
+import type { Player } from './core/player.js';
+import { Players } from './core/players.js';
+import { CharacterRepository } from './core/repository.js';
+import { UiBridge } from './core/ui-bridge.js';
+import { ErrorReporter } from './core/errors.js';
+import { registerErrorCommands } from './core/error-commands.js';
+import { ServerCounter } from './core/server-counter.js';
+import { mismatchedVersions } from './core/versions.js';
+import { definitionLabels, I18n } from './core/i18n.js';
+import { locales as coreLocales } from '../locales/index.js';
+
+/** Set once for the whole framework: `pnpm set-version <x.y.z>` (scripts/version.mjs). */
+export const VERSION = SPELLBOX_VERSION;
+
+/** Who counts as staff for the error box: full server errors, and the boxes when only staff see them. */
+export const ERRORS_PERMISSION = 'admin.errors';
+
+export interface SpellBox {
+  api: SpellBoxServerApi;
+  players: Players;
+  accounts: Accounts;
+  commands: Commands;
+  callbacks: Callbacks;
+  config: CoreConfig;
+  db: DB;
+  errors: ErrorReporter;
+  counter: ServerCounter;
+  i18n: I18n;
+  stop(): Promise<void>;
+}
+
+export interface StartOptions {
+  /** Replace config/core.json (tests). */
+  config?: unknown;
+  logSink?: (line: string) => void;
+  random?: () => number;
+  /** Run deferred work (debounced saves) with this instead of setTimeout (tests). */
+  schedule?: (fn: () => void, ms: number) => void;
+  /** Clock for lockouts (tests). */
+  now?: () => number;
+  /** Used by the server counter instead of the global fetch (tests). */
+  fetch?: typeof globalThis.fetch;
+}
+
+const newCharacter = z.object({
+  firstName: z.string().max(40),
+  lastName: z.string().max(40),
+  birthdate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  gender: z.enum(['male', 'female']).optional(),
+  nationality: z.string().max(40).optional(),
+  matureStudent: z.boolean().optional(),
+  house: z.enum(['Gryffindor', 'Hufflepuff', 'Ravenclaw', 'Slytherin', 'Unaffiliated']).optional(),
+  // Cleaned field by field in Players.create (core/appearance.ts); anything odd is just dropped.
+  appearance: z.unknown().optional(),
+  extra: z.record(z.string(), z.unknown()).optional(),
+});
+
+export async function startSpellBox(gameHost: Host, options: StartOptions = {}): Promise<SpellBox> {
+  // Every error logged from here on also goes to the error reporter, once it exists.
+  const tap: { onError?: (scope: string, msg: string, rest: unknown[]) => void } = {};
+  // Every line also goes to the log feed (sb.logs), which staff tools read.
+  const feed = new LogFeed();
+  const out = options.logSink ?? ((line: string) => console.log(line));
+  const sink = (line: string) => { feed.push(line); out(line); };
+  const boot = createLogger('sb-core', 'info', sink);
+  const config = options.config !== undefined
+    ? coreConfigSchema.parse(options.config)
+    : loadConfig(gameHost.resourceDir, 'core', coreConfigSchema, defaultCore, boot);
+  const log: Logger = createLogger('sb-core', config.logLevel, sink, tap);
+  log.info(`Spell-Box ${VERSION} starting on ArcaneMP ${gameHost.hostVersion}`);
+  const behind = mismatchedVersions(gameHost.resourceDir, VERSION);
+  if (behind.length) {
+    log.warn(`these resources aren't Spell-Box ${VERSION}: ${behind.map((r) => `${r.name} (${r.version})`).join(', ')}. `
+      + 'Update every sb-* folder from the same release (dist/ and package.json) so they match.');
+  }
+
+  const defs = buildDefinitions({
+    items: loadConfig(gameHost.resourceDir, 'items', itemsSchema, defaultItems, log),
+    jobs: loadConfig(gameHost.resourceDir, 'jobs', jobsSchema, defaultJobs, log),
+    gangs: loadConfig(gameHost.resourceDir, 'gangs', gangsSchema, defaultGangs, log),
+  });
+  const problems = validateDefinitions(defs, config.jobs.default, config.jobs.defaultGang);
+  if (problems.length) throw new Error(`config problems:\n  - ${problems.join('\n  - ')}`);
+
+  const db = await openDatabase(config.database, gameHost.resourceDir, log.child('db'));
+  await migrate(db, 'core', coreMigrations(config.database.driver), log.child('db'));
+  const bridge = createSqlBridge(db);
+
+  const bus = new Bus(log.child('bus'));
+  const i18n = new I18n(gameHost, config.language, log.child('i18n'));
+  i18n.register('sb-core', coreLocales);
+  i18n.registerLabels(definitionLabels(defs));
+  i18n.onChange((source, lang) => bus.emit('player:languageChanged', source, lang));
+  const perms = new Permissions(db, config.permissions.roles, config.permissions.owners);
+  const limiter = new RateLimiter();
+  // Everything below sees signed-in players only, by their Spell-Box id (see core/accounts.ts).
+  const accounts = new Accounts(gameHost, db, config, perms, limiter, log.child('accounts'), i18n, options.now);
+  const host = accounts.host;
+  const repo = new CharacterRepository(db, config.database.driver);
+  const uiBridge = new UiBridge(host);
+  const schedule = options.schedule ?? ((fn, ms) => { setTimeout(fn, ms); });
+  const players = new Players(repo, config, defs, bus, perms, log.child('players'), {
+    logMoney: (c, a, d, b, r) => { repo.logMoney(c, a, d, b, r).catch((e) => log.error('money log write failed', e)); },
+    schedule,
+    ask: (s, k, p, t) => uiBridge.ask(s, k, p, t),
+    t: (s, key, vars) => i18n.t(s, key, vars),
+    label: (s, key, configured) => i18n.label(s, key, configured),
+    language: (s) => i18n.language(s),
+    dropPlayer: (s) => uiBridge.dropPlayer(s),
+  }, options.random);
+
+  const errors = new ErrorReporter(gameHost, config, limiter, sink, {
+    session: (s) => accounts.get(s)?.sessionId,
+    spellboxId: (s) => accounts.get(s)?.spellboxId ?? null,
+    citizenId: (s) => players.get(s)?.citizenId ?? null,
+    isStaff: (hp) => { const signed = host.getPlayer(hp.id); return !!signed && perms.has(signed.accountId, ERRORS_PERMISSION); },
+    t: (s, key) => i18n.t(s, key),
+  }, VERSION, options.now);
+  const reportError = (e: unknown, source: number | undefined, context: string) => { errors.report(e, { ...(source !== undefined ? { source } : {}), context }); };
+  tap.onError = (scope, msg, rest) => errors.logged(scope, msg, rest);
+  bus.reportError = reportError;
+
+  const callbacks = new Callbacks(host, (s) => players.get(s), limiter, log.child('callbacks'), reportError);
+  const commands = new Commands(host, (s) => players.get(s), perms, log.child('commands'), reportError, (s, key) => i18n.maybe(s, key));
+  const consoleCmds = new ConsoleCommands(host, log.child('console'));
+  registerBuiltinCommands(host, commands, consoleCmds, players, defs, log.child('console'), i18n, (s) => accounts.get(s)?.sessionId);
+  accounts.registerCommands(commands, consoleCmds);
+  errors.registerConsole(consoleCmds);
+  registerErrorCommands(host, commands);
+  registerFocusReports(gameHost, consoleCmds, limiter, log.child('focus'), { session: (s) => accounts.get(s)?.sessionId, resolve: (t) => accounts.resolve(t) });
+
+  /* ---- usable items ---- */
+  const usable = new Map<string, (p: Player, slot: ItemSlot) => boolean | void | Promise<boolean | void>>();
+  // One use at a time per character: two quick clicks on your last potion must not drink it twice.
+  const using = new WeakSet<Player>();
+  const useItem = async (player: Player, slotNo: number): Promise<boolean> => {
+    if (using.has(player)) return false;
+    const slot = player.data.items.find((s) => s.slot === slotNo);
+    if (!slot) return false;
+    const def = defs.items[slot.name];
+    const handler = usable.get(slot.name);
+    if (!def?.usable || !handler) return false;
+    using.add(player);
+    try {
+      const result = await handler(player, { ...slot, metadata: { ...slot.metadata } });
+      if (result === false) return false;
+      // The handler can await; if the item is gone by now (dropped, given away) the use doesn't count.
+      if (def.consume) {
+        // Take it from the slot that was used, unless it moved while the handler ran.
+        const still = player.data.items.find((s) => s.slot === slotNo && s.name === slot.name);
+        if (!(still ? player.items.take(slotNo, 1) : player.items.remove(slot.name, 1))) return false;
+      }
+      bus.emit('player:itemUsed', player, slot.name);
+      return true;
+    } finally {
+      using.delete(player);
+    }
+  };
+  callbacks.register('spellbox:useItem', (player, slotNo: number) => useItem(player as Player, slotNo),
+    { validate: (i) => z.number().int().min(1).max(40).parse(i), perSecond: 4 });
+
+  /* ---- timers that die with the core ---- */
+  const timers = new Set<Unsubscribe>();
+  const every = (ms: number, fn: () => void): Unsubscribe => {
+    const stop = host.setInterval(() => {
+      try { fn(); } catch (e) { log.error('timer failed', e); }
+    }, ms);
+    timers.add(stop);
+    return () => { stop(); timers.delete(stop); };
+  };
+  every(60_000, () => { void players.saveAll(); });
+
+  /* ---- the public server count (opt out in core.json) ---- */
+  const counter = new ServerCounter({
+    enabled: config.counter.enabled,
+    url: config.counter.url,
+    resourceDir: gameHost.resourceDir,
+    version: VERSION,
+    playerCount: () => gameHost.getPlayers().length,
+    log: log.child('counter'),
+    ...(options.now ? { now: options.now } : {}),
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+  });
+  if (counter.active) {
+    log.info('This server is counted on the public Spell-Box server count (anonymous: a random id, the version and a rough player count). To opt out, set "counter": { "enabled": false } in config/core.json.');
+    every(5 * 60_000, () => counter.tick());
+  }
+
+  /* ---- player lifecycle ---- */
+  host.onPlayerConnected((hp) => { players.connected(hp).catch((e) => log.error(`connect for ${hp.accountId} failed`, e)); });
+  host.onAppearanceChanged((hp, look) => players.appearanceChanged(hp.id, look));
+  host.onPlayerDisconnected((hp) => {
+    limiter.forget(`${hp.id}:`);
+    players.disconnected(hp).catch((e) => log.error(`disconnect for ${hp.accountId} failed`, e));
+  });
+
+  const hostPlayer = (source: number) => {
+    const hp = host.getPlayer(source);
+    if (!hp) throw new Error(`no connected player with id ${source}`);
+    return hp;
+  };
+  const characterOptions: Record<string, unknown> = {};
+
+  const api: SpellBoxServerApi = {
+    version: VERSION,
+    getPlayer: (s) => players.get(s),
+    getPlayerByCitizenId: (id) => players.getByCitizenId(id),
+    findPlayer: (target) => {
+      const t = String(target ?? '').trim();
+      if (!t) return undefined;
+      const source = accounts.resolve(t);
+      return source !== undefined ? players.get(source) : players.getByCitizenId(t.toUpperCase());
+    },
+    getPlayers: () => players.all(),
+    getConnected: () => host.getPlayers().map((hp) => hp.id),
+    accounts: {
+      get: (source) => accounts.get(source),
+      resolve: (target) => accounts.resolve(target),
+      find: async (query) => (await accounts.find(query))?.spellbox_id,
+      loginEnabled: accounts.loginEnabled,
+      kick: (source, reason) => accounts.kick(source, reason),
+      details: (source) => accounts.details(source),
+      gate: (check) => accounts.gate(check),
+      profile: (id) => accounts.profile(id),
+      search: (query, limit) => accounts.search(query, limit),
+    },
+    on: (event: string, handler: (...args: any[]) => void) => bus.on(event, handler),
+    emit: (event: string, ...args: unknown[]) => bus.emit(event, ...args),
+    push: (source, event, payload) => host.getPlayer(source)?.emit('spellbox:push', { event, payload: payload ?? null }),
+    sendChat: (source, message) => host.getPlayer(source)?.sendChat(message),
+    callbacks: {
+      register: (name, handler, opts) => callbacks.register(name, handler, opts),
+      registerPreLogin: (name, handler, opts) => callbacks.registerPreLogin(name, handler, opts?.perSecond),
+    },
+    characters: {
+      list: (source) => players.list(hostPlayer(source)),
+      create: (source, input) => players.create(hostPlayer(source), newCharacter.parse(input) as NewCharacterInput),
+      select: async (source, citizenId) => {
+        const r = await players.select(hostPlayer(source), citizenId);
+        return r.ok ? { ok: true } : r;
+      },
+      remove: (source, citizenId) => players.delete(hostPlayer(source), citizenId),
+      logout: (source) => players.unload(source),
+      max: config.characters.maxCharacters,
+      onCreate: (hook) => players.onCreate(hook),
+      setOption: (key, value) => { characterOptions[key] = value; },
+      options: () => ({ ...characterOptions }),
+      lookup: (citizenId) => repo.lookup(citizenId),
+    },
+    money: {
+      history: (citizenId, limit = 10) => repo.moneyHistory(citizenId, Math.min(Math.max(1, limit), 100)),
+      async addOffline(citizenId, account, amount, reason) {
+        const live = players.getByCitizenId(citizenId);
+        if (live) return amount >= 0 ? live.money.add(account, amount, reason) : live.money.remove(account, -amount, reason);
+        if (!config.economy.accounts.includes(account) || !Number.isFinite(amount) || Math.round(amount) === 0) return false;
+        const r = await repo.adjustOfflineMoney(citizenId, account, Math.round(amount));
+        if (!r) return false;
+        await repo.logMoney(citizenId, r.account, Math.round(amount), r.balance, reason);
+        return true;
+      },
+    },
+    items: {
+      get: (n) => defs.items[n],
+      all: () => ({ ...defs.items }),
+      define: (n, item) => {
+        if (!/^[a-z0-9_]{1,48}$/.test(n)) { log.warn(`items.define("${n}"): use lowercase letters, numbers and _`); return false; }
+        if (defs.items[n]) return false;
+        const parsed = itemsSchema.safeParse({ [n]: item });
+        if (!parsed.success) { log.warn(`items.define("${n}"): ${parsed.error.issues[0]?.message}`); return false; }
+        defs.items[n] = { ...parsed.data[n]!, name: n };
+        i18n.registerLabels(definitionLabels({ items: { [n]: defs.items[n]! }, jobs: {}, gangs: {} }));
+        return true;
+      },
+      use: (player, slot) => useItem(player as Player, slot),
+      useable: (n, h) => {
+        if (!defs.items[n]?.usable) log.warn(`useable("${n}"): the item is missing or not marked usable in items.json`);
+        usable.set(n, h as (p: Player, slot: ItemSlot) => boolean | void);
+      },
+    },
+    jobs: { get: (n) => defs.jobs[n], all: () => ({ ...defs.jobs }), default: config.jobs.default },
+    gangs: { get: (n) => defs.gangs[n], all: () => ({ ...defs.gangs }) },
+    subjects: {
+      get: (n) => defs.subjects[n],
+      all: () => ({ ...defs.subjects }),
+      register: (id, subject) => { defs.subjects[id] = subject; i18n.registerLabels({ [`school.subject.${id}`]: subject.label }); },
+    },
+    i18n: {
+      register: (resource, locales) => i18n.register(resource, locales),
+      registerLabels: (labels) => i18n.registerLabels(labels),
+      t: (target, key, vars) => i18n.t(target, key, vars),
+      label: (target, key, configured) => i18n.label(target, key, configured),
+      language: (source) => i18n.language(source),
+      set: (source, lang) => i18n.set(source, lang),
+      languages: () => i18n.languages(),
+      default: i18n.fallback,
+    },
+    permissions: {
+      has: (s, perm) => { const hp = host.getPlayer(s); return !!hp && perms.has(hp.accountId, perm); },
+      hasAccount: (accountId, perm) => perms.check(accountId, perm),
+      rolesOf: (accountId) => perms.rolesOfAccount(accountId),
+      roles: () => JSON.parse(JSON.stringify(perms.defined)) as Record<string, string[]>,
+      holders: () => perms.holders(),
+      grant: (accountId, role, by) => perms.grant(accountId, role, by),
+      revoke: (accountId, role) => perms.revoke(accountId, role),
+    },
+    commands: {
+      register: (name, opts, handler) => commands.register(name, opts, handler as never),
+      list: (source) => commands.list(source),
+    },
+    console: {
+      register: (command, handler) => consoleCmds.register(command, handler),
+      run: (line) => consoleCmds.run(line),
+      list: () => consoleCmds.list(),
+    },
+    logs: {
+      recent: (limit) => feed.recent(limit),
+      on: (handler) => feed.on(handler),
+    },
+    database: {
+      // `db` and `migrate` only work inside sb-core. Other resources get their own versions from
+      // the SDK, built on `execute` / `reserve` / `release` (see createSqlBridge).
+      db,
+      dialect: config.database.driver,
+      migrate: (owner, migrations) => migrate(db, owner, migrations as never, log.child('db')),
+      execute: (text, parameters, connection) => bridge.execute(text, parameters, connection),
+      reserve: () => bridge.reserve(),
+      release: (connection) => bridge.release(connection),
+    },
+    logger: (name) => {
+      const l = createLogger(name, config.logLevel, sink, tap);
+      return { debug: (m) => l.debug(m), info: (m) => l.info(m), warn: (m) => l.warn(m), error: (m, e) => (e === undefined ? l.error(m) : l.error(m, e)) };
+    },
+    every,
+    errors: {
+      report: (error, opts = {}) => errors.report(error, opts),
+      recent: (limit) => errors.recent(limit),
+    },
+  };
+  host.registerExport('core', api);
+
+  // Players already online when the resource restarts sign in again (or go straight in with the
+  // login screen off). Other resources pick them up with getConnected() or account:connected.
+  accounts.start();
+  log.info('Spell-Box core is ready');
+
+  return {
+    api, players, accounts, commands, callbacks, config, db, errors, counter, i18n,
+    async stop() {
+      for (const t of [...timers]) t();
+      await players.saveAll();
+      bridge.releaseAll();
+      await db.destroy();
+    },
+  };
+}

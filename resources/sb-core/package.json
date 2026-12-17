@@ -1,0 +1,43 @@
+{
+  "name": "sb-core",
+  "version": "0.2.28",
+  "private": true,
+  "description": "Spell-Box core: accounts, characters, money, items, jobs data, permissions, the database, the error reporter and the API every other Spell-Box resource builds on.",
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p client/tsconfig.json && tsc -p ui/tsconfig.json"
+  },
+  "dependencies": {
+    "@spellbox/sdk": "workspace:*",
+    "kysely": "0.29.9",
+    "mysql2": "3.26.6",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@hogwartsmp/types": "1.18.2",
+    "@types/node": "22.20.8",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3",
+    "@spellbox/ui-kit": "workspace:*"
+  },
+  "main": "dist/server.js",
+  "mafiahub": {
+    "serverScripts": [
+      "dist/server.js"
+    ],
+    "clientScripts": [
+      "dist/client.js"
+    ],
+    "files": [
+      "dist/client.js",
+      "dist/ui/**"
+    ],
+    "exports": [
+      "core",
+      "client"
+    ],
+    "errorBehavior": "stop",
+    "priority": -1000
+  }
+}

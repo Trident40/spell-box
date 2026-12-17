@@ -1,0 +1,281 @@
+import { cleanFocusReport, describeFocus, type CharacterSummary, type SpellBoxServerApi } from '@spellbox/sdk';
+import { loadConfig, type ConfigSchema } from '@spellbox/sdk/config';
+
+/**
+ * sb-characters: character select and creation, plus the chat commands that do the same job.
+ * The logic (slots, validation, saving) lives in sb-core; this resource only decides when to show
+ * the screen and passes the player's picks along.
+ */
+/** Citizen ids are 8 characters; anything else from the client is rubbish. */
+const citizenId = (input: unknown): string => {
+  if (typeof input !== 'string' || input.length > 16) throw new Error('bad citizen id');
+  return input;
+};
+
+import fs from 'node:fs';
+import { locales } from '../locales/index.js';
+import path from 'node:path';
+
+interface Frame { dist: number; height: number; pitch: number; fov: number; shift: number }
+interface Spot { x: number; y: number; z: number }
+export interface SceneConfig {
+  /** Take players somewhere scenic while they pick or make a character. */
+  enabled: boolean;
+  /** An exact spot (set it in game with /creatorspot). Wins over `floo`. */
+  position: Spot | null;
+  yaw: number;
+  /** Otherwise the first of these Floo Flames that exists, by the name on the map or its id. */
+  floo: string[];
+  /** The time of day the player sees there, so it's never pitch dark. */
+  hour: number;
+  minute: number;
+}
+export interface CreatorConfig { camera: { body: Frame; face: Frame }; scene: SceneConfig }
+
+/** What sb-characters needs from the game to move players about. main.ts wires it to ArcaneMP. */
+export interface SceneWorld {
+  where(source: number): { area: string; x: number; y: number; z: number; yaw: number } | null;
+  teleport(source: number, spot: Spot, yaw: number): void;
+  floo(source: number, id: string): boolean;
+  /** Back to their spawn point (getSpawn, else World.spawn). */
+  home(source: number): void;
+}
+
+/**
+ * Where the creator's camera sits. dist: cm in front of the character. height: cm above the
+ * player's origin (about knee height). fov: horizontal degrees. shift: cm sideways on screen,
+ * negative is left. Press F7 in the creator to tune these live and copy the result.
+ */
+export const defaultCreator: CreatorConfig = {
+  camera: {
+    body: { dist: 340, height: 30, pitch: -5, fov: 70, shift: 0 },
+    face: { dist: 200, height: 70, pitch: -3, fov: 36, shift: 0 },
+  },
+  // A spot out in the open world (the Overland map), picked in game with /getloc. Set position
+  // to null to use the first Floo Flame on the list that the game knows instead; /creatorspot
+  // in game saves wherever you are standing.
+  scene: {
+    enabled: true,
+    position: { x: 292487, y: -225892, z: -95599 },
+    yaw: -38,
+    floo: ['Falbarton Castle', 'Hogwarts Valley', 'Lower Hogsfield', 'Keenbridge', 'Brocburrow'],
+    hour: 17,
+    minute: 30,
+  },
+};
+
+const RANGES: Record<keyof Frame, [number, number]> = { dist: [10, 3000], height: [-300, 400], pitch: [-89, 89], fov: [5, 120], shift: [-500, 500] };
+const creatorSchema: ConfigSchema<CreatorConfig> = {
+  safeParse(value: unknown) {
+    const issues: { path: PropertyKey[]; message: string }[] = [];
+    const camera = (value as any)?.camera ?? {};
+    const out: CreatorConfig = {
+      camera: { body: { ...defaultCreator.camera.body }, face: { ...defaultCreator.camera.face } },
+      scene: { ...defaultCreator.scene, floo: [...defaultCreator.scene.floo] },
+    };
+    const sc = (value as any)?.scene;
+    if (sc !== undefined) {
+      const bad = (k: string, m: string) => issues.push({ path: ['scene', k], message: m });
+      if (sc.enabled !== undefined) { if (typeof sc.enabled === 'boolean') out.scene.enabled = sc.enabled; else bad('enabled', 'expected true or false'); }
+      if (sc.position !== undefined) {
+        const p = sc.position;
+        if (p === null) out.scene.position = null;
+        else if (p && [p.x, p.y, p.z].every((n) => typeof n === 'number' && Number.isFinite(n))) out.scene.position = { x: p.x, y: p.y, z: p.z };
+        else bad('position', 'expected { "x": .., "y": .., "z": .. } or null');
+      }
+      for (const [k, lo, hi] of [['yaw', -360, 360], ['hour', 0, 23], ['minute', 0, 59]] as const) {
+        const v = sc[k];
+        if (v === undefined) continue;
+        if (typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi) out.scene[k] = v;
+        else bad(k, `expected a number from ${lo} to ${hi}`);
+      }
+      if (sc.floo !== undefined) {
+        if (Array.isArray(sc.floo) && sc.floo.every((f: unknown) => typeof f === 'string' && f.length <= 64)) out.scene.floo = sc.floo;
+        else bad('floo', 'expected a list of Floo Flame names');
+      }
+    }
+    for (const name of ['body', 'face'] as const) {
+      for (const [k, [lo, hi]] of Object.entries(RANGES) as [keyof Frame, [number, number]][]) {
+        const v = camera[name]?.[k];
+        if (v === undefined) continue;
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi) issues.push({ path: ['camera', name, k], message: `expected a number from ${lo} to ${hi}` });
+        else out.camera[name][k] = v;
+      }
+    }
+    return issues.length ? { success: false as const, error: { issues } } : { success: true as const, data: out };
+  },
+};
+
+export function register(sb: SpellBoxServerApi, options: { resourceDir?: string; config?: unknown; world?: SceneWorld } = {}): void {
+  sb.i18n.register('sb-characters', locales);
+  const log = sb.logger('sb-characters');
+  const creator: CreatorConfig = options.config !== undefined
+    ? loadConfigValue(options.config)
+    : options.resourceDir ? loadConfig(options.resourceDir, 'creator', creatorSchema, defaultCreator, (m) => log.info(m)) : defaultCreator;
+  const say = (source: number, msg: string) => sb.sendChat(source, msg);
+  const world = options.world;
+
+  /* ---- the scene ---- */
+
+  /** Where to put people back once they've picked a character. Absent: their spawn point. */
+  const returnTo = new Map<number, { area: string; x: number; y: number; z: number; yaw: number } | null>();
+  const atScene = (source: number) => returnTo.has(source);
+  const leaveFor = (source: number) => {
+    if (!atScene(source)) returnTo.set(source, world?.where(source) ?? null);
+  };
+  const toScene = (source: number) => {
+    if (!world || !creator.scene.enabled || sb.getPlayer(source)) return;
+    const pos = creator.scene.position;
+    if (!pos) return; // the client picks a Floo Flame and asks for it (sb-characters:scene)
+    try {
+      leaveFor(source);
+      world.teleport(source, pos, creator.scene.yaw);
+    } catch (e) { log.warn(`could not take ${source} to the scene: ${(e as Error).message}`); }
+  };
+  const fromScene = (source: number) => {
+    if (!world || !atScene(source)) return;
+    const back = returnTo.get(source);
+    returnTo.delete(source);
+    const now = world.where(source);
+    try {
+      if (back && now && back.area === now.area) world.teleport(source, back, back.yaw);
+      else world.home(source);
+    } catch (e) { log.warn(`could not bring ${source} back from the scene: ${(e as Error).message}`); }
+  };
+  sb.on('player:loaded', (player) => fromScene(player.source));
+  sb.on('account:disconnected', (source) => { returnTo.delete(source); });
+
+  sb.callbacks.registerPreLogin('sb-characters:scene', (source, input) => {
+    const id = (input as { id?: unknown })?.id;
+    if (!world || !creator.scene.enabled || creator.scene.position || sb.getPlayer(source)) return false;
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_]{1,64}$/.test(id)) return false;
+    leaveFor(source);
+    return world.floo(source, id);
+  }, { perSecond: 1 });
+
+  // /sbcheck (typed in chat, caught by the client): what's holding their controls, in plain words.
+  sb.callbacks.registerPreLogin('sb-characters:check', (source, input) => {
+    const st = (input ?? {}) as Record<string, any>;
+    const lock = (name: string, v: any) => {
+      if (!v || typeof v !== 'object') return `${name}: ${String(v).slice(0, 60)}`;
+      const holders = Array.isArray(v.holders) ? v.holders.slice(0, 5).map((h: unknown) => String(h).slice(0, 30)) : [];
+      return `${name}: ${v.enabled === false ? 'held off' : 'allowed'}${v.locked ? ', game lock ON' : ''}${holders.length ? ` (by ${holders.join(', ')})` : ''}`;
+    };
+    say(source, [lock('Jump', st.jump), lock('Sprint', st.sprint), lock('Dodge', st.dodge)].join(' | '));
+    say(source, `Controls locked: ${st.controlsLocked === true ? 'yes' : 'no'} | In air: ${st.inAir === true ? 'yes' : 'no'} | Creator open: ${st.creator?.active ? `yes (${String(st.creator.holder).slice(0, 20)})` : 'no'} | Script camera: ${st.camera === true ? 'yes' : 'no'}`);
+    // Who has the mouse and keyboard, view by view (sb-core's focus manager).
+    const focus = cleanFocusReport(st.focus);
+    if (focus) for (const line of describeFocus(focus)) say(source, line);
+    else say(source, `Input: no report from the focus manager (${String(st.focus).slice(0, 60)})`);
+    return true;
+  }, { perSecond: 1 });
+
+  const clientScene = () => (creator.scene.enabled && world ? creator.scene : null);
+
+  /** Sends the list to the client, which opens the character screen. */
+  const showSelect = async (source: number): Promise<CharacterSummary[]> => {
+    const characters = await sb.characters.list(source);
+    sb.push(source, 'characters', { characters, max: sb.characters.max, options: sb.characters.options(), creator: { camera: creator.camera, scene: clientScene() } });
+    toScene(source);
+    return characters;
+  };
+
+  sb.on('account:connected', (source) => { showSelect(source).catch((e) => log.error('could not send characters', e)); });
+
+  // A restart with people online: anyone without a character gets the screen again.
+  for (const source of sb.getConnected()) {
+    if (!sb.getPlayer(source)) showSelect(source).catch(() => {});
+  }
+
+  /* ---- what the screen calls ---- */
+
+  sb.callbacks.registerPreLogin('sb-characters:list', (source) => showSelect(source));
+  sb.callbacks.registerPreLogin('sb-characters:create', async (source, input) => {
+    const r = await sb.characters.create(source, input as never);
+    if (r.ok) await showSelect(source);
+    return r;
+  }, { perSecond: 1 });
+  sb.callbacks.registerPreLogin('sb-characters:select', (source, input) => sb.characters.select(source, citizenId(input)), { perSecond: 1 });
+  sb.callbacks.registerPreLogin('sb-characters:delete', async (source, input) => {
+    const ok = await sb.characters.remove(source, citizenId(input));
+    if (ok) await showSelect(source);
+    return ok;
+  }, { perSecond: 1 });
+
+  /* ---- the same through chat ---- */
+
+  const t = (source: number, key: string, vars?: Record<string, string | number>) => sb.i18n.t(source, key, vars);
+  const house = (source: number, h: string) => t(source, `characters.house.${h}`);
+
+  sb.commands.register('characters', { help: 'characters.help.characters', preLogin: true }, async (_p, _a, source) => {
+    const list = await showSelect(source);
+    if (!list.length) return say(source, t(source, 'characters.chat.none'));
+    for (const c of list) {
+      say(source, `[${c.slot}] ${c.name}: ${c.stage === 'student'
+        ? t(source, 'characters.chat.student', { house: house(source, c.house), year: c.year })
+        : t(source, 'characters.chat.graduate', { job: c.job })}`);
+    }
+    say(source, t(source, 'characters.chat.playHint'));
+  });
+
+  sb.commands.register('newchar', { help: 'characters.help.newchar', preLogin: true }, async (_p, args, source) => {
+    const [firstName, lastName, ...rest] = args;
+    if (!firstName || !lastName) return say(source, t(source, 'characters.chat.newcharUsage'));
+    const house = (['Gryffindor', 'Hufflepuff', 'Ravenclaw', 'Slytherin'] as const).find((h) => rest.some((r) => r.toLowerCase() === h.toLowerCase()));
+    const r = await sb.characters.create(source, {
+      firstName, lastName,
+      gender: rest.includes('female') ? 'female' : 'male',
+      matureStudent: rest.includes('mature'),
+      ...(house ? { house } : {}),
+    });
+    say(source, r.ok ? t(source, 'characters.chat.created', { name: `${firstName} ${lastName}` }) : r.reason);
+  });
+
+  sb.commands.register('play', { help: 'characters.help.play', preLogin: true }, async (_p, args, source) => {
+    const pick = (await sb.characters.list(source)).find((c) => String(c.slot) === args[0] || c.citizenId === args[0]);
+    if (!pick) return say(source, t(source, 'characters.chat.noSlotSee'));
+    const r = await sb.characters.select(source, pick.citizenId);
+    if (!r.ok) return say(source, r.reason);
+    const d = sb.getPlayer(source)!.data;
+    if (d.stage === 'student') {
+      say(source, d.school.house === 'Unaffiliated'
+        ? t(source, 'characters.chat.welcomeNew', { name: d.charinfo.firstName })
+        : t(source, 'characters.chat.welcomeStudent', { name: d.charinfo.firstName, house: house(source, d.school.house), year: d.school.year }));
+    } else {
+      say(source, t(source, 'characters.chat.welcomeBack', { name: d.charinfo.firstName }));
+    }
+  });
+
+  sb.commands.register('deletechar', { help: 'characters.help.deletechar', preLogin: true }, async (_p, args, source) => {
+    if (args[1] !== 'confirm') return say(source, t(source, 'characters.chat.deleteConfirm'));
+    const pick = (await sb.characters.list(source)).find((c) => String(c.slot) === args[0]);
+    if (!pick) return say(source, t(source, 'characters.chat.noSlot'));
+    const ok = await sb.characters.remove(source, pick.citizenId);
+    say(source, ok ? t(source, 'characters.chat.deleted', { name: pick.name }) : t(source, 'characters.chat.deleteFailed'));
+  });
+
+  sb.commands.register('creatorspot', { help: 'Use where you stand as the character screen scene', permission: 'admin.creator' }, (_p, _a, source) => {
+    const here = world?.where(source);
+    if (!here) return say(source, "Can't read your position right now.");
+    creator.scene = { ...creator.scene, enabled: true, position: { x: Math.round(here.x), y: Math.round(here.y), z: Math.round(here.z) }, yaw: Math.round(here.yaw) };
+    if (options.resourceDir) {
+      try {
+        const file = path.join(options.resourceDir, 'config', 'creator.json');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify(creator, null, 2) + '\n');
+      } catch (e) { log.error('could not save config/creator.json', e); }
+    }
+    say(source, `Character screens now open here (${creator.scene.position!.x}, ${creator.scene.position!.y}, ${creator.scene.position!.z}), facing ${creator.scene.yaw}. Saved to config/creator.json.`);
+  });
+
+  sb.commands.register('logout', { help: 'characters.help.logout' }, async (_p, _a, source) => {
+    await sb.characters.logout(source);
+    await showSelect(source);
+  });
+}
+
+function loadConfigValue(value: unknown): CreatorConfig {
+  const r = creatorSchema.safeParse(value);
+  if (!r.success) throw new Error(`creator config is invalid: ${r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join(', ')}`);
+  return r.data;
+}

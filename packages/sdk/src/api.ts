@@ -1,0 +1,895 @@
+import type {
+  CharacterLook, CharacterSummary, ExamGrade, GangDefinition, House, ItemDefinition, ItemSlot, JobDefinition, LifeStage, MenuItem,
+  NewCharacterInput, PlayerData, Result, SchoolRecord, SpellBoxAccount, SubjectDefinition, Unsubscribe,
+  JoinGate, LogLine, SpellBoxAccountProfile, SpellBoxConnection,
+} from './types.js';
+import type { SpellBoxFocusApi } from './focus.js';
+import type { ErrorEntry, SpellBoxErrorsApi } from './errors.js';
+import type { LanguageState, Locales, TranslationVars } from './i18n.js';
+
+/* =====================================================================================
+ * sb-core (server)
+ * ===================================================================================== */
+
+/** A live character, as returned by `getPlayer`. Every change is saved and synced to the owning client. */
+export interface SpellBoxPlayer {
+  readonly data: Readonly<PlayerData>;
+  readonly source: number;
+  readonly citizenId: string;
+
+  /** Amounts are in Knuts. Use `coins(galleons, sickles, knuts)` to build them. */
+  money: {
+    get(account: string): number;
+    add(account: string, amount: number, reason: string): boolean;
+    remove(account: string, amount: number, reason: string): boolean;
+    set(account: string, amount: number, reason: string): boolean;
+  };
+
+  items: {
+    count(name: string): number;
+    add(name: string, count: number, metadata?: Record<string, unknown>): boolean;
+    remove(name: string, count: number): boolean;
+    list(): ItemSlot[];
+    /** How many slots a satchel has. */
+    size(): number;
+    /** What's in one slot, or null. */
+    at(slot: number): ItemSlot | null;
+    /** Takes `count` (default all) out of one slot and returns what was taken, or null. */
+    take(slot: number, count?: number): ItemSlot | null;
+    /**
+     * Puts items into a slot (or onto a matching stack / the first free slot when `slot` is left
+     * out). Returns the slot it went into, or null when it doesn't fit there. Never splits.
+     */
+    put(item: { name: string; count: number; metadata?: Record<string, unknown> }, slot?: number): number | null;
+    /** Moves a slot (or part of a stack) to another slot: into an empty one, onto the same stack, or swapping places. */
+    move(from: number, to: number, count?: number): boolean;
+  };
+
+  setJob(name: string, grade: number): Result;
+  setDuty(onDuty: boolean): void;
+  setGang(name: string, grade: number): Result;
+
+  metadata: {
+    get<T = unknown>(key: string): T | undefined;
+    set(key: string, value: unknown): void;
+  };
+
+  /** Student or graduate. Fires `player:stageChanged`. The school rules live in sb-school. */
+  setStage(stage: LifeStage): void;
+  /** Sets the house on the character and on the game's own player. No events: sb-school fires `player:sorted`. */
+  setHouse(house: House): void;
+  /**
+   * Change the school record, then return it. Saved and synced afterwards. Always return the
+   * record: from another resource you're handed a copy, so changing it in place does nothing.
+   */
+  updateSchool(change: (school: SchoolRecord) => SchoolRecord): void;
+
+  /**
+   * The character's face, hair, skin and voice. `set` cleans the look, puts it on the player and
+   * saves it (a barber, a mirror, a Polyjuice wear-off). Their clothes are left alone.
+   */
+  appearance: {
+    get(): CharacterLook | null;
+    set(look: CharacterLook): Result;
+  };
+
+  /** A toast on their screen (drawn by sb-ui). Translate it first: `player.notify(player.t('my.key'))`. */
+  notify(message: string, kind?: 'info' | 'success' | 'error'): void;
+
+  /** Text in this player's language, from the locales your resource registered with `sb.i18n.register`. */
+  t(key: string, vars?: TranslationVars): string;
+  /** The language this player sees ("en", "de"...). */
+  language(): string;
+
+  /** Open UI on the player's screen and wait for their answer (drawn by sb-ui). */
+  ui: {
+    /** Resolves with the picked item's value, or null if they closed it (or after 2 minutes). */
+    menu(title: string, items: MenuItem[], subtitle?: string): Promise<string | null>;
+    input(title: string, label: string, placeholder?: string): Promise<string | null>;
+    /** True when the bar fills, false if they cancelled or left. */
+    progress(label: string, ms: number): Promise<boolean>;
+    /**
+     * Keeps something on their HUD under the purse (the lesson that's on, a shift, a countdown)
+     * until you replace it with the same key or clear it with null. Doesn't wait for anything.
+     */
+    track(key: string, entry: HudTrack | null): void;
+  };
+
+  /** Send something to this player's client. Read it there with `getSpellBoxClient().on(event, ...)`. */
+  push(event: string, payload?: unknown): void;
+
+  save(): Promise<void>;
+}
+
+/** Events on the shared bus. The core fires the player/account ones; the rest come from the resource named. */
+export interface SpellBoxEvents {
+  /** Signed in (past the login screen). accountId is the Spell-Box id. */
+  'account:connected': [source: number, accountId: string];
+  'account:disconnected': [source: number, accountId: string];
+  'character:created': [source: number, citizenId: string];
+  'player:loaded': [player: SpellBoxPlayer];
+  'player:unloaded': [citizenId: string, source: number];
+  'player:moneyChanged': [player: SpellBoxPlayer, account: string, amount: number, delta: number, reason: string];
+  'player:jobChanged': [player: SpellBoxPlayer, job: PlayerData['job'], previous: PlayerData['job']];
+  'player:gangChanged': [player: SpellBoxPlayer, gang: PlayerData['gang'], previous: PlayerData['gang']];
+  'player:dutyChanged': [player: SpellBoxPlayer, onDuty: boolean];
+  'player:stageChanged': [player: SpellBoxPlayer, stage: LifeStage, previous: LifeStage];
+  'player:itemUsed': [player: SpellBoxPlayer, item: string];
+  /** The saved look changed: through `appearance.set`, or the game (and the change was kept). */
+  'player:appearanceChanged': [player: SpellBoxPlayer, look: CharacterLook];
+  /** sb-school */
+  'player:sorted': [player: SpellBoxPlayer, house: House];
+  /** sb-school */
+  'player:lessonPassed': [player: SpellBoxPlayer, subject: string, lessonId: string, practised?: boolean];
+  /** sb-school */
+  'player:examRecorded': [player: SpellBoxPlayer, kind: 'owl' | 'newt', subject: string, grade: ExamGrade];
+  /** sb-school */
+  'player:yearAdvanced': [player: SpellBoxPlayer, year: number];
+  /** sb-school */
+  'player:graduated': [player: SpellBoxPlayer];
+  /** sb-school */
+  'school:classStarted': [subject: string, lesson: string | null, teacherSource: number];
+  /** sb-school: attendees are citizen ids */
+  'school:classEnded': [subject: string, lesson: string | null, attendees: string[]];
+  /** sb-school: more than one winner means a tie */
+  'school:houseCupWon': [winners: string[], standings: Record<string, number>];
+  /** sb-spells */
+  'player:spellLearned': [player: SpellBoxPlayer, spell: string];
+  /** sb-spells */
+  'player:spellForgotten': [player: SpellBoxPlayer, spell: string];
+  /** sb-leveling: XP landed (active time, or a resource's addXp). `amount` is after multipliers. */
+  'player:xpGained': [player: SpellBoxPlayer, amount: number, reason: string, total: number];
+  /** sb-leveling: the level went up (or down, when staff set it). Fired once per change, not once per level crossed. */
+  'player:levelChanged': [player: SpellBoxPlayer, level: number, previous: number];
+  /** sb-leveling: whether they count as at the keyboard changed. Away players earn no time XP. */
+  'player:awayChanged': [player: SpellBoxPlayer, away: boolean];
+  /** sb-billboards: a board was put up, moved or changed. `by` is the staff source, or 0 for a resource. */
+  'billboards:placed': [board: BillboardInfo, by: number];
+  /** sb-billboards: a board was taken down. */
+  'billboards:removed': [id: string, by: number];
+  /** sb-admin: staff did something (kicked, banned, healed, set the weather...). The same line the staff log shows. */
+  'admin:action': [activity: AdminActivity];
+  /** sb-admin: a player sent a report with /report. */
+  'admin:report': [report: AdminReport];
+  /** A connected player's language changed (they picked one, or their browser's was detected). Redo any text you keep on their screen. */
+  'player:languageChanged': [source: number, language: string];
+}
+
+export type CallbackHandler<I = unknown, O = unknown> = (player: SpellBoxPlayer, input: I) => O | Promise<O>;
+
+export interface CommandOptions {
+  /** What /help says about it. A locale key works too (registered with sb.i18n), so it shows in each player's language. */
+  help: string;
+  /** Only accounts holding this permission can run it. Staff commands don't need a loaded character. */
+  permission?: string;
+  studentsOnly?: boolean;
+  graduatesOnly?: boolean;
+  /** Usable before a character is picked (the player argument is undefined then). */
+  preLogin?: boolean;
+}
+
+export type CommandHandler = (player: SpellBoxPlayer | undefined, args: string[], source: number) => void | Promise<void>;
+
+/**
+ * Runs before a new character is saved. Change `draft` however you like (house, stage, starting kit).
+ * Return a string to refuse the character with that message.
+ */
+/**
+ * Runs before a new character is saved. Return a string to refuse it, or return the (changed)
+ * draft. From another resource the hook gets a copy, so changes only count if you return it.
+ */
+export type CharacterHook = (draft: PlayerData, input: NewCharacterInput) => string | PlayerData | void | Promise<string | PlayerData | void>;
+
+export interface Migration {
+  up(db: any): Promise<void>;
+  down?(db: any): Promise<void>;
+}
+
+export interface SpellBoxLogger {
+  debug(msg: string): void;
+  info(msg: string): void;
+  warn(msg: string): void;
+  error(msg: string, err?: unknown): void;
+}
+
+/** What `getSpellBox()` returns: the `core` export of sb-core. */
+export interface SpellBoxServerApi {
+  readonly version: string;
+  getPlayer(source: number): SpellBoxPlayer | undefined;
+  getPlayerByCitizenId(citizenId: string): SpellBoxPlayer | undefined;
+  /**
+   * The character in play that staff mean when they type an id in a command: a session number
+   * from /id ("3"), a Spell-Box id ("SB-7KQ2MX") or a citizen id. Use this for every `<id>`
+   * argument. `getPlayer` wants the game's own connection number, which nobody ever sees.
+   */
+  findPlayer(target: string | number | undefined): SpellBoxPlayer | undefined;
+  getPlayers(): SpellBoxPlayer[];
+  /** Everyone signed in, by source, whether or not they've picked a character yet. */
+  getConnected(): number[];
+
+  /** Spell-Box accounts. Every player has one; the login screen (config `accounts.login`) guards it. */
+  accounts: {
+    /** The account of a connected player, including one still on the login screen. */
+    get(source: number): SpellBoxAccount | undefined;
+    /** A connected player's source from what staff type: session number ("3") or Spell-Box id ("SB-7KQ2MX"). */
+    resolve(target: string | number): number | undefined;
+    /** The Spell-Box id for a session number, Spell-Box id, username or ArcaneMP account id, online or not. */
+    find(query: string): Promise<string | undefined>;
+    readonly loginEnabled: boolean;
+    /** Disconnects a connected player (signed in or still on the login screen). The reason is what they see. */
+    kick(source: number, reason: string): boolean;
+    /** Everything the server knows about a connection: ids, ping, when they joined. For staff tools. */
+    details(source: number): SpellBoxConnection | undefined;
+    /**
+     * Adds a check that runs on every join, before the login screen shows. Return a reason to turn
+     * the player away (it's their kick message). sb-admin's bans use this.
+     */
+    gate(check: JoinGate): void;
+    /** One account, online or not: login facts, linked PCs, characters. */
+    profile(spellboxId: string): Promise<SpellBoxAccountProfile | undefined>;
+    /** Accounts matching an id, username, linked PC or character name. */
+    search(query: string, limit?: number): Promise<{ spellboxId: string; username: string | null; lastLogin: string | null; characters: string[]; online: boolean }[]>;
+  };
+
+  on<K extends keyof SpellBoxEvents>(event: K, handler: (...args: SpellBoxEvents[K]) => void): Unsubscribe;
+  on(event: string, handler: (...args: any[]) => void): Unsubscribe;
+  /** Fire an event on the shared bus. Name your own ones `yourresource:thing`. */
+  emit<K extends keyof SpellBoxEvents>(event: K, ...args: SpellBoxEvents[K]): void;
+  emit(event: string, ...args: unknown[]): void;
+
+  /** Send something to a player's client, with or without a character loaded. */
+  push(source: number, event: string, payload?: unknown): void;
+  sendChat(source: number, message: string): void;
+
+  callbacks: {
+    /** Register a handler clients call with `callbacks.trigger`. Input is checked with `validate` when given. */
+    register<I, O>(name: string, handler: CallbackHandler<I, O>, options?: { validate?: (input: unknown) => I; perSecond?: number }): void;
+    /** Same, but usable before a character is loaded (character select and friends). */
+    registerPreLogin<O>(name: string, handler: (source: number, input: unknown) => O | Promise<O>, options?: { perSecond?: number }): void;
+  };
+
+  /** The character lifecycle. sb-characters draws the screens; this is the logic underneath. */
+  characters: {
+    list(source: number): Promise<CharacterSummary[]>;
+    create(source: number, input: NewCharacterInput): Promise<{ ok: true; citizenId: string } | { ok: false; reason: string }>;
+    select(source: number, citizenId: string): Promise<Result>;
+    remove(source: number, citizenId: string): Promise<boolean>;
+    /** Saves and unloads their character, back to character select. */
+    logout(source: number): Promise<void>;
+    /** How many characters an account may have. */
+    readonly max: number;
+    /** Hooks run in order before a new character is saved. */
+    onCreate(hook: CharacterHook): void;
+    /** Settings the character creator should know about (sb-school sets `sorting` and `allowMatureStudents`). */
+    setOption(key: string, value: unknown): void;
+    options(): Record<string, unknown>;
+    /** Who a citizen id belongs to, in play or not. */
+    lookup(citizenId: string): Promise<{ citizenId: string; name: string; stage: LifeStage } | undefined>;
+  };
+
+  money: {
+    /** Recent entries from the money log, newest first. Amounts in Knuts. */
+    history(citizenId: string, limit?: number): Promise<{ account: string; delta: number; balance: number; reason: string; at: string }[]>;
+    /**
+     * Adds (or with a negative amount, takes) money whether or not the character is in play.
+     * Use it for things like bank transfers and owl-post payments. False if it can't (unknown
+     * character or account, or not enough money).
+     */
+    addOffline(citizenId: string, account: string, amount: number, reason: string): Promise<boolean>;
+  };
+
+  items: {
+    get(name: string): ItemDefinition | undefined;
+    all(): Record<string, ItemDefinition>;
+    /**
+     * Adds an item from your resource, so you don't have to ask server owners to edit items.json.
+     * Items already in items.json win (owners can override yours); returns false if the name was taken.
+     */
+    define(name: string, item: Omit<ItemDefinition, 'name'>): boolean;
+    /** Uses the item in one of the player's slots, as if they'd used it themselves. */
+    use(player: SpellBoxPlayer, slot: number): Promise<boolean>;
+    useable(name: string, handler: (player: SpellBoxPlayer, slot: ItemSlot) => boolean | void | Promise<boolean | void>): void;
+  };
+
+  jobs: {
+    get(name: string): JobDefinition | undefined;
+    all(): Record<string, JobDefinition>;
+    /** The job everyone starts with (and goes back to when they quit or get fired). */
+    readonly default: string;
+  };
+  gangs: { get(name: string): GangDefinition | undefined; all(): Record<string, GangDefinition> };
+  /** Filled by sb-school. Jobs use it to name subjects in their exam requirements. */
+  subjects: {
+    get(id: string): SubjectDefinition | undefined;
+    all(): Record<string, SubjectDefinition>;
+    register(id: string, subject: SubjectDefinition): void;
+  };
+
+  permissions: {
+    has(source: number, permission: string): boolean;
+    /** Grant a role from config/core.json to an account. False if the role doesn't exist. */
+    grant(accountId: string, role: string, grantedBy: string): Promise<boolean>;
+    revoke(accountId: string, role: string): Promise<void>;
+    /** `has` for an account id, online or not (staff tools outside the game use it). */
+    hasAccount(accountId: string, permission: string): Promise<boolean>;
+    /** The roles an account holds, online or not. */
+    rolesOf(accountId: string): Promise<string[]>;
+    /** Roles as config defines them: role -> permission patterns. */
+    roles(): Record<string, string[]>;
+    /** Every role granted in the database, newest first. Owners from config aren't listed. */
+    holders(): Promise<{ accountId: string; role: string; grantedBy: string; at: string }[]>;
+  };
+
+  commands: {
+    register(name: string, options: CommandOptions, handler: CommandHandler): void;
+    /** Commands this player can use, for help screens. */
+    list(source: number): { name: string; help: string }[];
+  };
+
+  /**
+   * Translations. Register your resource's locales once at start; then `player.t(key)` (or
+   * `sb.i18n.t(source, key)` for someone without a character yet) gives text in their language.
+   */
+  i18n: {
+    /** Add your resource's text (every language you ship). Keys should start with your resource's own prefix. */
+    register(resource: string, locales: Locales): void;
+    /** Text for a connected player (by source) or in a language (by code). Falls back to English, then to the key. */
+    t(target: number | string, key: string, vars?: TranslationVars): string;
+    /**
+     * A name from config that has a shipped translation (`items.chocolate_frog`, `jobs.auror.grade.1`).
+     * If the server owner renamed it in their config, their name is used as written.
+     */
+    label(target: number | string, key: string, configured?: string): string;
+    /**
+     * Names from your own config that you ship translations for: key -> the name as configured.
+     * `label()` and every page then show them translated, unless the owner renamed them.
+     */
+    registerLabels(labels: Record<string, string>): void;
+    /** The language a connected player sees. */
+    language(source: number): string;
+    /** Changes a connected player's language (and saves it on their account). False if that language isn't offered. */
+    set(source: number, language: string): boolean;
+    /** The languages players can pick, with their names in that language. */
+    languages(): { code: string; name: string; native: string }[];
+    /** The server's default language. */
+    readonly default: string;
+  };
+
+  /** Server console commands: `<command> args...`. */
+  console: {
+    register(command: string, handler: (args: string[]) => void | Promise<void>): void;
+    /** Runs a registered command from a line, as if typed in the console. False when nothing registered it. */
+    run(line: string): boolean;
+    /** The commands registered so far. */
+    list(): string[];
+  };
+
+  /** What Spell-Box loggers printed lately (the last 500 lines), and new lines as they come. */
+  logs: {
+    recent(limit?: number): LogLine[];
+    on(handler: (line: LogLine) => void): Unsubscribe;
+  };
+
+  /**
+   * The shared database. `db` is a Kysely instance that belongs to your resource (the SDK builds it
+   * when you call `getSpellBox()` / `waitForSpellBox()`); make your own tables with `migrate`.
+   * `execute`, `reserve` and `release` are the raw calls underneath, you shouldn't need them.
+   */
+  database: {
+    readonly db: any;
+    readonly dialect: 'mysql' | 'sqlite';
+    /** Runs your migrations once each, tracked per owner. Never edit one that has shipped; add a new one. */
+    migrate(owner: string, migrations: Record<string, Migration>): Promise<void>;
+    execute(sql: string, parameters?: readonly unknown[], connection?: number): Promise<{ rows: Record<string, unknown>[]; numAffectedRows?: number; insertId?: number }>;
+    reserve(): Promise<number>;
+    release(connection: number): void;
+  };
+
+  /** A logger that prints `[name]` and respects the core log level. */
+  logger(name: string): SpellBoxLogger;
+  /** A repeating timer that stops when sb-core stops. */
+  every(ms: number, fn: () => void): Unsubscribe;
+
+  /**
+   * Script errors. Errors in commands, callbacks, event listeners and anything logged with
+   * `logger(...).error(msg, err)` are reported for you; use `report` for the ones you catch yourself.
+   * With `source` the player sees it in their red box; without, staff who are online do.
+   */
+  errors: {
+    /** Logs it to the server console with a reference (S-XXXXXX) and returns the reference. */
+    report(error: unknown, options?: { source?: number; resource?: string; context?: string }): string;
+    /** The latest errors on the server, newest first (the `sberrors` console command). */
+    recent(limit?: number): ErrorEntry[];
+  };
+}
+
+/* =====================================================================================
+ * sb-core (client)
+ * ===================================================================================== */
+
+/** What `getSpellBoxClient()` returns: the `client` export of sb-core. */
+export interface SpellBoxClientApi {
+  getPlayerData(): PlayerData | undefined;
+  onPlayerData(handler: (data: PlayerData) => void): Unsubscribe;
+  /** Things the server sent with `push`. */
+  on(event: string, handler: (payload: any) => void): Unsubscribe;
+  callbacks: { trigger<O = unknown>(name: string, input?: unknown, timeoutMs?: number): Promise<O> };
+  /** Answer a server-side `player.ui.*` request. Only sb-ui (or your replacement for it) needs this. */
+  respond(requestId: number, value: unknown): void;
+  /** Who has the mouse and keyboard. Web views go through this (see `createManagedView`), never Web.focusView. */
+  focus: SpellBoxFocusApi;
+  /** The red error box and the error log (see `catchErrors`). */
+  errors: SpellBoxErrorsApi;
+  /** The language this player sees, what they can pick, and the server owner's own wording. */
+  language(): LanguageState;
+  /** Runs now and whenever the language changes. */
+  onLanguage(handler: (state: LanguageState) => void): Unsubscribe;
+  /** Ask the server for another language (it checks the server offers it). */
+  setLanguage(code: string): void;
+  /** The languages the player's own system prefers, best first. sb-core uses them until they pick one. */
+  detectLanguage(languages: string[]): void;
+}
+
+/* =====================================================================================
+ * sb-ui (client)
+ * ===================================================================================== */
+
+/** What `getSpellBoxUi()` returns: the `ui` export of sb-ui. Swap sb-ui for your own and keep this shape. */
+export interface SpellBoxUiApi {
+  /** Shows a toast. Text is shown as given: translate it first. */
+  notify(message: string, kind?: 'info' | 'success' | 'error'): void;
+  /** Shows a menu and resolves with the picked item's value, or null if closed. */
+  menu(title: string, items: MenuItem[], subtitle?: string): Promise<string | null>;
+  /** Asks for a line of text; null if cancelled. */
+  input(title: string, label: string, placeholder?: string): Promise<string | null>;
+  /** Shows a progress bar; resolves true when it fills, false if cancelled. */
+  progress(label: string, ms: number): Promise<boolean>;
+  cancelProgress(): void;
+  /** Keeps something on the HUD under the purse until replaced (same key) or cleared (null). */
+  track(key: string, entry: HudTrack | null): void;
+}
+
+/** One line on the HUD's tracker: the lesson that's on, a shift, a countdown. */
+export interface HudTrack {
+  title: string;
+  /** A second line, e.g. where it is. */
+  detail?: string;
+  /** Any Spell-Box glyph by name: bell, book, goblet, hourglass, case, potion... (see Glyphs & badges in the docs). */
+  icon?: string;
+  /** Not started yet: the HUD counts down to the start, then to the end. */
+  startsInMs?: number;
+  /** When it's over. The HUD counts down to it and drops the line shortly after. */
+  endsInMs?: number;
+}
+
+/* =====================================================================================
+ * sb-school (server)
+ * ===================================================================================== */
+
+/** What `getSchool()` returns: the `school` export of sb-school. */
+export interface SpellBoxSchoolApi {
+  /** Apply a house from the Sorting. Works once, unless `force` (staff re-sort). */
+  sort(player: SpellBoxPlayer, house: Exclude<House, 'Unaffiliated'>, force?: boolean): Result;
+  enroll(player: SpellBoxPlayer, subject: string): Result;
+  /**
+   * Passes a lesson (and sb-spells teaches its spell). `practised` says the student already did the
+   * game's wand lesson for it, so it isn't played again.
+   */
+  passLesson(player: SpellBoxPlayer, subject: string, lessonId: string, options?: { practised?: boolean }): Result;
+  recordExam(player: SpellBoxPlayer, kind: 'owl' | 'newt', subject: string, grade: ExamGrade): Result;
+  awardPoints(player: SpellBoxPlayer, points: number, reason: string): Result;
+  advanceYear(player: SpellBoxPlayer): { ok: true; year: number } | { ok: false; reason: string };
+  graduate(player: SpellBoxPlayer): Result;
+  addRole(player: SpellBoxPlayer, role: string): void;
+  removeRole(player: SpellBoxPlayer, role: string): void;
+  /** The House Cup standings this term. */
+  housePoints(): Promise<Record<string, number>>;
+  /** Whether this student holds a prefect role (from school.json). */
+  isPrefect(player: SpellBoxPlayer): boolean;
+
+  classes: {
+    /** Starts a live class (taking over the self-run one, if that subject is on). Students who take the subject are told and guided there. */
+    start(teacherSource: number, subject: string, lesson?: string): Result;
+    attend(player: SpellBoxPlayer, subject?: string): Result;
+    /**
+     * Ends it: attendance points for everyone who stayed. With `pass` they've had the lesson's
+     * theory: a lesson with a spell goes on to practice, one without is passed.
+     */
+    end(subject: string, pass?: boolean): { ok: true; present: number; passed: number } | { ok: false; reason: string };
+    /** `auto` classes are the timetable's self-run ones, `live` ones a professor runs. */
+    running(): { subject: string; lesson?: string; teacher: string; attendees: number; kind: 'auto' | 'live' }[];
+  };
+
+  /** Fixed timetable extras (school.json `timetable`), soonest first. `at` is an ISO time. */
+  timetable(year?: number): { day: string; time: string; subject: string; room: string; at: string }[];
+
+  /** Where the school day is now: the block, the in-game time ("14:20") and when this part ends (ISO). */
+  day(): { kind: 'class' | 'lunch' | 'free' | 'curfew'; gameTime: string; endsAt: string; enabled: boolean };
+  /** This student's next class: on now (bell gone, not seated yet) or coming up. `at` is ISO. */
+  nextClass(player: SpellBoxPlayer): { subject: string; label: string; place: string; at: string; now: boolean } | null;
+  /** Shows the gold route on the map, minimap and compass to a place (a subject's classroom, "library", "great_hall"...), or "next" for their next class. */
+  guide(player: SpellBoxPlayer, place: string): Result;
+  /** Takes the route away again. */
+  clearGuide(player: SpellBoxPlayer): void;
+  /** Starts the practice (the game's wand lesson) for a spell they've had the theory for. */
+  practise(player: SpellBoxPlayer, which?: string): Result;
+
+  /**
+   * A character's Hogwarts record (house, O.W.L.s, N.E.W.T.s, spells, classes attended), in play
+   * or not. What /transcript shows. Null for a citizen id nobody has.
+   */
+  transcript(citizenId: string): Promise<{
+    citizenId: string; name: string; house: string; stage: string; year: number; graduatedAt: string | null;
+    owls: Record<string, ExamGrade>; newts: Record<string, ExamGrade>; spells: string[]; classes: number; updatedAt: string;
+  } | null>;
+
+  /** Classrooms and other places (config/places.json). Positions in cm, radius in metres. */
+  places: {
+    get(id: string): { label: string; position: { x: number; y: number; z: number } | null; radius: number; region: string } | undefined;
+    /** True when this player is standing in that place. */
+    isIn(player: SpellBoxPlayer, id: string): boolean;
+  };
+
+  houseCup: {
+    /** Ends the term: crowns the winner, keeps the result and resets every house to zero. */
+    end(endedBy: string): Promise<{ winners: string[]; standings: Record<string, number>; endedAt: string }>;
+    history(limit?: number): Promise<{ winners: string[]; standings: Record<string, number>; endedAt: string }[]>;
+  };
+}
+
+/* =====================================================================================
+ * sb-spells (server)
+ * ===================================================================================== */
+
+/** What `getSpells()` returns: the `spells` export of sb-spells. */
+export interface SpellBoxSpellsApi {
+  list(player: SpellBoxPlayer): string[];
+  has(player: SpellBoxPlayer, spell: string): boolean;
+  /** Teaches a spell (and plays the game's lesson when it has one). False if they already knew it. */
+  grant(player: SpellBoxPlayer, spell: string, options?: { lesson?: boolean }): boolean;
+  revoke(player: SpellBoxPlayer, spell: string): boolean;
+}
+
+/* =====================================================================================
+ * sb-jobs (server)
+ * ===================================================================================== */
+
+/** What `getJobs()` returns: the `jobs` export of sb-jobs. */
+export interface SpellBoxJobsApi {
+  /** Runs one round of wages now. Normally on a timer. */
+  payday(): void;
+  /** Signs up for an open job (on the job board) at its lowest grade. */
+  apply(player: SpellBoxPlayer, job: string): Result;
+  /** Quits back to the default job. */
+  quit(player: SpellBoxPlayer): Result;
+  /** A boss offers someone a job at grade 0 in their own job. Resolves once the other player answers. */
+  hire(boss: SpellBoxPlayer, target: SpellBoxPlayer): Promise<Result>;
+  /** A boss moves an employee to another grade below their own. */
+  setGrade(boss: SpellBoxPlayer, target: SpellBoxPlayer, grade: number): Result;
+  fire(boss: SpellBoxPlayer, target: SpellBoxPlayer): Result;
+}
+
+/* =====================================================================================
+ * sb-gringotts (server)
+ * ===================================================================================== */
+
+export type BankResult = { ok: true; message: string } | { ok: false; reason: string };
+
+/** What `getGringotts()` returns: the `gringotts` export of sb-gringotts. Amounts in Knuts. */
+export interface SpellBoxGringottsApi {
+  deposit(player: SpellBoxPlayer, amount: number): BankResult;
+  withdraw(player: SpellBoxPlayer, amount: number): BankResult;
+  /** Sends money from the player's vault to another character's, in play or not. */
+  transfer(player: SpellBoxPlayer, toCitizenId: string, amount: number, note?: string): Promise<BankResult>;
+  /** The goblins' cut on a transfer of this size. */
+  fee(amount: number): number;
+}
+
+/* =====================================================================================
+ * sb-leveling (server)
+ * ===================================================================================== */
+
+/** Where a character is on the ladder. XP is total XP earned, never reset by a level-up. */
+export interface LevelInfo {
+  level: number;
+  /** Total XP. */
+  xp: number;
+  /** XP earned since this level started, and how much this level takes. Both 0 at the top. */
+  into: number;
+  needed: number;
+  /** 0 to 1 through this level (1 at the top). */
+  progress: number;
+  maxLevel: number;
+  /** The title for this level ("Apprentice"), from config `titles`. */
+  title: string;
+  /** The next title up and the level it comes at, or null when there is none left. */
+  next: { level: number; title: string } | null;
+  /** Minutes of active play this character has, lifetime. */
+  activeMinutes: number;
+  /** True while they're not counted as at the keyboard (no time XP). */
+  away: boolean;
+}
+
+/** A multiplier or bonus: gets the XP about to land and returns what should land instead. */
+export type XpModifier = (player: SpellBoxPlayer, amount: number, reason: string) => number;
+
+/**
+ * Runs when a character reaches a new level (once for every level crossed). Return a line (or
+ * lines) to show on their level-up screen, like "The Ministry sends 10 Galleons".
+ */
+export type LevelUpHandler = (player: SpellBoxPlayer, level: number) => string | string[] | void | Promise<string | string[] | void>;
+
+/** What `getLeveling()` returns: the `leveling` export of sb-leveling. */
+export interface SpellBoxLevelingApi {
+  get(player: SpellBoxPlayer): LevelInfo;
+  level(player: SpellBoxPlayer): number;
+  /**
+   * Gives XP (quests, events, a job well done). Goes through modifiers first. Plays the level-up
+   * for every level crossed. `silent` skips the little "+XP" note on their screen.
+   */
+  addXp(player: SpellBoxPlayer, amount: number, reason: string, options?: { silent?: boolean; skipModifiers?: boolean }): { gained: number; level: number; levelsGained: number };
+  /** Takes XP away (never below 0). Can lower the level. */
+  removeXp(player: SpellBoxPlayer, amount: number, reason: string): { level: number };
+  /** Puts them at the start of a level. Staff tools; no level-up rewards run. */
+  setLevel(player: SpellBoxPlayer, level: number, reason: string): { level: number };
+  /** Total XP needed to reach a level (level 1 is 0). */
+  xpFor(level: number): number;
+  /** The level that a total XP lands on. */
+  levelFor(xp: number): number;
+  title(level: number): string;
+  /** Change the XP before it lands: double-XP weekends, a house bonus. Returns a function that removes it. */
+  addModifier(modifier: XpModifier): () => void;
+  /** Hook a level-up (rewards, unlocks, an announcement). Returns a function that removes it. */
+  onLevelUp(handler: LevelUpHandler): () => void;
+  /** Whether time XP is counting for them right now. */
+  isAway(player: SpellBoxPlayer): boolean;
+  /** A character's level, in play or not. Null for a citizen id nobody has. */
+  lookup(citizenId: string): Promise<{ level: number; xp: number; activeMinutes: number } | null>;
+  /** The top characters by XP. */
+  top(limit?: number): Promise<{ citizenId: string; name: string; level: number; xp: number }[]>;
+  /** Plays the level-up screen and effects for this player without changing anything (testing, a cutscene). */
+  celebrate(player: SpellBoxPlayer, from: number, to: number, lines?: string[]): void;
+}
+
+/* =====================================================================================
+ * sb-billboards (server)
+ * ===================================================================================== */
+
+/** What a board shows. Images come from sb-billboards/images/; designs are the built-in pages. */
+export type BillboardContent =
+  | { kind: 'image'; file: string }
+  | { kind: 'template'; template: 'notice' | 'wanted' | 'sign' | 'prophet' | 'housecup'; fields: Record<string, string>; animated?: boolean; width?: number; height?: number }
+  | { kind: 'link'; url: string; fit?: 'cover' | 'contain'; width?: number; height?: number }
+  | { kind: 'url'; url: string; width?: number; height?: number };
+
+export interface BillboardInfo {
+  /** Short id, like "b7k2qm". Staff see it in the panel. */
+  id: string;
+  /** The board model's name (config/billboards.json `models`, or one picked in game). */
+  model: string;
+  /** A name staff gave it, for lists. */
+  label: string;
+  /** The map it's on, as player.location().areaId names it ("Overland" for the open world). */
+  area: string;
+  /** The middle of the picture, world cm. */
+  centre: { x: number; y: number; z: number };
+  /** Compass direction the picture faces, degrees (0 = +X). */
+  facing: number;
+  scale: number;
+  content: BillboardContent;
+  /** Network id of the board's mesh right now (changes when it's moved), or 0 while it isn't spawned. */
+  entity: number;
+}
+
+export interface BillboardModelInfo {
+  label: string;
+  mesh: string;
+  slot: number;
+  parameter: string;
+  size: { width: number; height: number; depth: number };
+  pivotUp: number;
+  faceYaw: number;
+  material?: string;
+}
+
+/** What `getBillboards()` returns: the `billboards` export of sb-billboards. */
+export interface SpellBoxBillboardsApi {
+  list(): BillboardInfo[];
+  get(id: string): BillboardInfo | undefined;
+  /** Puts up a board. Same checks as staff get (model exists, content is fine, under maxBoards). */
+  create(board: { model: string; centre: { x: number; y: number; z: number }; facing: number; scale?: number; content: BillboardContent; label?: string; area?: string }): Promise<{ ok: true; id: string } | { ok: false; reason: string }>;
+  /** Changes what's on it, its name or its size. Leaves the rest alone. */
+  update(id: string, changes: { content?: BillboardContent; label?: string; scale?: number }): Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** Moves it. */
+  move(id: string, to: { centre: { x: number; y: number; z: number }; facing: number; area?: string }): Promise<{ ok: true } | { ok: false; reason: string }>;
+  remove(id: string): Promise<boolean>;
+  models(): Record<string, BillboardModelInfo>;
+}
+
+/* =====================================================================================
+ * sb-3rdeye (server and client)
+ * ===================================================================================== */
+
+export interface EyeVec3 { x: number; y: number; z: number }
+
+/** What the 3rd eye can be pointed at. `character` is a scripted character (not a player). */
+export type EyeEntityType = 'player' | 'npc' | 'worldObject' | 'beast' | 'character';
+
+/** Which things a set of options goes on. The `add*` shortcuts build these for you. */
+export type EyeTarget =
+  | { type: 'global'; entityType: EyeEntityType | 'any' }
+  | { type: 'entity'; ids: number[] }
+  /** Server only: world objects whose mesh path matches. */
+  | { type: 'model'; models: string[]; match?: 'exact' | 'contains' }
+  /** The map's own placed objects, by their LevelObjects key (`/3rdeye debug` shows it). */
+  | { type: 'levelObject'; keys: string[] }
+  | { type: 'sphere'; center: EyeVec3; radius: number; areaId?: string }
+  | { type: 'box'; center: EyeVec3; size: EyeVec3; heading?: number; areaId?: string };
+
+/** What the eye landed on. */
+export interface EyeHit {
+  entity: { type: EyeEntityType; id: number } | null;
+  levelObject: string | null;
+  location: EyeVec3;
+}
+
+/** Handed to every server `canInteract` and `onSelect`. */
+export interface EyeContext {
+  /** The one looking. */
+  player: SpellBoxPlayer;
+  /** When the eye is on another player: their character. Null for everything else. */
+  target: SpellBoxPlayer | null;
+  /**
+   * What's under the eye, or null for zones and level objects. A plain copy: look the live game
+   * object up by `id` if you need it (`NPCManager.getAll().find(n => n.id === ctx.entity.id)`).
+   */
+  entity: { type: EyeEntityType; id: number; position: EyeVec3; modelPath: string | null } | null;
+  hit: EyeHit;
+  /** Player to target, in cm, measured on the server. */
+  distance: number;
+  registrationId: string;
+  /** The option's name. */
+  option: string;
+  args: unknown;
+}
+
+export interface EyeOption {
+  /** Unique within its registration. */
+  name: string;
+  /** The text on the menu. */
+  label: string;
+  /** A Spell-Box glyph by name (see Glyphs & badges in the docs), an emoji, or an image URL. */
+  icon?: string;
+  /** How close they have to be, in cm. Defaults to `defaultDistance` in config. */
+  distance?: number;
+  /** Lower comes first, then alphabetical. */
+  order?: number;
+  args?: unknown;
+  /** Hide the option unless this says yes. Runs when they look, and again when they pick. Keep it quick. */
+  canInteract?: (ctx: EyeContext) => boolean | Promise<boolean>;
+  /** Runs on the server when they pick it. */
+  onSelect?: (ctx: EyeContext) => void | Promise<void>;
+  /** Fired on the Spell-Box bus with the context: `sb.on(serverEvent, (ctx) => ...)`. */
+  serverEvent?: string;
+  /** Pushed to the picking player's client: `getSpellBoxClient().on(clientEvent, ({ option, args, hit }) => ...)`. */
+  clientEvent?: string;
+}
+
+/** `resource` is your resource's name: your options go away by themselves when it stops. Same `id` again replaces. */
+export interface EyeMeta { resource?: string; id?: string; match?: 'exact' | 'contains' }
+
+/** What `getThirdEye()` returns: the `eye` export of sb-3rdeye on the server. */
+export interface SpellBoxThirdEyeApi {
+  add(target: EyeTarget, options: EyeOption | EyeOption[], meta?: EyeMeta): string;
+  /** Every other player (never yourself). `ctx.target` is their character. */
+  addGlobalPlayer(options: EyeOption | EyeOption[], meta?: EyeMeta): string;
+  addGlobalNpc(options: EyeOption | EyeOption[], meta?: EyeMeta): string;
+  addGlobalBeast(options: EyeOption | EyeOption[], meta?: EyeMeta): string;
+  addGlobalObject(options: EyeOption | EyeOption[], meta?: EyeMeta): string;
+  addGlobalCharacter(options: EyeOption | EyeOption[], meta?: EyeMeta): string;
+  /** Specific entities by network id. */
+  addEntity(ids: number | number[], options: EyeOption | EyeOption[], meta?: EyeMeta): string;
+  /** World objects by mesh path (`meta.match`: 'exact' by default, or 'contains'). */
+  addModel(models: string | string[], options: EyeOption | EyeOption[], meta?: EyeMeta): string;
+  addLevelObject(keys: string | string[], options: EyeOption | EyeOption[], meta?: EyeMeta): string;
+  addSphereZone(zone: { center: EyeVec3; radius: number; areaId?: string }, options: EyeOption | EyeOption[], meta?: EyeMeta): string;
+  addBoxZone(zone: { center: EyeVec3; size: EyeVec3; heading?: number; areaId?: string }, options: EyeOption | EyeOption[], meta?: EyeMeta): string;
+  remove(id: string): boolean;
+  removeOption(id: string, names: string | string[]): boolean;
+  removeResource(resource: string): number;
+  /** Switch the eye off (or back on) for one player: cuffed, in a cutscene, mid-duel. */
+  setPlayerEnabled(player: SpellBoxPlayer, enabled: boolean): void;
+  /** Every registration, for debugging. */
+  list(): { id: string; resource: string | null; target: EyeTarget; options: string[] }[];
+}
+
+/** Handed to a client-only option. */
+export interface EyeLocalContext {
+  hit: EyeHit;
+  distance: number;
+  registrationId: string;
+  option: string;
+  args: unknown;
+}
+
+export interface EyeLocalOption {
+  name: string;
+  label: string;
+  icon?: string;
+  distance?: number;
+  order?: number;
+  args?: unknown;
+  canInteract?: (ctx: EyeLocalContext) => boolean | Promise<boolean>;
+  onSelect?: (ctx: EyeLocalContext) => void | Promise<void>;
+  /** Fired on this client's own bus: Events.emit(event, ctx). */
+  event?: string;
+  /** Sent to the server with Events.emitServer(serverEvent, { option, args, hit }). Check it there like any client message. */
+  serverEvent?: string;
+}
+
+/** What `Imports.get('sb-3rdeye').eye` is in a client script. */
+export interface SpellBoxThirdEyeClientApi {
+  /** Options only this client sees, for things that need no server (a sound, a look). Not for `model` targets. */
+  addLocal(target: Exclude<EyeTarget, { type: 'model' }>, options: EyeLocalOption | EyeLocalOption[], meta?: EyeMeta): string;
+  removeLocal(id: string): boolean;
+  /** Hold the eye off from your resource (your own screen is open). Each holder counts separately. */
+  setEnabled(enabled: boolean, holder?: string): void;
+  isActive(): boolean;
+  close(): void;
+}
+
+/* =====================================================================================
+ * sb-admin (server)
+ * ===================================================================================== */
+
+/** One thing staff did, as the staff log shows it. `via` is where they did it from. */
+export interface AdminActivity { at: string; by: string; via: 'game' | 'web' | 'console'; action: string; target: string | null; detail: string }
+
+/** A ban, warn, kick or staff note. `ref` is what staff and players quote (B-7KQ2MX). */
+export interface AdminRecord {
+  ref: string;
+  kind: 'ban' | 'warn' | 'kick' | 'note';
+  accountId: string | null;
+  targetName: string;
+  reason: string;
+  authorName: string;
+  createdAt: string;
+  /** Bans: null is permanent. */
+  expiresAt: string | null;
+  revokedAt: string | null;
+}
+
+export interface AdminReport {
+  ref: string;
+  reporterId: string;
+  reporterName: string;
+  targetId: string | null;
+  targetName: string | null;
+  message: string;
+  status: 'open' | 'claimed' | 'closed';
+  createdAt: string;
+}
+
+export type AdminResult = { ok: true; message: string } | { ok: false; error: string };
+
+/**
+ * What `getAdmin()` returns: sb-admin's `admin` export. For resources that need staff powers
+ * without a staff member, like an anticheat or a Discord bot. `by` is the name in the history
+ * (defaults to "Server"). These skip permission checks: your resource is trusted.
+ */
+export interface SpellBoxAdminApi {
+  /** Target: a session number, Spell-Box id, username or citizen id. Duration: "30m", "6h", "3d", "2w", "1mo" or "perm". */
+  ban(target: string | number, duration: string, reason: string, by?: string): Promise<AdminResult>;
+  unban(ref: string, reason?: string, by?: string): Promise<AdminResult>;
+  kick(target: string | number, reason: string, by?: string): Promise<AdminResult>;
+  /** They get the warning screen now, or the next time they join. */
+  warn(target: string | number, reason: string, by?: string): Promise<AdminResult>;
+  note(target: string | number, text: string, by?: string): Promise<AdminResult>;
+  announce(text: string, by?: string): Promise<AdminResult>;
+  /** The ban in force on this Spell-Box id, or null. */
+  banOf(accountId: string): AdminRecord | null;
+  /** Bans, warns, kicks and notes on an account, newest first. */
+  history(accountId: string): Promise<AdminRecord[]>;
+  /** Restart the server in this many minutes (players get warned). */
+  restart(minutes: number, reason?: string): Promise<AdminResult>;
+}

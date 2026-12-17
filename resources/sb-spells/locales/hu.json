@@ -1,0 +1,6 @@
+{
+  "spells.learned": "Megtanultad: {spell}!",
+  "spells.known": "Ismert varázslataid: {spells}",
+  "spells.none": "Még nem ismersz egy varázslatot sem. Irány az óra!",
+  "spells.help.spells": "Az általad ismert varázslatok"
+}

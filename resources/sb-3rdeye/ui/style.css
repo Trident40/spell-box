@@ -1,0 +1,82 @@
+/* sb-3rdeye. A quiet eye in the middle of the screen that wakes up when it rests on something. */
+
+body { pointer-events: none; }
+body.menu { pointer-events: auto; cursor: default; }
+
+#root { position: fixed; inset: 0; }
+#root:not([hidden]) { animation: eye-in .18s var(--ease) both; }
+@keyframes eye-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* ---------------- the eye ---------------- */
+#eye {
+  position: fixed; left: 50%; top: 50%; width: 120px; height: 120px; transform: translate(-50%, -50%) scale(.62);
+  transition: transform .28s var(--ease), filter .28s var(--ease);
+  filter: drop-shadow(0 0 6px rgba(0, 0, 0, .8));
+}
+#eye .lid { fill: rgba(7, 7, 15, .35); stroke: rgba(239, 226, 192, .78); stroke-width: 3; transition: stroke .2s, fill .2s; }
+#eye .iris { fill: none; stroke: rgba(239, 226, 192, .7); stroke-width: 2.4; transition: r .25s var(--ease), fill .25s, stroke .2s; }
+#eye .pupil { fill: rgba(239, 226, 192, .85); transition: r .25s var(--ease), fill .2s; }
+#eye .glint { fill: #fff; opacity: 0; transition: opacity .2s; }
+#eye .ring { opacity: 0; transform-origin: 60px 60px; transition: opacity .3s var(--ease); }
+#eye .ring-line { fill: none; stroke: var(--hairline); stroke-width: 1; stroke-dasharray: 2 6; }
+#eye .runes text { font-family: var(--display); font-size: 8px; fill: rgba(244, 220, 138, .75); text-anchor: middle; dominant-baseline: middle; }
+
+/* Something there: the eye opens, the iris turns to gold and the rune ring turns slowly. */
+#root.lit #eye { transform: translate(-50%, -50%) scale(.78); filter: drop-shadow(0 0 10px rgba(212, 175, 55, .55)); }
+#root.lit #eye .lid { stroke: var(--gold-hi); fill: rgba(7, 7, 15, .5); }
+#root.lit #eye .iris { fill: url(#iris); stroke: var(--gold); r: 14; }
+#root.lit #eye .pupil { fill: #120c02; r: 5.5; }
+#root.lit #eye .glint { opacity: .9; }
+#root.lit #eye .ring { opacity: 1; animation: ring-turn 14s linear infinite; }
+@keyframes ring-turn { to { transform: rotate(360deg); } }
+#root.lit.player #eye .lid { stroke: #f6e7b3; }
+
+/* ---------------- the options ---------------- */
+#panel {
+  position: fixed; left: calc(50% + 52px); top: 50%; transform: translateY(-50%);
+  min-width: 240px; max-width: 360px; display: grid; gap: 6px;
+}
+#options { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+#options li {
+  position: relative; display: grid; grid-template-columns: 26px 1fr auto; align-items: center; gap: 10px;
+  padding: 7px 12px 7px 10px; border-radius: 10px;
+  background: linear-gradient(90deg, rgba(14, 15, 31, .9), rgba(10, 11, 24, .78));
+  border: 1px solid rgba(212, 175, 55, .22); box-shadow: var(--sheen), 0 8px 22px -14px rgba(0, 0, 0, .9);
+  font-size: 18px; line-height: 1.15; color: var(--text); text-shadow: 0 1px 2px rgba(0, 0, 0, .8);
+  opacity: 0; transform: translateX(-8px); animation: opt-in .22s var(--ease) forwards;
+  transition: border-color .15s, background .15s, transform .15s var(--ease);
+}
+@keyframes opt-in { to { opacity: 1; transform: none; } }
+#options li::before {
+  content: ''; position: absolute; left: -1px; top: 8px; bottom: 8px; width: 2px; border-radius: 2px;
+  background: linear-gradient(180deg, var(--gold-hi), var(--gold-lo)); opacity: 0; transition: opacity .15s;
+}
+#options .icon { width: 26px; height: 26px; display: grid; place-items: center; color: var(--gold); font-size: 17px; }
+#options .icon svg { width: 22px; height: 22px; }
+#options .icon img { width: 22px; height: 22px; object-fit: contain; }
+#options .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+#options .num {
+  font-family: var(--display); font-size: 11px; color: var(--text-dim); min-width: 18px; height: 18px; padding: 0 4px;
+  display: none; place-items: center; border: 1px solid rgba(212, 175, 55, .3); border-radius: 5px;
+}
+
+body.menu #options li { cursor: pointer; }
+body.menu #options .num { display: grid; }
+body.menu #options li.focus {
+  border-color: rgba(244, 220, 138, .65); transform: translateX(4px);
+  background: linear-gradient(90deg, rgba(40, 33, 14, .92), rgba(14, 15, 31, .86));
+}
+body.menu #options li.focus::before { opacity: 1; }
+body.menu #options li.focus .num { color: var(--gold-hi); border-color: var(--gold); }
+body:not(.menu) #options li { opacity: .92; }
+
+#hint {
+  font-family: var(--display); font-size: 10px; letter-spacing: .16em; text-transform: uppercase;
+  color: var(--text-dim); padding-left: 12px; text-shadow: 0 1px 2px #000; opacity: .85;
+}
+#hint b { color: var(--gold-hi); font-weight: 600; }
+
+@media (prefers-reduced-motion: reduce) {
+  #root.lit #eye .ring { animation: none; }
+  #options li { animation-duration: .01s; }
+}

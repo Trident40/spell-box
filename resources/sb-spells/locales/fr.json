@@ -1,0 +1,6 @@
+{
+  "spells.learned": "Tu as appris {spell} !",
+  "spells.known": "Tu connais : {spells}",
+  "spells.none": "Tu ne connais encore aucun sort. Va en cours !",
+  "spells.help.spells": "Les sorts que tu connais"
+}

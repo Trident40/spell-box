@@ -1,0 +1,34 @@
+{
+  "name": "ollivanders",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Example Spell-Box resource: a wand shop. Copy it, rename it, make it yours.",
+  "license": "MIT",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "esbuild server/main.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/server.js",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "echo no tests"
+  },
+  "devDependencies": {
+    "@hogwartsmp/types": "1.18.2",
+    "@spellbox/sdk": "workspace:*",
+    "@types/node": "22.20.8",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  },
+  "mafiahub": {
+    "serverScripts": [
+      "dist/server.js"
+    ],
+    "resourceDependencies": [
+      {
+        "name": "sb-core"
+      },
+      {
+        "name": "sb-ui"
+      }
+    ],
+    "errorBehavior": "stop"
+  }
+}

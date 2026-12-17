@@ -1,0 +1,32 @@
+{
+  "name": "spell-box",
+  "version": "0.2.28",
+  "private": true,
+  "description": "Spell-Box: an RP framework for ArcaneMP (Hogwarts Legacy), delivered as a server resource.",
+  "license": "MIT",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "package": "node scripts/package.mjs",
+    "set-version": "node scripts/version.mjs",
+    "version:check": "node scripts/version.mjs --check",
+    "verify": "pnpm version:check && node scripts/i18n.mjs check --strict && pnpm typecheck && pnpm test && pnpm build && pnpm package",
+    "i18n": "node scripts/i18n.mjs",
+    "glyphs": "node scripts/glyphs/build.mjs"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "polygon-clipping": "^0.15.7",
+    "svg-path-properties": "^2.2.0"
+  }
+}

@@ -1,0 +1,154 @@
+import { createClientTranslator, createManagedView, describeFocus, getSpellBoxClient, catchErrors } from '@spellbox/sdk';
+import { locales } from '../locales/index.js';
+import { createCreator } from './creator.js';
+
+// Errors in this script show up in the red error box (sb-core), labelled sb-characters.
+catchErrors('sb-characters');
+
+/*
+ * sb-characters client:  full-screen web view for character select and creation. It opens when
+ * sb-core sends the character list (on join and on /logout) and closes once a character loads.
+ */
+
+const URL = 'fw://resources/sb-characters/dist/ui/index.html';
+const core = getSpellBoxClient();
+const { t } = createClientTranslator(core, locales);
+
+let open = false;
+
+const view = createManagedView(core, {
+  resource: 'sb-characters', name: 'characters', url: URL, zIndex: 10,
+  // sb-core took input back because a character loaded: close up like any other close.
+  onRevoked: () => leave(),
+  // The view had to be rebuilt: a fresh page shows nothing, which is right unless we're open.
+  onReset: () => { if (open) core.callbacks.trigger('sb-characters:list').catch(() => {}); },
+});
+const emit = (event: string, payload?: unknown) => view.emit(event, payload);
+const handle = (event: string, fn: (payload: any) => void) => view.on(event, fn);
+
+const creator = createCreator(emit);
+
+/* ---- the scene: somewhere nice to stand while you pick or make a character ---- */
+
+interface Scene { floo?: string[]; position?: unknown; hour?: number; minute?: number }
+let scene: Scene = {};
+/** Asked the server to take us to the scene this time the screen opened. */
+let sceneAsked = false;
+
+const light = (on: boolean) => {
+  try {
+    if (on && typeof scene.hour === 'number') World.setLocalOverride({ hour: scene.hour, minute: scene.minute ?? 0 });
+    else if (!on) World.clearLocalOverride();
+  } catch (e) { console.error('[sb-characters] light failed', e); }
+};
+
+/** No exact spot set: find the first Floo Flame on the list by the name the game shows for it. */
+const goToScene = (attempt = 0): void => {
+  if (sceneAsked || !open || scene.position || !scene.floo?.length) return;
+  try {
+    const flames = MapIcons.list('fasttravel');
+    for (const want of scene.floo) {
+      const w = want.toLowerCase();
+      const hit = flames.find((f) => f.id.toLowerCase() === w || (f.title ?? '').toLowerCase().includes(w));
+      if (hit) {
+        sceneAsked = true;
+        core.callbacks.trigger('sb-characters:scene', { id: hit.id }).catch(() => {});
+        return;
+      }
+    }
+  } catch (e) { console.error('[sb-characters] could not look up the scene', e); }
+  // Right after joining the map is still streaming in and the flames aren't registered yet.
+  if (attempt < 10) setTimeout(() => goToScene(attempt + 1), 2000);
+};
+
+function setOpen(on: boolean) {
+  if (open === on || view.id < 0) return;
+  open = on;
+  if (on) view.take('gate', 'character select');
+  else view.give();
+  light(on);
+  if (!on) { creator.close(true); emit('close'); sceneAsked = false; }
+}
+
+/** Runs a pre-login callback and shows any refusal on the screen. */
+const call = async (name: string, input: unknown) => {
+  try {
+    const r = await core.callbacks.trigger<{ ok: boolean; reason?: string } | boolean>(name, input);
+    if (r === false) emit('characterError', { message: t('characters.error.cantDelete') });
+    if (typeof r === 'object' && r && r.ok === false) emit('characterError', { message: r.reason ?? t('characters.error.didNotWork') });
+    return r;
+  } catch (e) {
+    emit('characterError', { message: t((e as Error).message === 'slow down' ? 'characters.error.slowDown' : 'characters.error.failed') });
+    return undefined;
+  }
+};
+
+handle('selectCharacter', ({ citizenId }) => { void call('sb-characters:select', citizenId); });
+handle('createCharacter', async (input) => {
+  const appearance = creator.look();
+  const r = await call('sb-characters:create', appearance ? { ...input, appearance } : input);
+  // Made: keep the look on. sb-core puts the saved one back on whenever the character is played.
+  if (typeof r === 'object' && r && r.ok) creator.close(true);
+});
+
+/* ---- the looking glass: live edits on the player's own body ---- */
+handle('creatorOpen', ({ body }) => creator.open(body === 'female' ? 'female' : 'male'));
+handle('creatorClose', () => creator.close(false));
+handle('creatorPatch', ({ patch }) => creator.patch(patch));
+handle('creatorBody', ({ gender }) => creator.body(gender === 'female' ? 'female' : 'male'));
+handle('creatorRotate', ({ degrees }) => creator.rotate(Number(degrees)));
+handle('creatorFrame', ({ framing }) => creator.frame(framing === 'face' ? 'face' : 'body'));
+handle('creatorTune', ({ framing, frame }) => creator.tune(framing === 'face' ? 'face' : 'body', frame ?? {}));
+handle('creatorFrames', () => creator.frames());
+handle('copyText', ({ text }) => { if (typeof text === 'string') Game.setClipboard(text.slice(0, 4000)); });
+handle('creatorVoice', ({ tone, pitch }) => creator.voice({ tone: Number(tone) ? 1 : 0, pitch: Math.round(Number(pitch) || 0) }));
+handle('deleteCharacter', ({ citizenId }) => { void call('sb-characters:delete', citizenId); });
+
+core.on('characters', (p: { characters: unknown[]; max: number; options?: Record<string, unknown>; creator?: { camera?: any; scene?: Scene | null } }) => {
+  const options = p.options ?? {};
+  creator.setFrames(p.creator?.camera);
+  scene = p.creator?.scene ?? {};
+  emit('characters', {
+    characters: p.characters,
+    max: p.max,
+    sorting: typeof options.sorting === 'string' ? options.sorting : 'none',
+    allowMatureStudents: options.allowMatureStudents === true,
+  });
+  setOpen(true);
+  goToScene();
+});
+
+// A character loaded: get out of the way, and leave nothing of the creator behind. This runs once
+// whether sb-core's focus manager closed us first or the 'data' push got here first.
+function leave() {
+  if (!open) return;
+  setOpen(false);
+  creator.release();
+  setTimeout(() => {
+    const state = controlState();
+    console.log(`[sb-characters] after load: ${JSON.stringify(state)}`);
+    if (typeof state.focus === 'object') for (const line of describeFocus(state.focus)) console.log(`[sb-characters] ${line}`);
+  }, 3000);
+}
+core.on('data', leave);
+
+/* ---- /sbcheck: what's holding the player's controls, said back in chat ---- */
+
+const controlState = () => {
+  const read = <T>(fn: () => T): T | string => { try { return fn(); } catch (e) { return `error: ${(e as Error).message}`; } };
+  return {
+    jump: read(() => LocalPlayer.jumpState()),
+    sprint: read(() => LocalPlayer.sprintState()),
+    dodge: read(() => LocalPlayer.dodgeState()),
+    controlsLocked: read(() => Game.areControlsLocked()),
+    inAir: read(() => LocalPlayer.isInAir()),
+    creator: read(() => ({ active: Creator.isActive(), holder: Creator.getCapabilities().sessionHolder })),
+    camera: read(() => Camera.state.active),
+    focus: read(() => core.focus.report()),
+  };
+};
+Events.on('chatSend', (text) => {
+  if (text.trim().toLowerCase() !== '/sbcheck') return;
+  core.callbacks.trigger('sb-characters:check', controlState()).catch(() => {});
+  return false;
+});

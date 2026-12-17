@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Spell-Box Billboards</title>
+  <link rel="stylesheet" href="fonts/fonts.css" />
+  <link rel="stylesheet" href="theme.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- While placing or picking: a crosshair and the controls along the bottom. Never takes input. -->
+  <div id="reticle" hidden><i></i></div>
+  <div id="tool" hidden>
+    <div class="tool-head">
+      <span class="tool-kind"></span>
+      <span class="tool-name"></span>
+    </div>
+    <div class="chips"></div>
+    <div class="note" hidden></div>
+    <div class="keys"></div>
+  </div>
+
+  <!-- The staff panel. -->
+  <div id="panel" hidden>
+    <div class="sheet frame">
+      <button class="close" title="Close">&#x2715;</button>
+      <header class="head">
+        <div class="eyebrow">Spell-Box &middot; Staff</div>
+        <h1>Billboards</h1>
+        <div class="count"></div>
+      </header>
+      <nav class="tabs">
+        <button class="tab" data-tab="boards">Boards</button>
+        <button class="tab" data-tab="new">New board</button>
+        <button class="tab" data-tab="models">Models</button>
+      </nav>
+      <section class="tab-body"></section>
+      <div class="toast-line" hidden></div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "spells.learned": "Nauczyłeś się: {spell}!",
+  "spells.known": "Znasz: {spells}",
+  "spells.none": "Nie znasz jeszcze żadnych zaklęć. Idź na lekcję!",
+  "spells.help.spells": "Zaklęcia, które znasz"
+}

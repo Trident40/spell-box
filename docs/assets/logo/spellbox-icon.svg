@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512"><defs>
+<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#fff1c1"/><stop offset=".45" stop-color="#e9c060"/><stop offset="1" stop-color="#a8742a"/></linearGradient>
+<linearGradient id="goldL" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#ffe9a8"/><stop offset="1" stop-color="#c8953c"/></linearGradient>
+<linearGradient id="goldD" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#c08a35"/><stop offset="1" stop-color="#7a5020"/></linearGradient>
+<radialGradient id="bg" cx=".5" cy=".42" r=".75">
+  <stop offset="0" stop-color="#1c2656"/><stop offset=".55" stop-color="#0c1230"/><stop offset="1" stop-color="#05081a"/></radialGradient>
+<radialGradient id="glow" cx=".5" cy=".5" r=".5">
+  <stop offset="0" stop-color="#fff6d6" stop-opacity="1"/><stop offset=".35" stop-color="#f3cf6e" stop-opacity=".55"/><stop offset="1" stop-color="#f3cf6e" stop-opacity="0"/></radialGradient>
+<filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="textglow" x="-10%" y="-30%" width="120%" height="160%"><feGaussianBlur stdDeviation="8" result="b"/><feColorMatrix in="b" values="0 0 0 0 0.95  0 0 0 0 0.75  0 0 0 0 0.3  0 0 0 .55 0"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs><rect width="512" height="512" rx="0" fill="url(#bg)"/><ellipse cx="256" cy="180" rx="150" ry="150" fill="url(#glow)" opacity=".55"/>
+<path d="M150,257 L210,60 L302,60 L362,257 L256,318Z" fill="url(#glow)" opacity=".35"/>
+<ellipse cx="256" cy="446" rx="118" ry="16" fill="#000" opacity=".35" filter="url(#soft)"/>
+<polygon points="150,257 256,318 256,440 150,379" fill="url(#goldL)"/>
+<polygon points="256,318 362,257 362,379 256,440" fill="url(#goldD)"/>
+<polygon points="158.48,271.64 247.52,322.88 247.52,425.36 158.48,374.12" fill="none" stroke="#0b1026" stroke-opacity=".55" stroke-width="5" stroke-linejoin="round"/>
+<polygon points="264.48,322.88 353.52,271.64 353.52,374.12 264.48,425.36" fill="none" stroke="#0b1026" stroke-opacity=".55" stroke-width="5" stroke-linejoin="round"/>
+<path d="M0.500,0.200 L0.500,0.800 M0.500,0.350 L0.680,0.200 M0.500,0.500 L0.320,0.350" transform="matrix(106, 61, 0, 122, 150, 257)" fill="none" stroke="#3a2a10" stroke-opacity=".55" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+<path d="M0.500,0.800 L0.500,0.200 M0.320,0.300 L0.500,0.450 L0.680,0.300" transform="matrix(106, -61, 0, 122, 256, 318)" fill="none" stroke="#3a2a10" stroke-opacity=".55" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+<path d="M256,318 L256,440" stroke="#fff3c8" stroke-opacity=".75" stroke-width="3"/>
+<polygon points="150,257 256,318 256,440 150,379" fill="none" stroke="#fff3c8" stroke-opacity=".35" stroke-width="2"/>
+<polygon points="256,196 362,257 256,318 150,257" fill="#0a0f26"/>
+<polygon points="256,196 362,257 256,318 150,257" fill="url(#glow)" opacity=".9"/>
+<polygon points="256,196 362,257 256,318 150,257" fill="none" stroke="url(#gold)" stroke-width="7" stroke-linejoin="round"/>
+<path d="M256,20 L259,150 L256,236 L253,150Z M150,150 L256,147 L362,150 L256,153Z" fill="#fff3c8" opacity=".55"/>
+<path d="M256,58 Q267.04,138.96 348,150 Q267.04,161.04 256,242 Q244.96,161.04 164,150 Q244.96,138.96 256,58Z" fill="url(#gold)" filter="url(#soft)"/>
+<path d="M256,58 Q267.04,138.96 348,150 Q267.04,161.04 256,242 Q244.96,161.04 164,150 Q244.96,138.96 256,58Z" fill="#fff8e0" transform="translate(256 150) scale(.55) translate(-256 -150)"/>
+<path d="M170,76 Q173.6,92.4 190,96 Q173.6,99.6 170,116 Q166.4,99.6 150,96 Q166.4,92.4 170,76Z" fill="#ffe7a0"/>
+<path d="M348,56 Q352.68,77.32 374,82 Q352.68,86.68 348,108 Q343.32,86.68 322,82 Q343.32,77.32 348,56Z" fill="#ffe7a0"/>
+<path d="M338,165 Q340.34,175.66 351,178 Q340.34,180.34 338,191 Q335.66,180.34 325,178 Q335.66,175.66 338,165Z" fill="#ffe7a0"/>
+<path d="M178,179 Q179.98,188.02 189,190 Q179.98,191.98 178,201 Q176.02,191.98 167,190 Q176.02,188.02 178,179Z" fill="#ffe7a0"/></svg>

@@ -1,0 +1,26 @@
+{
+  "name": "@spellbox/tests",
+  "version": "0.2.28",
+  "private": true,
+  "description": "Runs every Spell-Box resource together on a fake ArcaneMP host.",
+  "license": "MIT",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "echo nothing to build",
+    "test": "node --test --import tsx --no-warnings *.test.ts",
+    "test:mysql": "SPELLBOX_TEST_MYSQL=${SPELLBOX_TEST_MYSQL:-spellbox:spellbox@127.0.0.1:3306/spellbox_test} node --test --test-concurrency=1 --import tsx --no-warnings *.test.ts",
+    "bench:mysql": "tsx bench-mysql.ts"
+  },
+  "dependencies": {
+    "@spellbox/sdk": "workspace:*",
+    "mysql2": "3.26.6"
+  },
+  "devDependencies": {
+    "@hogwartsmp/types": "1.18.2",
+    "@types/node": "22.20.8",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "kysely": "0.29.9",
+    "zod": "4.6.7"
+  }
+}

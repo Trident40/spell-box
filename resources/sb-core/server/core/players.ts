@@ -1,0 +1,197 @@
+import type { CharacterHook, CharacterSummary, CharInfo, NewCharacterInput, PlayerData } from '@spellbox/sdk';
+import type { CoreConfig } from '../config-schema.js';
+import type { HostPlayer } from '../host.js';
+import type { Bus } from '../kernel/bus.js';
+import type { Logger } from '../kernel/log.js';
+import type { Permissions } from '../kernel/permissions.js';
+import type { Definitions } from './definitions.js';
+import { gangState, jobState, Player, type PlayerContext } from './player.js';
+import { sanitizeLook } from './appearance.js';
+import { CharacterRepository, rowToData } from './repository.js';
+
+const NAME = /^[\p{L}][\p{L}' -]*$/u;
+const CITIZEN_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/** Tracks connected players, their characters, and the character create/select/logout flow. */
+/** What an onCreate hook may change on a new character. */
+const DRAFT_KEYS = ['stage', 'school', 'job', 'gang', 'money', 'items', 'metadata'] as const;
+
+export class Players {
+  private readonly bySource = new Map<number, Player>();
+  private readonly byCitizen = new Map<string, Player>();
+  private readonly busy = new Set<number>();
+  /** Sources that left while a request of theirs was still running. */
+  private readonly gone = new Set<number>();
+  private readonly hooks: CharacterHook[] = [];
+  readonly repo: CharacterRepository;
+
+  constructor(
+    repo: CharacterRepository,
+    private readonly config: CoreConfig,
+    private readonly defs: Definitions,
+    private readonly bus: Bus,
+    private readonly perms: Permissions,
+    private readonly log: Logger,
+    private readonly ctx: Omit<PlayerContext, 'bus' | 'defs' | 'config' | 'log' | 'persist'> & { dropPlayer?(source: number): void },
+    private readonly random: () => number = Math.random,
+  ) { this.repo = repo; }
+
+  get(source: number) { return this.bySource.get(source); }
+  getByCitizenId(id: string) { return this.byCitizen.get(id); }
+  all() { return [...this.bySource.values()]; }
+
+  /** Runs before every new character is saved, in the order added. */
+  onCreate(hook: CharacterHook): void { this.hooks.push(hook); }
+
+  async connected(host: HostPlayer): Promise<void> {
+    this.gone.delete(host.id); // ids get reused
+    await this.repo.touchAccount(host.accountId, host.nickname);
+    await this.perms.load(host.accountId);
+    this.bus.emit('account:connected', host.id, host.accountId);
+  }
+
+  async disconnected(host: HostPlayer): Promise<void> {
+    if (this.busy.has(host.id)) this.gone.add(host.id);
+    this.ctx.dropPlayer?.(host.id);
+    await this.unload(host.id);
+    this.perms.forget(host.accountId);
+    this.bus.emit('account:disconnected', host.id, host.accountId);
+  }
+
+  async list(host: HostPlayer): Promise<CharacterSummary[]> {
+    const list = await this.repo.list(host.accountId);
+    return list.map((c) => (c.jobName ? { ...c, job: this.ctx.label(host.id, `core.job.${c.jobName}`, c.job) } : c));
+  }
+
+  /** Creates a character on the player's account. Does not select it. */
+  async create(host: HostPlayer, input: NewCharacterInput): Promise<{ ok: true; citizenId: string } | { ok: false; reason: string }> {
+    return this.exclusive(host.id, async () => {
+      const cfg = this.config.characters;
+      const first = (input.firstName ?? '').trim();
+      const last = (input.lastName ?? '').trim();
+      for (const n of [first, last]) {
+        if (n.length < cfg.nameMinLength || n.length > cfg.nameMaxLength || !NAME.test(n)) {
+          return { ok: false as const, reason: this.ctx.t(host.id, 'core.characters.nameRules', { min: cfg.nameMinLength, max: cfg.nameMaxLength }) };
+        }
+      }
+      const existing = await this.repo.list(host.accountId);
+      if (existing.length >= cfg.maxCharacters) return { ok: false as const, reason: this.ctx.t(host.id, 'core.characters.full', { count: cfg.maxCharacters }) };
+      const slot = [...Array(cfg.maxCharacters).keys()].map((i) => i + 1).find((s) => !existing.some((c) => c.slot === s))!;
+
+      const citizenId = await this.newCitizenId();
+      const stage = cfg.startingStage;
+
+      const charinfo: CharInfo = {
+        firstName: first, lastName: last,
+        birthdate: input.birthdate ?? '1880-09-01',
+        gender: input.gender === 'female' ? 'female' : 'male',
+        nationality: (input.nationality ?? 'British').slice(0, 40),
+      };
+      const start = cfg.startingMoney;
+      const data: PlayerData = {
+        source: host.id, accountId: host.accountId, citizenId, charinfo, stage,
+        school: {
+          house: 'Unaffiliated', year: stage === 'student' ? 1 : 7, enrolled: [], lessonsPassed: {}, owls: {}, newts: {},
+          housePoints: 0, roles: [], graduatedAt: stage === 'graduate' ? new Date().toISOString() : null,
+        },
+        job: jobState(this.defs, this.config.jobs.default, 0)!,
+        gang: gangState(this.defs, this.config.jobs.defaultGang, 0)!,
+        money: { purse: start.purse, gringotts: start.gringotts },
+        items: [],
+        metadata: {},
+        appearance: null,
+      };
+      const look = input.appearance === undefined ? null : sanitizeLook(input.appearance);
+      if (look) {
+        look.name = { first, last };
+        look.pronoun = charinfo.gender === 'female' ? 'witch' : 'wizard';
+        data.appearance = look;
+      }
+      for (const hook of this.hooks) {
+        const result = await hook(data, { ...input, firstName: first, lastName: last });
+        if (typeof result === 'string') return { ok: false as const, reason: result };
+        // Hooks in other resources work on a copy and hand it back. Only the parts a hook may shape.
+        if (result && typeof result === 'object') {
+          for (const key of DRAFT_KEYS) if (result[key] !== undefined) (data as any)[key] = result[key];
+        }
+      }
+      // Students don't have a vault yet, so anything meant for Gringotts goes in their purse.
+      if (data.stage === 'student' && data.money.gringotts > 0) {
+        data.money.purse += data.money.gringotts;
+        data.money.gringotts = 0;
+      }
+      await this.repo.insert(data, slot);
+      this.log.info(`character ${citizenId} (${first} ${last}) created on ${host.accountId}`);
+      this.bus.emit('character:created', host.id, citizenId);
+      return { ok: true as const, citizenId };
+    });
+  }
+
+  async select(host: HostPlayer, citizenId: string): Promise<{ ok: true; player: Player } | { ok: false; reason: string }> {
+    return this.exclusive(host.id, async () => {
+      const row = await this.repo.get(citizenId);
+      if (!row || row.account_id !== host.accountId) return { ok: false as const, reason: this.ctx.t(host.id, 'core.characters.notYours') };
+      const elsewhere = this.byCitizen.get(citizenId);
+      if (elsewhere && elsewhere.source !== host.id) return { ok: false as const, reason: this.ctx.t(host.id, 'core.characters.inPlay') };
+      await this.unload(host.id);
+      // They left while we were reading: loading now would strand the character "in play" until a restart.
+      if (this.gone.has(host.id)) return { ok: false as const, reason: this.ctx.t(host.id, 'core.characters.left') };
+
+      const data = rowToData(row, host.id);
+      // Definitions can change between sessions: refresh labels and pay, falling back to the default if a job was removed.
+      data.job = jobState(this.defs, data.job.name, data.job.grade, false) ?? jobState(this.defs, this.config.jobs.default, 0)!;
+      data.gang = gangState(this.defs, data.gang.name, data.gang.grade) ?? gangState(this.defs, this.config.jobs.defaultGang, 0)!;
+      for (const acc of this.config.economy.accounts) data.money[acc] ??= 0;
+
+      const player = new Player(host, data, { ...this.ctx, bus: this.bus, defs: this.defs, config: this.config, log: this.log, persist: (d) => this.repo.save(d) });
+      this.bySource.set(host.id, player);
+      this.byCitizen.set(citizenId, player);
+      if (data.school.house !== 'Unaffiliated') host.house = data.school.house;
+      player.sync();
+      player.wearLook();
+      this.bus.emit('player:loaded', player);
+      return { ok: true as const, player };
+    });
+  }
+
+  /** The game says a player's look changed. Kept if a character is in play. */
+  appearanceChanged(source: number, look: unknown): void {
+    if (this.config.characters.keepGameLookChanges) this.bySource.get(source)?.lookChangedInGame(look);
+  }
+
+  async delete(host: HostPlayer, citizenId: string): Promise<boolean> {
+    // Not while a select is running, or the character could be loaded after it was deleted.
+    if (this.busy.has(host.id) || this.byCitizen.has(citizenId)) return false;
+    return this.repo.softDelete(host.accountId, citizenId);
+  }
+
+  async unload(source: number): Promise<void> {
+    const player = this.bySource.get(source);
+    if (!player) return;
+    this.bySource.delete(source);
+    this.byCitizen.delete(player.citizenId);
+    await player.unload();
+    this.bus.emit('player:unloaded', player.citizenId, source);
+  }
+
+  /** Saves every loaded character, a handful at a time so a full server doesn't flood the pool. */
+  async saveAll(batch = 10): Promise<void> {
+    const list = this.all();
+    for (let i = 0; i < list.length; i += batch) await Promise.all(list.slice(i, i + batch).map((p) => p.save()));
+  }
+
+  private async newCitizenId(): Promise<string> {
+    for (;;) {
+      let id = '';
+      for (let i = 0; i < 8; i++) id += CITIZEN_CHARS[Math.floor(this.random() * CITIZEN_CHARS.length)];
+      if (!(await this.repo.citizenIdExists(id))) return id;
+    }
+  }
+
+  /** One create/select at a time per player, so double-clicks can't make two characters. */
+  private async exclusive<T>(source: number, fn: () => Promise<T>): Promise<T | { ok: false; reason: string }> {
+    if (this.busy.has(source)) return { ok: false, reason: this.ctx.t(source, 'core.characters.busy') };
+    this.busy.add(source);
+    try { return await fn(); } finally { this.busy.delete(source); this.gone.delete(source); }
+  }
+}

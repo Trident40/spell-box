@@ -1,0 +1,201 @@
+/* sb-login: the castle gate. Fully opaque on purpose: nothing of the game shows until you're in. */
+
+html, body { background: #04050c; }
+body {
+  position: fixed; inset: 0; overflow: hidden;
+  background:
+    radial-gradient(1200px 700px at 50% 42%, rgba(38, 48, 110, .55), transparent 70%),
+    radial-gradient(900px 500px at 50% 110%, rgba(212, 175, 55, .10), transparent 70%),
+    linear-gradient(180deg, #05060f 0%, #0a0d24 45%, #0b0e22 70%, #04050c 100%);
+}
+/* film grain + vignette, so the flats never look like a web page */
+body::before {
+  content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 4;
+  background: radial-gradient(ellipse at 50% 45%, transparent 45%, rgba(0, 0, 0, .65) 100%);
+}
+body::after {
+  content: ''; position: fixed; inset: -50%; pointer-events: none; z-index: 4; opacity: .05;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  animation: grain 1.2s steps(6) infinite;
+}
+@keyframes grain { 0% { transform: translate(0, 0); } 33% { transform: translate(-3%, 2%); } 66% { transform: translate(2%, -3%); } 100% { transform: translate(0, 0); } }
+
+/* ---------- backdrop ---------- */
+#sky { position: fixed; inset: 0; z-index: 0; }
+#sky .stars { width: 100%; height: 100%; opacity: .85; }
+#sky .tw { animation: twinkle 4s ease-in-out infinite; }
+@keyframes twinkle { 0%, 100% { opacity: 1; } 50% { opacity: .2; } }
+
+#scene { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
+.sigil {
+  position: absolute; left: 50%; top: 46%; width: min(118vh, 1120px); height: min(118vh, 1120px);
+  transform: translate(-50%, -50%); opacity: .55;
+  filter: drop-shadow(0 0 12px rgba(212, 175, 55, .35));
+  animation: sigil-in 1.6s var(--ease) both;
+}
+.sigil .ring { transform-origin: 500px 500px; transform-box: view-box; }
+.sigil .r1 { animation: spin 240s linear infinite; opacity: .55; }
+.sigil .r2 { animation: spin 160s linear infinite reverse; opacity: .7; }
+.sigil .r3 { animation: spin 90s linear infinite; opacity: .6; }
+.sigil .r4 { animation: spin 300s linear infinite reverse; opacity: .35; }
+.sigil .halo { animation: breathe 7s ease-in-out infinite; transform-origin: 500px 500px; transform-box: view-box; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes breathe { 0%, 100% { opacity: .75; transform: scale(1); } 50% { opacity: 1; transform: scale(1.04); } }
+@keyframes sigil-in { from { opacity: 0; transform: translate(-50%, -50%) scale(.92) rotate(-8deg); } to { opacity: .55; } }
+
+.castle { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 34vh; }
+.castle .lights rect { animation: flicker 5s ease-in-out infinite; filter: drop-shadow(0 0 4px rgba(244, 197, 94, .9)); }
+@keyframes flicker { 0%, 100% { opacity: .95; } 40% { opacity: .55; } 45% { opacity: .9; } 70% { opacity: .35; } }
+
+#motes { z-index: 2; }
+
+/* the gates opening: everything blooms gold, then fades */
+body.opening .sigil { animation: open-sigil 1.9s var(--ease) forwards; }
+body.opening .sigil .ring { animation-duration: 6s; }
+body.opening::before { animation: open-veil 1.9s var(--ease) forwards; }
+@keyframes open-sigil { 0% { opacity: .55; } 45% { opacity: 1; filter: drop-shadow(0 0 40px rgba(244, 220, 138, .9)); transform: translate(-50%, -50%) scale(1.06); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(1.6); } }
+@keyframes open-veil { 70% { background: radial-gradient(ellipse at 50% 45%, rgba(255, 240, 200, .12) 0, rgba(0, 0, 0, .65) 100%); } 100% { background: #04050c; } }
+
+/* ---------- the card ---------- */
+#gate { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; }
+.gatecard {
+  grid-area: 1 / 1; position: relative; width: min(460px, 92vw); padding: 44px 48px 34px;
+  background:
+    linear-gradient(180deg, rgba(23, 26, 51, .92), rgba(10, 11, 24, .96)),
+    radial-gradient(120% 60% at 50% 0%, rgba(212, 175, 55, .12), transparent 70%);
+  border: 1px solid var(--hairline); border-radius: 4px;
+  box-shadow: 0 40px 120px rgba(0, 0, 0, .75), 0 0 0 1px rgba(0, 0, 0, .6), 0 0 80px rgba(60, 80, 200, .12), var(--sheen);
+  animation: card-in .6s var(--ease) both;
+  backdrop-filter: blur(6px);
+}
+.gatecard::before { /* crest on the top edge */
+  content: ''; position: absolute; top: -46px; left: 50%; width: 92px; height: 92px; transform: translateX(-50%);
+  background: url(crest.svg) center / contain no-repeat;
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, .8)) drop-shadow(0 0 16px rgba(212, 175, 55, .35));
+}
+.gatecard.out { animation: card-out .26s var(--ease) forwards; pointer-events: none; }
+.gatecard.shake { animation: shake .42s cubic-bezier(.36, .07, .19, .97); }
+@keyframes card-in { from { opacity: 0; transform: translateY(22px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes card-out { to { opacity: 0; transform: translateY(-14px) scale(.985); } }
+@keyframes shake { 10%, 90% { transform: translateX(-2px); } 20%, 80% { transform: translateX(4px); } 30%, 50%, 70% { transform: translateX(-7px); } 40%, 60% { transform: translateX(7px); } }
+
+.panel { display: grid; gap: 16px; }
+.head { text-align: center; margin: 14px 0 6px; }
+.kicker { font-family: var(--display); font-size: 11px; letter-spacing: .32em; text-transform: uppercase; color: var(--gold); opacity: .85; }
+.head h1 {
+  margin: 8px 0 0; font-family: var(--display); font-weight: 600; font-size: 30px; letter-spacing: .08em; line-height: 1.15;
+  background: linear-gradient(180deg, #fff6d6, var(--gold-hi) 45%, var(--gold) 75%, var(--gold-lo));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 2px 14px rgba(212, 175, 55, .3));
+}
+.head h1.name { font-size: 38px; text-transform: none; letter-spacing: .04em; }
+.head .ornament { width: 220px; margin: 12px auto 0; font-size: 10px; }
+.lede { margin: 12px 4px 0; color: var(--text-dim); font-style: italic; font-size: 19px; line-height: 1.35; }
+.fine { margin: 6px 0 0; text-align: center; color: rgba(169, 159, 138, .75); font-size: 15px; font-style: italic; }
+.prompt { margin: 0; text-align: center; font-family: var(--display); font-size: 12px; letter-spacing: .24em; text-transform: uppercase; color: var(--gold-hi); }
+
+.choices { display: grid; gap: 12px; margin-top: 8px; }
+.wide { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 10px; }
+
+.field { gap: 4px; }
+.control { position: relative; display: flex; align-items: center; }
+.control .input { flex: 1; width: 100%; padding-right: 34px; }
+.input[readonly] { color: var(--gold-hi); border-bottom-style: dashed; }
+.eye {
+  position: absolute; right: 2px; bottom: 9px; width: 26px; height: 26px; border: 0; background: none; cursor: pointer;
+  color: rgba(169, 159, 138, .6); font-size: 14px; transition: color .2s;
+}
+.eye:hover, .eye.on { color: var(--gold-hi); }
+.caps { margin-top: -8px; font-family: var(--display); font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: #e3a43a; }
+
+.meter { display: grid; grid-template-columns: repeat(3, 1fr) auto; gap: 6px; align-items: center; margin-top: -6px; }
+.meter i { height: 3px; border-radius: 2px; background: rgba(255, 255, 255, .08); transition: background .3s; }
+.meter b { min-width: 86px; text-align: right; font-family: var(--display); font-weight: 400; font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--text-dim); }
+.meter[data-level="1"] i:nth-child(-n+1) { background: var(--err); }
+.meter[data-level="2"] i:nth-child(-n+2) { background: #e3a43a; }
+.meter[data-level="3"] i:nth-child(-n+3) { background: linear-gradient(90deg, var(--gold), var(--gold-hi)); box-shadow: 0 0 8px rgba(244, 220, 138, .5); }
+
+.error { min-height: 22px; text-align: center; font-size: 17px; }
+.links { display: flex; justify-content: center; gap: 22px; flex-wrap: wrap; }
+.link {
+  border: 0; background: none; cursor: pointer; padding: 2px 0; font-style: italic; font-size: 17px; color: var(--text-dim);
+  border-bottom: 1px solid transparent; transition: color .2s, border-color .2s;
+}
+.link:hover { color: var(--gold-hi); border-bottom-color: var(--hairline); }
+
+/* busy: the button's label gives way to a turning ring */
+.spin { display: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(26, 18, 6, .35); border-top-color: #1a1206; animation: turn .8s linear infinite; }
+.busy .spin { display: inline-block; }
+@keyframes turn { to { transform: rotate(360deg); } }
+
+/* ---------- the PIN ---------- */
+.pin { display: grid; gap: 22px; justify-items: center; margin-top: 4px; }
+.dots { display: flex; gap: 16px; height: 22px; align-items: center; }
+.dots i {
+  width: 16px; height: 16px; transform: rotate(45deg); border: 1px solid var(--gold); background: transparent;
+  transition: background .18s, box-shadow .18s, transform .18s var(--ease);
+}
+.dots i.optional { border-style: dashed; opacity: .5; }
+.dots i.on { background: linear-gradient(135deg, #fff1c1, var(--gold)); box-shadow: 0 0 14px rgba(244, 220, 138, .8); transform: rotate(45deg) scale(1.12); opacity: 1; }
+.dots.busy i.on { animation: pulse .9s ease-in-out infinite; }
+.dots.shake { animation: shake .42s cubic-bezier(.36, .07, .19, .97); }
+.dots.shake i { border-color: var(--err); }
+@keyframes pulse { 50% { opacity: .35; } }
+
+.keypad { display: grid; grid-template-columns: repeat(3, 72px); gap: 12px; }
+.key {
+  height: 60px; border-radius: 50%; cursor: pointer; font-family: var(--display); font-size: 24px; color: var(--text);
+  background: radial-gradient(circle at 50% 35%, rgba(244, 220, 138, .10), rgba(10, 11, 24, .6) 70%);
+  border: 1px solid rgba(212, 175, 55, .28);
+  box-shadow: inset 0 1px 0 rgba(244, 220, 138, .12), 0 6px 16px rgba(0, 0, 0, .45);
+  transition: transform .12s var(--ease), border-color .2s, box-shadow .2s, color .2s;
+}
+.key:hover { border-color: var(--gold-hi); color: var(--gold-hi); box-shadow: inset 0 1px 0 rgba(244, 220, 138, .2), 0 0 22px rgba(212, 175, 55, .3); }
+.key:active, .key.pressed { transform: scale(.93); background: radial-gradient(circle, rgba(244, 220, 138, .25), rgba(10, 11, 24, .6) 75%); }
+.key.soft { font-size: 22px; color: var(--text-dim); border-color: transparent; background: transparent; box-shadow: none; }
+.key.soft:hover { color: var(--gold-hi); }
+.key.ok { color: var(--gold); }
+
+/* ---------- waiting and opening ---------- */
+.veil { justify-items: center; padding: 26px 0 10px; }
+.veil p { margin: 0; font-family: var(--display); font-size: 12px; letter-spacing: .3em; text-transform: uppercase; color: var(--gold-hi); }
+.big-spin { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--hairline); border-top-color: var(--gold-hi); animation: turn 1.1s linear infinite; }
+
+.opened { grid-area: 1 / 1; z-index: 6; text-align: center; animation: opened 1.9s var(--ease) forwards; }
+.opened p { margin: 0; font-family: var(--display); font-size: 40px; letter-spacing: .16em; color: var(--gold-hi); text-shadow: 0 0 30px rgba(244, 220, 138, .6); }
+.opened small { display: block; margin-top: 10px; font-style: italic; font-size: 22px; color: var(--text-dim); }
+@keyframes opened { 0% { opacity: 0; transform: scale(.96); letter-spacing: .1em; } 25%, 70% { opacity: 1; transform: none; } 100% { opacity: 0; transform: scale(1.04); } }
+
+/* ---------- footer ---------- */
+#foot {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: flex; justify-content: space-between; align-items: center;
+  padding: 18px 28px; pointer-events: none;
+}
+#foot > * { pointer-events: auto; }
+.chip { margin-right: 10px; font-size: 10.5px; }
+.link.quiet { font-size: 15px; }
+.foot-right { display: flex; align-items: center; gap: 22px; }
+.lang {
+  display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px 4px 12px; border: 1px solid var(--hairline); border-radius: 2px;
+  background: rgba(10, 11, 24, .7); transition: border-color .2s, box-shadow .2s;
+}
+.lang:hover, .lang:focus-within { border-color: rgba(232, 196, 110, .55); box-shadow: 0 0 14px rgba(232, 196, 110, .12); }
+.lang .globe { font-size: 15px; color: var(--gold); opacity: .85; display: inline-flex; }
+.lang-select {
+  appearance: none; -webkit-appearance: none; border: 0; outline: 0; background: transparent; cursor: pointer;
+  font-family: var(--display); font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: var(--gold-hi);
+  padding: 3px 16px 3px 0;
+  background-image: linear-gradient(45deg, transparent 50%, var(--gold) 50%), linear-gradient(135deg, var(--gold) 50%, transparent 50%);
+  background-position: right 5px center, right 1px center; background-size: 4px 4px; background-repeat: no-repeat;
+}
+.lang-select option { background: #0d0f1f; color: var(--text); text-transform: none; letter-spacing: normal; font-family: var(--body, serif); font-size: 15px; }
+body.opening #foot { opacity: 0; transition: opacity .4s; }
+
+@media (max-height: 760px) {
+  .gatecard { padding: 34px 40px 24px; }
+  .key { height: 52px; } .keypad { grid-template-columns: repeat(3, 64px); gap: 10px; }
+  .lede { font-size: 17px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sigil .ring, .sigil .halo, .castle .lights rect, body::after { animation: none !important; }
+}

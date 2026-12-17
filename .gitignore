@@ -1,0 +1,7 @@
+node_modules/
+dist/
+build/
+*.db
+*.db-journal
+.env
+scripts/glyphs/glyph-sheet.html

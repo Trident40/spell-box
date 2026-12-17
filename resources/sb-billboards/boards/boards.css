@@ -1,0 +1,234 @@
+/* Spell-Box board designs. Drawn offscreen at the board's texture size, so everything is in
+   viewport units and scales with whatever width x height the board asks for. */
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #1a130b; }
+body { font-family: 'Cormorant Garamond', Garamond, Georgia, serif; font-variant-numeric: lining-nums; -webkit-font-smoothing: antialiased; }
+#board { width: 100vw; height: 100vh; }
+body.still *, body.still *::before, body.still *::after { animation: none !important; }
+p { margin: 0 0 .6em; }
+
+/* ============================================================
+ * Parchment (notice, wanted, prophet)
+ * ============================================================ */
+.paper {
+  position: relative; width: 100%; height: 100%; overflow: hidden;
+  padding: 7vmin 8vmin;
+  color: #2a1c0c;
+  background:
+    radial-gradient(ellipse at 50% 40%, rgba(255, 248, 226, .55), transparent 60%),
+    radial-gradient(ellipse at 10% 0%, rgba(120, 80, 30, .35), transparent 45%),
+    radial-gradient(ellipse at 100% 100%, rgba(110, 70, 25, .45), transparent 50%),
+    radial-gradient(ellipse at 0% 100%, rgba(90, 55, 20, .30), transparent 40%),
+    linear-gradient(170deg, #f3e6c4, #e6d09d 55%, #d7bb80);
+  box-shadow: inset 0 0 9vmin rgba(90, 55, 15, .55), inset 0 0 2vmin rgba(60, 35, 10, .5);
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+}
+/* fibres */
+.paper::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none; opacity: .35; mix-blend-mode: multiply;
+  background:
+    repeating-linear-gradient(93deg, rgba(120, 85, 40, .10) 0 1px, transparent 1px 7px),
+    repeating-linear-gradient(-2deg, rgba(120, 85, 40, .08) 0 1px, transparent 1px 11px);
+}
+/* candlelight drifting across the page */
+.paper::after {
+  content: ''; position: absolute; inset: -20%; pointer-events: none; mix-blend-mode: soft-light;
+  background: radial-gradient(circle at 30% 30%, rgba(255, 200, 110, .55), transparent 45%);
+  animation: candle 9s ease-in-out infinite alternate;
+}
+@keyframes candle {
+  0% { transform: translate(0, 0); opacity: .55; }
+  35% { opacity: .8; }
+  50% { transform: translate(18%, 10%); opacity: .6; }
+  70% { opacity: .85; }
+  100% { transform: translate(6%, 26%); opacity: .5; }
+}
+.paper > * { position: relative; z-index: 1; }
+
+.rule { width: 70%; height: 1.4vmin; flex: none; background:
+  linear-gradient(90deg, transparent, #6b4a1c 20%, #6b4a1c 80%, transparent) center / 100% 1px no-repeat,
+  radial-gradient(circle, #6b4a1c 0 .5vmin, transparent .6vmin) center / 1.4vmin 1.4vmin no-repeat; }
+
+/* ---------- notice ---------- */
+.notice { justify-content: flex-start; gap: 3vmin; padding-top: 11vmin; }
+.notice .pin {
+  position: absolute; top: 3vmin; left: 50%; width: 4.6vmin; height: 4.6vmin; margin-left: -2.3vmin; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #f7d77b, #b8862a 55%, #5c3e0e);
+  box-shadow: 0 .8vmin 1.2vmin rgba(40, 20, 0, .55);
+}
+.notice h1 {
+  font-family: 'Cinzel', Georgia, serif; font-weight: 700; font-size: 7.4vmin; line-height: 1.08; letter-spacing: .04em;
+  color: #3b240b; text-shadow: 0 .15vmin 0 rgba(255, 240, 200, .6);
+}
+.notice .body { font-size: 4.3vmin; line-height: 1.28; max-width: 92%; flex: 1; overflow: hidden; white-space: pre-line; }
+.notice .sign-off { font-style: italic; font-size: 4.4vmin; align-self: flex-end; margin-right: 6%; }
+.notice .sign-off::before { content: '\2014\00a0'; }
+
+/* ---------- wanted ---------- */
+.wanted { gap: 1.6vmin; padding-top: 5vmin; }
+.wanted .ministry { font-family: 'Cinzel', Georgia, serif; font-size: 2.6vmin; letter-spacing: .22em; text-transform: uppercase; color: #5b3d17; }
+.wanted .big {
+  font-family: 'Cinzel', Georgia, serif; font-weight: 700; font-size: 15vmin; line-height: .95; letter-spacing: .08em; text-transform: uppercase;
+  color: #6e140f; text-shadow: 0 .3vmin 0 rgba(255, 230, 190, .55), 0 0 1.2vmin rgba(120, 20, 10, .25);
+}
+.wanted .name { font-family: 'Cinzel', Georgia, serif; font-size: 6.4vmin; letter-spacing: .05em; color: #2a1c0c; }
+.wanted .label { display: block; font-family: 'Cinzel', Georgia, serif; font-size: 2.4vmin; letter-spacing: .25em; text-transform: uppercase; color: #6b4a1c; }
+.wanted .crime p { font-size: 4.4vmin; font-style: italic; line-height: 1.15; max-height: 3em; overflow: hidden; }
+.wanted .reward strong { font-family: 'Cinzel', Georgia, serif; font-size: 6.4vmin; color: #6e140f; }
+.wanted .small { margin-top: auto; font-size: 2.6vmin; font-style: italic; color: #5b3d17; max-width: 80%; }
+
+/* ---------- moving photos (wizarding photographs move) ---------- */
+.pic {
+  position: relative; overflow: hidden; flex: none; background: #2a2216;
+  border: 1.2vmin solid #3b2a14; box-shadow: 0 0 0 .3vmin #b08a43, 0 1vmin 2.4vmin rgba(40, 20, 0, .5);
+}
+.pic img {
+  position: absolute; inset: -8%; width: 116%; height: 116%; object-fit: cover;
+  filter: sepia(.55) contrast(1.08) brightness(.95);
+  animation: kenburns 14s ease-in-out infinite alternate;
+}
+.prophet .pic img { filter: grayscale(1) contrast(1.15) brightness(1.02); }
+@keyframes kenburns {
+  0% { transform: scale(1) translate(0, 0); }
+  50% { transform: scale(1.06) translate(-2%, 1.5%); }
+  100% { transform: scale(1.1) translate(2%, -2%); }
+}
+.pic .smoke { position: absolute; inset: 0; display: none; }
+.pic.empty .smoke { display: block; }
+.pic.empty::before { /* a hooded figure */
+  content: ''; position: absolute; left: 50%; bottom: -4%; height: 86%; aspect-ratio: .72; transform: translateX(-50%); z-index: 1;
+  background: radial-gradient(ellipse 34% 26% at 50% 28%, #0c0906 96%, transparent 100%), radial-gradient(ellipse 50% 58% at 50% 100%, #0c0906 97%, transparent 100%);
+  animation: breathe 5s ease-in-out infinite;
+}
+.pic .smoke i {
+  position: absolute; width: 70%; height: 70%; border-radius: 50%; filter: blur(3vmin); opacity: .5;
+  background: radial-gradient(circle, rgba(220, 200, 160, .55), transparent 65%);
+  animation: drift 11s ease-in-out infinite;
+}
+.pic .smoke i:nth-child(2) { left: 40%; top: 20%; animation-duration: 15s; animation-delay: -4s; }
+.pic .smoke i:nth-child(3) { left: -10%; top: 45%; animation-duration: 13s; animation-delay: -8s; }
+@keyframes drift { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(20%, -15%) scale(1.25); } }
+@keyframes breathe { 0%, 100% { transform: translateX(-50%) scale(1); } 50% { transform: translateX(-50%) scale(1.02, 1.015); } }
+.mugshot { width: 52vmin; height: 52vmin; max-height: 34vh; max-width: 34vh; }
+
+/* ---------- prophet ---------- */
+.prophet { padding: 4vmin 5vmin; align-items: stretch; text-align: left; gap: 2vmin;
+  background: radial-gradient(ellipse at 50% 30%, rgba(255, 255, 250, .5), transparent 70%), linear-gradient(175deg, #efe7d2, #ddd0b2 70%, #cdbd98);
+  box-shadow: inset 0 0 7vmin rgba(80, 60, 30, .45); color: #1c1710; }
+.prophet .masthead { text-align: center; border-bottom: .5vmin double #1c1710; padding-bottom: 1.2vmin; }
+.prophet .masthead h1 { white-space: nowrap; font-family: 'Cinzel', Georgia, serif; font-weight: 700; font-size: 8.2vmin; line-height: 1; letter-spacing: .02em; }
+.prophet .ears { display: flex; justify-content: space-between; font-size: 2.3vmin; text-transform: uppercase; letter-spacing: .12em; border-bottom: 1px solid #1c1710; padding-bottom: .6vmin; margin-bottom: 1vmin; }
+.prophet .tagline { font-style: italic; font-size: 2.6vmin; margin-top: .6vmin; }
+.prophet .headline { flex: none; font-family: 'Cinzel', Georgia, serif; font-weight: 700; font-size: 6.4vmin; line-height: 1.05; text-align: center; max-height: 3.3em; overflow: hidden; }
+.prophet .photo { height: 34vh; width: 100%; border-width: .8vmin; border-color: #1c1710; box-shadow: none; }
+.prophet .columns { columns: 2; column-gap: 4vmin; column-rule: 1px solid rgba(28, 23, 16, .5); font-size: 3.2vmin; line-height: 1.22; text-align: justify; flex: 1; overflow: hidden; white-space: pre-line; }
+.prophet .columns p:first-child::first-letter { font-family: 'Cinzel', Georgia, serif; float: left; font-size: 3.1em; line-height: .8; padding: .08em .08em 0 0; }
+
+/* ============================================================
+ * Shop sign: midnight lacquer and gold leaf
+ * ============================================================ */
+.sign {
+  position: relative; width: 100%; height: 100%; overflow: hidden;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vh; padding: 8vh 7vw;
+  background:
+    radial-gradient(ellipse at 50% 45%, rgba(60, 70, 140, .35), transparent 70%),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, .015) 0 2px, transparent 2px 9px),
+    linear-gradient(180deg, #151833, #0b0c1c 60%, #07070f);
+  box-shadow: inset 0 0 0 1.2vh #2a2108, inset 0 0 0 1.6vh #c9a23a, inset 0 0 0 2.2vh #120f05, inset 0 0 6vh rgba(0, 0, 0, .8);
+}
+.sign .corner { position: absolute; width: 9vh; height: 9vh; border: .5vh solid #d4af37; opacity: .9; }
+.sign .corner::after { content: ''; position: absolute; width: 2vh; height: 2vh; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff1b8, #c9a23a 60%, #6b4f10); }
+.sign .tl { top: 3.5vh; left: 3.5vh; border-right: 0; border-bottom: 0; } .sign .tl::after { top: -1.2vh; left: -1.2vh; }
+.sign .tr { top: 3.5vh; right: 3.5vh; border-left: 0; border-bottom: 0; } .sign .tr::after { top: -1.2vh; right: -1.2vh; }
+.sign .bl { bottom: 3.5vh; left: 3.5vh; border-right: 0; border-top: 0; } .sign .bl::after { bottom: -1.2vh; left: -1.2vh; }
+.sign .br { bottom: 3.5vh; right: 3.5vh; border-left: 0; border-top: 0; } .sign .br::after { bottom: -1.2vh; right: -1.2vh; }
+.sign .gilt {
+  font-family: 'Cinzel', Georgia, serif; font-weight: 700; font-size: 22vh; line-height: 1.05; letter-spacing: .04em; text-align: center;
+  width: 100%; max-height: 52vh; overflow: hidden; white-space: nowrap;
+  background: linear-gradient(100deg, #8a6d1f 0%, #f4dc8a 22%, #d4af37 35%, #fff6d3 47%, #d4af37 55%, #a7801f 75%, #f4dc8a 100%);
+  background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 .6vh 0 rgba(0, 0, 0, .65)) drop-shadow(0 0 2.4vh rgba(212, 175, 55, .35));
+  animation: leaf 6s ease-in-out infinite;
+}
+@keyframes leaf { 0% { background-position: 100% 0; } 55%, 100% { background-position: 0% 0; } }
+.sign .subtitle { font-family: 'Cormorant Garamond', Georgia, serif; font-style: italic; font-size: 8vh; color: #efe2c0; letter-spacing: .03em; text-align: center; text-shadow: 0 .4vh 0 #000; }
+.sign .since { font-family: 'Cinzel', Georgia, serif; font-size: 4.4vh; letter-spacing: .4em; color: #c9a23a; text-transform: uppercase; }
+.sign .twinkles i {
+  position: absolute; width: 1vh; height: 1vh; border-radius: 50%; background: #fff6d3; box-shadow: 0 0 1.6vh .4vh rgba(244, 220, 138, .9);
+  opacity: 0; animation: twinkle 4.5s ease-in-out infinite;
+}
+@keyframes twinkle { 0%, 100% { opacity: 0; transform: scale(.3); } 45% { opacity: 1; transform: scale(1); } 60% { opacity: 0; transform: scale(.4); } }
+.sign .twinkles i:nth-child(1) { left: 12%; top: 22%; animation-delay: -.2s; }
+.sign .twinkles i:nth-child(2) { left: 26%; top: 68%; animation-delay: -1.3s; }
+.sign .twinkles i:nth-child(3) { left: 41%; top: 30%; animation-delay: -2.6s; }
+.sign .twinkles i:nth-child(4) { left: 57%; top: 74%; animation-delay: -3.1s; }
+.sign .twinkles i:nth-child(5) { left: 72%; top: 26%; animation-delay: -0.7s; }
+.sign .twinkles i:nth-child(6) { left: 86%; top: 62%; animation-delay: -2.0s; }
+.sign .twinkles i:nth-child(7) { left: 18%; top: 46%; animation-delay: -3.7s; }
+.sign .twinkles i:nth-child(8) { left: 64%; top: 48%; animation-delay: -1.8s; }
+.sign .twinkles i:nth-child(9) { left: 34%; top: 82%; animation-delay: -4.1s; }
+.sign .twinkles i:nth-child(10) { left: 80%; top: 14%; animation-delay: -2.9s; }
+.sign .twinkles i:nth-child(11) { left: 8%; top: 78%; animation-delay: -1.1s; }
+.sign .twinkles i:nth-child(12) { left: 92%; top: 40%; animation-delay: -3.4s; }
+.sign .twinkles i:nth-child(13) { left: 48%; top: 12%; animation-delay: -0.4s; }
+.sign .twinkles i:nth-child(14) { left: 50%; top: 88%; animation-delay: -2.3s; }
+
+/* ============================================================
+ * House Cup
+ * ============================================================ */
+.cup {
+  position: relative; width: 100%; height: 100%; overflow: hidden; color: #f3ead6;
+  display: flex; flex-direction: column; align-items: center; padding: 5vh 4vw 4vh;
+  background: radial-gradient(ellipse at 50% 0%, rgba(212, 175, 55, .22), transparent 55%), linear-gradient(180deg, #171a33, #0e0f1f 55%, #07070f);
+  box-shadow: inset 0 0 0 1vh #120f05, inset 0 0 0 1.4vh #c9a23a, inset 0 0 8vh rgba(0, 0, 0, .7);
+}
+.cup h1 { font-family: 'Cinzel', Georgia, serif; font-weight: 700; font-size: 9vh; letter-spacing: .08em; color: #f4dc8a; text-shadow: 0 0 3vh rgba(212, 175, 55, .45); }
+.cup .rule { margin: 1.5vh 0 3vh; background:
+  linear-gradient(90deg, transparent, #d4af37 20%, #d4af37 80%, transparent) center / 100% 1px no-repeat,
+  radial-gradient(circle, #d4af37 0 .5vmin, transparent .6vmin) center / 1.4vmin 1.4vmin no-repeat; }
+.cup .houses { flex: 1; width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); gap: 3vw; min-height: 0; }
+.cup .house { display: flex; flex-direction: column; align-items: center; gap: 1.4vh; min-height: 0; }
+.cup .house[data-house="Gryffindor"] { --h: #b3242c; --h2: #e3a43a; --gem: #ff4a3d; }
+.cup .house[data-house="Hufflepuff"] { --h: #e0b12b; --h2: #3a2b16; --gem: #ffd23a; }
+.cup .house[data-house="Ravenclaw"] { --h: #24468f; --h2: #b7894a; --gem: #4a8dff; }
+.cup .house[data-house="Slytherin"] { --h: #1f6b45; --h2: #b9bdc4; --gem: #34d07c; }
+.cup .crest { width: 11vh; height: 11vh; filter: drop-shadow(0 .6vh 1vh rgba(0, 0, 0, .6)); }
+.cup .crest svg { width: 100%; height: 100%; }
+.cup .glass {
+  position: relative; flex: 1; width: 62%; min-height: 0; border-radius: 1.2vh;
+  background: linear-gradient(90deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, .02) 40%, rgba(255, 255, 255, .08));
+  border: .35vh solid #c9a23a; box-shadow: inset 0 0 2vh rgba(0, 0, 0, .6), 0 0 0 .3vh #120f05;
+  overflow: hidden;
+}
+.cup .sand {
+  position: absolute; left: 0; right: 0; bottom: 0; height: var(--fill, 5%);
+  background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--gem) 80%, white), transparent 60%), linear-gradient(180deg, var(--gem), var(--h));
+  box-shadow: 0 0 3vh var(--gem); transition: height 1.6s cubic-bezier(.2, .8, .2, 1);
+}
+.cup .sand i {
+  position: absolute; top: -40vh; width: .5vh; height: 40vh; left: 50%; opacity: .7;
+  background: linear-gradient(180deg, transparent, var(--gem));
+  animation: pour 2.4s linear infinite;
+}
+.cup .sand i:nth-child(2) { left: 35%; animation-delay: -.8s; animation-duration: 3.1s; }
+.cup .sand i:nth-child(3) { left: 66%; animation-delay: -1.6s; animation-duration: 2.7s; }
+@keyframes pour { 0% { transform: translateY(-30%); opacity: 0; } 30% { opacity: .7; } 100% { transform: translateY(30%); opacity: 0; } }
+.cup .points { font-family: 'Cinzel', Georgia, serif; font-weight: 700; font-size: 7vh; line-height: 1; color: #fff6d3; }
+.cup .hname { font-family: 'Cinzel', Georgia, serif; font-size: 3.2vh; letter-spacing: .16em; text-transform: uppercase; color: var(--h2); filter: brightness(1.4); }
+.cup .house[data-house="Hufflepuff"] .hname { color: #e0b12b; }
+.cup .leads .glass { border-color: #f4dc8a; box-shadow: inset 0 0 2vh rgba(0, 0, 0, .6), 0 0 3vh rgba(244, 220, 138, .55); animation: lead 2.8s ease-in-out infinite; }
+.cup .leads .points { text-shadow: 0 0 2.4vh rgba(244, 220, 138, .8); }
+@keyframes lead { 0%, 100% { box-shadow: inset 0 0 2vh rgba(0, 0, 0, .6), 0 0 2vh rgba(244, 220, 138, .35); } 50% { box-shadow: inset 0 0 2vh rgba(0, 0, 0, .6), 0 0 4.5vh rgba(244, 220, 138, .75); } }
+
+/* ============================================================
+ * Picture by link: the picture and nothing else
+ * ============================================================ */
+body.bare { background: #000; }
+.picture { width: 100%; height: 100%; display: grid; place-items: center; overflow: hidden; background: #000; }
+.picture img, .picture video { width: 100%; height: 100%; display: block; }
+.picture.fit-cover img, .picture.fit-cover video { object-fit: cover; }
+.picture.fit-contain img, .picture.fit-contain video { object-fit: contain; }
+.picture .missing { text-align: center; color: #a99f8a; font-size: 5vmin; padding: 6vmin; }
+.picture .missing .glyph { font-size: 14vmin; color: #d4af37; }
+.picture .missing small { display: block; margin-top: 2vmin; font-size: 3vmin; word-break: break-all; opacity: .7; }
