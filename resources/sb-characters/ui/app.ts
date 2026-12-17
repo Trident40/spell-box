@@ -1,7 +1,7 @@
 /* sb-characters: the character select and creation screens. The client script sends the list in
    with Web.emit('characters'); picks go back through callEvent. */
 
-import { $, crest, createStage, el, glyph, HOUSES, on, onLanguage, ornament, send, t, useLocales } from '@spellbox/ui-kit';
+import { $, crest, createStage, el, glyph, hasGlyph, HOUSES, on, onLanguage, ornament, send, t, useLocales } from '@spellbox/ui-kit';
 import { lookingGlass, type LookingGlass } from './looking-glass.js';
 import { locales } from '../locales/index.js';
 
@@ -114,6 +114,73 @@ function renderSelect(p: CharactersPayload) {
     if (e.key === 'ArrowRight') choose(active + 1);
     else if (e.key === 'ArrowLeft') choose(active - 1);
     else if (e.key === 'Enter') go();
+    else return;
+    e.preventDefault();
+  });
+  choose(0);
+}
+
+/* ---------------- where do you want to wake up? ---------------- */
+
+interface SpawnOption { id: string; label: string; icon: string; detail: string; house?: string }
+
+on('spawns', ({ citizenId, options }: { citizenId: string; options: SpawnOption[] }) => {
+  busy = false;
+  if (Array.isArray(options) && options.length) renderSpawns(citizenId, options);
+});
+
+function renderSpawns(citizenId: string, options: SpawnOption[]) {
+  const who = lastCharacters?.characters.find((c) => c.citizenId === citizenId);
+  let active = 0;
+  const tiles: HTMLElement[] = [];
+  const wake = el('button', { class: 'btn btn-gold' }, t('characters.spawn.wake'));
+  const back = el('button', { class: 'btn btn-ghost', type: 'button' }, t('characters.spawn.back'));
+  const err = el('div', { class: 'error' });
+
+  const choose = (i: number) => {
+    active = Math.max(0, Math.min(tiles.length - 1, i));
+    tiles.forEach((tile, j) => { tile.classList.toggle('active', j === active); tile.setAttribute('aria-checked', String(j === active)); });
+    tiles[active]?.focus({ preventScroll: true });
+  };
+  const go = () => {
+    if (busy) return;
+    const o = options[active];
+    if (!o) return;
+    busy = true; wake.disabled = true; back.disabled = true; err.textContent = '';
+    send('chooseSpawn', { citizenId, id: o.id });
+  };
+  const leave = () => { if (!busy && lastCharacters) renderSelect(lastCharacters); };
+
+  options.forEach((o, i) => {
+    const art = o.house ? crest(o.house) : el('span', { class: 'spawn-glyph' }, glyph(hasGlyph(o.icon) ? o.icon : 'pin', '', true));
+    const tile = el('div', { class: 'spawn focusable', tabindex: '0', role: 'radio', 'data-house': o.house ?? '' },
+      el('div', { class: 'spawn-art' }, art),
+      el('div', { class: 'spawn-name' }, o.label),
+      o.detail ? el('div', { class: 'spawn-detail' }, o.detail) : null);
+    if (o.id === 'last') tile.append(el('span', { class: 'spawn-tag sb-ribbon' }, t('characters.spawn.lastTag')));
+    tile.style.animationDelay = `${i * 70}ms`;
+    tile.addEventListener('mouseenter', () => choose(i));
+    tile.addEventListener('click', () => { if (active === i) go(); else choose(i); });
+    tile.addEventListener('dblclick', go);
+    tiles.push(tile);
+  });
+
+  wake.addEventListener('click', go);
+  back.addEventListener('click', leave);
+  const hint = el('div', { class: 'hint' }, el('kbd', {}, '←'), ' ', el('kbd', {}, '→'), ' ', t('characters.select.toChoose'), ' ', el('kbd', {}, 'Enter'), ' ', t('characters.spawn.toWake'), ' ', el('kbd', {}, 'Esc'), ' ', t('characters.spawn.toGoBack'));
+
+  stage.show(el('div', { class: 'select spawns' },
+    el('div', { class: 'wordmark' },
+      el('h2', { class: 'spawn-title' }, t('characters.spawn.title')),
+      el('p', {}, who ? t('characters.spawn.lede', { name: who.name }) : t('characters.spawn.ledeAnon')),
+      ornament()),
+    el('div', { class: 'spawn-row', role: 'radiogroup' }, ...tiles),
+    el('div', { class: 'select-actions' }, el('div', { class: 'spawn-buttons' }, back, wake), err, hint),
+  ), (e) => {
+    if (e.key === 'ArrowRight') choose(active + 1);
+    else if (e.key === 'ArrowLeft') choose(active - 1);
+    else if (e.key === 'Enter') go();
+    else if (e.key === 'Escape') leave();
     else return;
     e.preventDefault();
   });

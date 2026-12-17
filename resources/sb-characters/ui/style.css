@@ -177,3 +177,45 @@
 .lg-tune .row { display: flex; gap: 8px; justify-content: space-between; margin-top: 4px; }
 .lg-tune .btn { padding: 8px 14px; font-size: 11px; }
 .lg-tune small { color: var(--text-dim); font-style: italic; font-size: 14px; }
+
+/* ---------- where do you want to wake up? ---------- */
+.spawns { gap: 30px; }
+.spawn-title {
+  margin: 0; font-family: var(--display); font-weight: 600; font-size: 40px; letter-spacing: .14em;
+  background: linear-gradient(180deg, #fff6d6, var(--gold-hi) 45%, var(--gold) 75%, var(--gold-lo));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 4px 18px rgba(212,175,55,.3));
+}
+.spawn-row { display: flex; gap: 18px; justify-content: center; flex-wrap: wrap; max-width: 1180px; }
+.spawn {
+  position: relative; width: 196px; min-height: 236px; padding: 26px 16px 22px; border-radius: 6px; cursor: pointer; outline: none;
+  display: grid; justify-items: center; align-content: start; gap: 8px; text-align: center;
+  background: linear-gradient(180deg, var(--night-2), var(--night-1));
+  border: 1px solid rgba(255,255,255,.06); box-shadow: 0 16px 36px rgba(0,0,0,.5);
+  transition: transform .35s var(--ease), box-shadow .35s var(--ease), border-color .35s;
+  animation: rise .55s var(--ease) both;
+}
+.spawn::after { /* gold frame */
+  content: ''; position: absolute; inset: 8px; border: 1px solid rgba(212,175,55,.14); border-radius: 3px; pointer-events: none;
+  transition: inset .35s var(--ease), border-color .35s;
+}
+.spawn:hover, .spawn.active { transform: translateY(-8px); border-color: var(--gold); box-shadow: 0 24px 54px rgba(0,0,0,.6), 0 0 34px rgba(212,175,55,.16); }
+.spawn:hover::after, .spawn.active::after { inset: 5px; border-color: var(--gold-hi); }
+.spawn[data-house="Gryffindor"].active, .spawn[data-house="Hufflepuff"].active, .spawn[data-house="Ravenclaw"].active, .spawn[data-house="Slytherin"].active {
+  box-shadow: 0 24px 54px rgba(0,0,0,.6), 0 0 40px color-mix(in srgb, var(--house) 45%, transparent);
+}
+.spawn-art { height: 104px; display: grid; place-items: center; }
+.spawn-art .crest { position: static; width: 96px; transform: none; filter: drop-shadow(0 8px 14px rgba(0,0,0,.5)); }
+.spawn-art .crest-art { width: 120px; }
+.spawn-glyph {
+  width: 82px; height: 82px; display: grid; place-items: center; border-radius: 50%; color: var(--gold-hi);
+  background: radial-gradient(circle at 50% 40%, rgba(212,175,55,.16), rgba(10,11,24,.2) 70%);
+  border: 1px solid var(--hairline); box-shadow: inset 0 0 22px rgba(212,175,55,.08);
+  transition: transform .45s var(--ease), border-color .35s;
+}
+.spawn-glyph .sb-glyph { width: 44px; height: 44px; }
+.spawn.active .spawn-glyph { transform: scale(1.06) rotate(-3deg); border-color: var(--gold); }
+.spawn-name { font-family: var(--display); font-size: 17px; letter-spacing: .06em; line-height: 1.25; }
+.spawn-detail { color: var(--text-dim); font-style: italic; font-size: 16px; line-height: 1.2; }
+.spawn-tag { position: absolute; top: -11px; left: 50%; z-index: 2; transform: translateX(-50%); background-color: #0c0d1c; box-shadow: 0 4px 12px rgba(0,0,0,.5); }
+.spawn-buttons { display: flex; gap: 14px; }

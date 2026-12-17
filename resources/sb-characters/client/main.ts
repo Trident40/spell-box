@@ -83,7 +83,43 @@ const call = async (name: string, input: unknown) => {
   }
 };
 
-handle('selectCharacter', ({ citizenId }) => { void call('sb-characters:select', citizenId); });
+/* ---- where do you want to wake up? ---- */
+
+interface SpawnOption { id: string; label: string; icon: string; detail: string; floo?: string; house?: string }
+/** Floo Flame ids for the choices on screen, found on this client's own map. */
+let flooIds = new Map<string, string>();
+
+/** The game's id for a Floo Flame, by its id or (part of) the name the map shows. */
+const findFlame = (want: string): string | null => {
+  try {
+    const w = want.toLowerCase();
+    const flames = MapIcons.list('fasttravel');
+    return (flames.find((f) => f.id.toLowerCase() === w) ?? flames.find((f) => (f.title ?? '').toLowerCase().includes(w)))?.id ?? null;
+  } catch { return null; }
+};
+
+const play = (citizenId: string, spawn?: { id: string; flooId?: string }) => { void call('sb-characters:select', spawn ? { citizenId, spawn } : citizenId); };
+
+handle('selectCharacter', async ({ citizenId }) => {
+  let options: SpawnOption[] = [];
+  try {
+    const r = await core.callbacks.trigger<{ options?: SpawnOption[] }>('sb-characters:spawns', citizenId);
+    options = Array.isArray(r?.options) ? r.options : [];
+  } catch { /* an older server, or slow down: just play */ }
+  // A Floo spot this client can't find on its map isn't offered.
+  flooIds = new Map();
+  options = options.filter((o) => {
+    if (!o.floo) return true;
+    const id = findFlame(o.floo);
+    if (id) flooIds.set(o.id, id);
+    return !!id;
+  });
+  if (options.length === 0) return play(citizenId);
+  if (options.length === 1) return play(citizenId, spawnOf(options[0]!.id));
+  emit('spawns', { citizenId, options: options.map(({ floo: _f, ...o }) => o) });
+});
+const spawnOf = (id: string) => (flooIds.has(id) ? { id, flooId: flooIds.get(id)! } : { id });
+handle('chooseSpawn', ({ citizenId, id }) => { if (typeof id === 'string') play(citizenId, spawnOf(id)); });
 handle('createCharacter', async (input) => {
   const appearance = creator.look();
   const r = await call('sb-characters:create', appearance ? { ...input, appearance } : input);
