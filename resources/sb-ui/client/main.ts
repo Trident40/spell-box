@@ -20,10 +20,11 @@ const asking = new Set<number>();
 
 const view = createManagedView(core, {
   resource: 'sb-ui', name: 'hud', url: URL, zIndex: 20,
-  replay: ['hud'],
+  // A rebuilt page gets the card, the settings, the clock and the pause state back straight away.
+  replay: ['hudConfig', 'hud', 'clock', 'paused'],
   // Input was taken away, or the page had to be rebuilt: whatever was being asked is over.
   onRevoked: () => cancelAsks(),
-  onReset: () => cancelAsks(),
+  onReset: () => { cancelAsks(); resync(); },
 });
 const emit = (event: string, payload?: unknown) => view.emit(event, payload);
 const handle = (event: string, fn: (payload: any) => void) => view.on(event, fn);
@@ -104,16 +105,22 @@ let session: number | null = null;
 let lastData: PlayerData | null = null;
 let inPlay = false;
 
+/** The last card sent, so player data that changed something the card doesn't show (the satchel, a skill) sends nothing. */
+let hudSent = '';
 const sendHud = (d: PlayerData) => {
   const raw = d.job ?? { name: '', grade: 0, label: '', gradeLabel: '', onDuty: false };
   const job = { label: label(`core.job.${raw.name}`, raw.label), gradeLabel: label(`core.job.${raw.name}.${raw.grade}`, raw.gradeLabel), onDuty: raw.onDuty };
-  emit('hud', {
+  const card = {
     name: `${d.charinfo.firstName} ${d.charinfo.lastName}`,
     house: d.school?.house ?? 'Unaffiliated', stage: d.stage, year: d.school?.year ?? 1,
     purse: d.money?.purse ?? 0, gringotts: d.money?.gringotts ?? 0,
     job: job.gradeLabel === job.label ? job.label : `${job.label}, ${job.gradeLabel}`, onDuty: job.onDuty === true,
     session,
-  });
+  };
+  const key = JSON.stringify(card);
+  if (key === hudSent) return;
+  hudSent = key;
+  emit('hud', card);
 };
 
 core.onPlayerData((d: PlayerData) => {
@@ -157,10 +164,26 @@ const beastName = (cls: string | null) => {
 };
 
 const vitals = (() => {
-  const TICK = 100;
+  // How often the game is read. Quickly while something is moving (sprinting, catching breath,
+  // riding, just took a hit), more slowly while everything is still, and slower again while the
+  // game's own menu is up. Breath is worked out from the real time between reads, so a slow read or
+  // a hitch in the game never changes how fast it drains or comes back.
+  const FAST = 100;
+  const CALM = 200;
+  const AWAY = 400;
+  /** The minimap's own event covers almost every move; this catches anything it misses. */
+  const WHERE_EVERY = 1000;
+  /** Asking sb-core who holds the screen (the satchel, a shop...). */
+  const COVER_EVERY = 190;
+  /** After anything changes, keep reading quickly for this long. */
+  const BUSY_FOR = 2000;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let sent = '';
   let where = '';
+  let lastStep = 0;
+  let lastWhere = 0;
+  let lastCover = 0;
+  let busyUntil = 0;
   // Breath. Ours, not the game's: sprinting, jumps and dodges spend it, standing easy brings it back,
   // and running out holds the sprint until you've caught your breath.
   const st = { enabled: true, max: 100, sprintPerSecond: 12, jumpCost: 6, dodgeCost: 10, regenPerSecond: 18, regenDelay: 1.2, windedBelow: 30 };
@@ -171,13 +194,18 @@ const vitals = (() => {
   let downed = false;
   let hidden: string[] = [];
   let loggedGroups = false;
-  let ticks = 0;
   let covered = false;
 
+  /** Something happened: read again soon instead of waiting out a calm tick. */
+  const wake = () => {
+    busyUntil = Date.now() + BUSY_FOR;
+    if (inPlay && timer && lastStep && Date.now() - lastStep >= FAST) { clearTimeout(timer); timer = setTimeout(step, 0); }
+  };
   const spend = (n: number) => {
     if (!st.enabled || n <= 0) return;
     stamina = Math.max(0, stamina - n);
     restAt = Date.now() + st.regenDelay * 1000;
+    wake();
   };
   const holdSprint = (hold: boolean) => {
     if (winded === hold) return;
@@ -188,15 +216,20 @@ const vitals = (() => {
   const step = () => {
     timer = null;
     if (!inPlay) return;
+    const now = Date.now();
+    // Real time since the last read, capped so a long freeze doesn't empty or fill the meter in one go.
+    const dt = lastStep ? Math.min(500, Math.max(0, now - lastStep)) : 0;
+    lastStep = now;
     const info = has('LocalPlayer') ? read(() => LocalPlayer.stateInfo) : null;
     const hp = info ? read(() => info.getHealth()) : null;
     const maxHp = info ? read(() => info.getMaxHealth()) : null;
     const kneeling = info ? read(() => info.isNearDeathKneeling()) : null;
 
+    let sprinting = false;
     if (st.enabled) {
-      const sprinting = has('LocalPlayer') && read(() => LocalPlayer.isSprinting()) === true;
-      if (sprinting) spend((st.sprintPerSecond * TICK) / 1000);
-      else if (Date.now() >= restAt) stamina = Math.min(st.max, stamina + (st.regenPerSecond * TICK) / 1000);
+      sprinting = has('LocalPlayer') && read(() => LocalPlayer.isSprinting()) === true;
+      if (sprinting) spend((st.sprintPerSecond * dt) / 1000);
+      else if (now >= restAt) stamina = Math.min(st.max, stamina + (st.regenPerSecond * dt) / 1000);
       if (stamina <= 0.01) holdSprint(true);
       else if (winded && (stamina / st.max) * 100 >= st.windedBelow) holdSprint(false);
     }
@@ -222,32 +255,45 @@ const vitals = (() => {
       boost: boost === null ? null : Math.round(boost * 100) / 100, mount, downed: downed || kneeling === true,
     };
     const key = JSON.stringify(v);
-    if (key !== sent) { sent = key; emit('vitals', v); }
+    if (key !== sent) { sent = key; busyUntil = now + BUSY_FOR; emit('vitals', v); }
 
     // Another resource's screen is up (the satchel, a shop...): the HUD steps aside until it closes.
-    if (++ticks % 3 === 0) {
+    if (now - lastCover >= COVER_EVERY) {
+      lastCover = now;
       const report = read(() => core.focus.report());
       const up = !!report?.views?.some((x) => x.resource !== 'sb-ui' && x.kind === 'screen' && (x.wants || x.granted));
       if (up !== covered) { covered = up; emit('covered', { on: up }); }
     }
 
     // Where they are: the minimap's own idea of it.
-    if (has('Minimap')) {
+    if (now - lastWhere >= WHERE_EVERY && has('Minimap')) {
+      lastWhere = now;
       const m = read(() => Minimap.state());
-      const w = m ? JSON.stringify({ map: m.map, floor: m.floor }) : '';
-      if (m && w !== where) { where = w; emit('where', { map: m.map, floor: m.floor }); }
+      if (m) sawWhere(m.map, m.floor ?? null);
     }
-    timer = setTimeout(step, TICK);
+
+    const moving = sprinting || winded || stamina < st.max || boost !== null || mount !== null || now < busyUntil;
+    timer = setTimeout(step, paused ? AWAY : moving ? FAST : CALM);
+  };
+
+  /** Only a real move is sent on: the poll and the minimap's event both land here. */
+  const sawWhere = (map: unknown, floor: unknown) => {
+    const w = { map: typeof map === 'string' ? map : 'none', floor: typeof floor === 'number' ? floor : null };
+    const k = `${w.map}|${w.floor}`;
+    if (k === where) return;
+    where = k;
+    emit('where', w);
   };
 
   Events.on('localJumped', (i: { refused?: boolean }) => { if (!i?.refused) spend(st.jumpCost); });
   Events.on('localDodged', (i: { refused?: boolean }) => { if (!i?.refused) spend(st.dodgeCost); });
-  Events.on('localDowned', () => { downed = true; });
-  Events.on('localDownedEnded', () => { downed = false; stamina = st.max; });
+  Events.on('localDowned', () => { downed = true; wake(); });
+  Events.on('localDownedEnded', () => { downed = false; stamina = st.max; wake(); });
 
   return {
+    sawWhere,
     start() {
-      sent = ''; where = '';
+      sent = ''; where = ''; lastStep = 0; lastWhere = 0; lastCover = 0;
       if (!timer) timer = setTimeout(step, 0);
       if (!loggedGroups && has('Hud')) {
         loggedGroups = true;
@@ -255,11 +301,17 @@ const vitals = (() => {
         if (groups?.length) console.log(`[sb-ui] the game's HUD groups (for hideGameHud in config/hud.json): ${groups.join(', ')}`);
       }
     },
+    /** The page was rebuilt: send everything again on the next read. */
+    resync() {
+      sent = ''; where = ''; lastWhere = 0;
+      if (covered) emit('covered', { on: true });
+      wake();
+    },
     stop() {
       if (timer) clearTimeout(timer);
       timer = null;
       holdSprint(false);
-      stamina = st.max; downed = false;
+      stamina = st.max; downed = false; lastStep = 0;
       if (covered) { covered = false; emit('covered', { on: false }); }
     },
     configure(c: HudSettings) {
@@ -285,27 +337,43 @@ const vitals = (() => {
     },
   };
 })();
-Events.on('minimapChanged', (m: { map?: string; floor?: number | null }) => { if (inPlay && m) emit('where', { map: m.map, floor: m.floor ?? null }); });
+Events.on('minimapChanged', (m: { map?: string; floor?: number | null }) => { if (inPlay && m) vitals.sawWhere(m.map, m.floor); });
 
 /* ---- things the server keeps on screen ---- */
 
 interface TrackPush { key?: string; title?: string; detail?: string; icon?: string; startsInMs?: number; endsInMs?: number; off?: boolean }
+/** What's on the tracker now, in this client's own times, so a rebuilt page can be given it again. */
+const tracked = new Map<string, { key: string; title: string; detail?: string; icon?: string; startsAt?: number; endsAt?: number }>();
 const track = (t: TrackPush | null) => {
   if (!t || typeof t.key !== 'string') return;
-  if (t.off || typeof t.title !== 'string') { emit('track', { key: t.key, off: true }); return; }
+  if (t.off || typeof t.title !== 'string') { tracked.delete(t.key); emit('track', { key: t.key, off: true }); return; }
   const now = Date.now();
   // The server says "in N ms" so nobody's clock has to agree with anybody else's.
-  emit('track', {
+  const entry = {
     key: t.key, title: t.title, detail: t.detail, icon: t.icon,
     ...(typeof t.startsInMs === 'number' && t.startsInMs > 0 ? { startsAt: now + t.startsInMs } : {}),
     ...(typeof t.endsInMs === 'number' ? { endsAt: now + Math.max(0, t.endsInMs) } : {}),
-  });
+  };
+  tracked.set(t.key, entry);
+  if (tracked.size > 16) tracked.delete(tracked.keys().next().value!);
+  emit('track', entry);
 };
+
+/** The page was rebuilt (it crashed, or the game reloaded it): give it the meters and the tracker again. */
+function resync() {
+  if (!inPlay) return;
+  vitals.resync();
+  const now = Date.now();
+  for (const [k, t] of tracked) {
+    if (t.endsAt !== undefined && now > t.endsAt + 1500) tracked.delete(k);
+    else emit('track', t);
+  }
+}
 core.on('hud:track', (t: TrackPush) => track(t));
 core.on('hud:clock', (c: { minute?: number; perSecond?: number; off?: boolean }) => emit('clock', c && typeof c === 'object' ? c : { off: true }));
 
 // Character select is up (logout or first join): no HUD behind it.
-core.on('characters', () => { inPlay = false; lastData = null; vitals.stop(); emit('hud', { hidden: true }); cancelAsks(); });
+core.on('characters', () => { inPlay = false; lastData = null; hudSent = ''; tracked.clear(); vitals.stop(); emit('hud', { hidden: true }); cancelAsks(); });
 
 core.on('notify', ({ message, kind }: { message?: string; kind?: 'info' | 'success' | 'error' }) => {
   if (message) ui.notify(message, kind);
