@@ -1,4 +1,4 @@
-import { formatCoins, parseCoins, type ItemDefinition, type Result, type ShopBuyCheck, type ShopInfo, type ShopPriceModifier, type SpellBoxPlayer, type SpellBoxServerApi, type SpellBoxShopsApi, type SpellBoxThirdEyeApi, type TranslationVars } from '@spellbox/sdk';
+import { formatCoins, getJobs, parseCoins, type ItemDefinition, type Result, type ShopBuyCheck, type ShopInfo, type ShopPriceModifier, type SpellBoxPlayer, type SpellBoxJobsApi, type SpellBoxServerApi, type SpellBoxShopsApi, type SpellBoxThirdEyeApi, type TranslationVars } from '@spellbox/sdk';
 import { loadConfig } from '@spellbox/sdk/config';
 import { locales } from '../locales/index.js';
 import { DEFAULTS, ID, shopsSchema, type ShopKind, type ShopsConfig, type Spot } from './config.js';
@@ -20,6 +20,8 @@ export interface ShopsOptions {
   eye?: () => SpellBoxThirdEyeApi | undefined;
   /** Item pictures (sb-inventory's icon CDN), when it's running. */
   icons?: (item: string, player: SpellBoxPlayer) => string[];
+  /** sb-jobs, for the trade boss's staff tab. Defaults to the running sb-jobs export. */
+  jobs?: () => SpellBoxJobsApi | undefined;
 }
 
 export interface Shops {
@@ -106,9 +108,56 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
     shops.set(p.id, { ...p, fromConfig: false, state: states.get(p.id) ?? emptyState() });
   }
 
-  const save = (s: Shop) => { void store.save(s.id, s.state); };
+  const save = (s: Shop) => { void store.save(s.id, s.state); refresh(s); };
+  /** A line in the till's ledger. It is written together with the shop's state, in one transaction. */
   const ledger = (s: Shop, kind: LedgerKind, delta: number, detail: string, who: string) => {
-    void store.ledger(s.id, { kind, delta, balance: s.state.till, detail, who });
+    store.ledger(s.id, { kind, delta, balance: s.state.till, detail, who });
+    save(s);
+  };
+
+  /* ---------------- other people looking at the same counter ---------------- */
+
+  /**
+   * When a shop changes, everyone else with its page open gets a fresh view, so nobody tries to buy
+   * the bottle that just went. Changes in one go are gathered and sent once.
+   */
+  const stale = new Set<string>();
+  let refreshing = false;
+  const refresh = (s: Shop) => {
+    stale.add(s.id);
+    if (refreshing) return;
+    refreshing = true;
+    void Promise.resolve().then(async () => {
+      // Let the change that called us finish (and answer its own player) first.
+      await new Promise<void>((r) => setTimeout(r, 0));
+      refreshing = false;
+      const ids = [...stale];
+      const skip = new Map(quiet);
+      stale.clear();
+      quiet.clear();
+      for (const id of ids) {
+        const shop = shops.get(id);
+        if (!shop) continue;
+        for (const source of viewers(id)) {
+          if (skip.get(id)?.has(source)) continue;
+          const p = sb.getPlayer(source);
+          if (!p || !canReach(p, shop)) continue;
+          try { p.push('shops:refresh', await viewFor(p, shop)); } catch (e) { log.error('refreshing a shop page failed', e); }
+        }
+      }
+    });
+  };
+  /** Players already getting a fresh view in the answer to their own action, per shop. */
+  const quiet = new Map<string, Set<number>>();
+  const answered = (p: SpellBoxPlayer, s: Shop) => {
+    if (!stale.has(s.id)) return;
+    if (!quiet.has(s.id)) quiet.set(s.id, new Set());
+    quiet.get(s.id)!.add(p.source);
+  };
+  const viewers = (id: string) => {
+    const out = new Set<number>();
+    for (const m of [near, remote]) for (const [source, ids] of m) if (ids.has(id)) out.add(source);
+    return out;
   };
 
   /** Ministry shops fill their shelves from their catalogue the first time they open. */
@@ -131,9 +180,34 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
   const fail = (reason: string): Reply => ({ ok: false, reason });
   const no = (p: SpellBoxPlayer, key: string, vars?: TranslationVars) => fail(tr(p, key, vars));
   const coins = (p: SpellBoxPlayer, n: number) => formatCoins(n, 'short', p.language());
-  const def = (name: string): ItemDefinition | undefined => sb.items.get(name);
+  // Item definitions come from sb-core, and every call across resources copies them. They rarely
+  // change, so each is kept for a minute.
+  const DEF_TTL = 60_000;
+  const defs = new Map<string, { d: ItemDefinition | undefined; at: number }>();
+  const def = (name: string): ItemDefinition | undefined => {
+    const t = now().getTime();
+    const hit = defs.get(name);
+    if (hit && t - hit.at < DEF_TTL) return hit.d;
+    const d = sb.items.get(name);
+    defs.set(name, { d, at: t });
+    return d;
+  };
+  /** Every item, sorted by its name in one language, for the price pickers. Kept a minute per language. */
+  const catalogue = new Map<string, { at: number; list: { item: string; label: string }[] }>();
+  const allItems = (p: SpellBoxPlayer) => {
+    const lang = p.language();
+    const t = now().getTime();
+    const hit = catalogue.get(lang);
+    if (hit && t - hit.at < DEF_TTL) return hit.list;
+    const list = Object.keys(sb.items.all()).map((n) => ({ item: n, label: itemLabel(p.source, n) })).sort((a, b) => a.label.localeCompare(b.label));
+    catalogue.set(lang, { at: t, list });
+    return list;
+  };
   const itemLabel = (target: number | string, name: string) => sb.i18n.label(target, `core.item.${name}`, def(name)?.label ?? name);
   const nameOf = (p: SpellBoxPlayer) => `${p.data.charinfo.firstName} ${p.data.charinfo.lastName}`;
+  const jobsApi = (): SpellBoxJobsApi | undefined => {
+    try { return options.jobs ? options.jobs() : getJobs(); } catch { return undefined; }
+  };
   const isAdmin = (p: SpellBoxPlayer) => sb.permissions.has(p.source, 'admin.shops');
   const graduate = (p: SpellBoxPlayer) => p.data.stage === 'graduate';
 
@@ -163,9 +237,9 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
       till: !ministry && (rank >= 2 || admin),
       withdraw: !ministry && rank === 3,
       deposit: !ministry && rank >= 2,
-      staff: s.kind === 'deed' && !!s.state.owner && (rank >= 2 || admin),
-      /** The highest grade this player can hand out, or fire below. */
-      staffPower: admin ? 3 : rank,
+      staff: (s.kind === 'deed' && !!s.state.owner && (rank >= 2 || admin)) || (s.kind === 'trade' && rank === 3 && !!jobsApi()),
+      /** The highest grade this player can hand out, or fire below (in a trade shop, their job grade). */
+      staffPower: s.kind === 'trade' ? (rank === 3 ? p.data.job.grade : -1) : admin ? 3 : rank,
       deed: s.kind === 'deed' && rank === 3,
     };
   };
@@ -200,6 +274,7 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
   const checks: ShopBuyCheck[] = [];
   const modifiers: ShopPriceModifier[] = [];
   const priceFor = async (p: SpellBoxPlayer, s: Shop, item: string, base: number) => {
+    if (!modifiers.length) return base;
     let price = base;
     for (const m of modifiers) {
       try {
@@ -226,6 +301,7 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
   const jobLabel = (p: SpellBoxPlayer, job: string | null) => (job ? sb.i18n.label(p.source, `jobs.${job}`, sb.jobs.get(job)?.label ?? job) : '');
   const others = (p: SpellBoxPlayer, s: Shop) => sb.getPlayers().filter((o) => {
     if (o.source === p.source || !graduate(o)) return false;
+    if (s.kind === 'trade' && s.job && o.data.job.name === s.job) return false;
     if (o.citizenId === s.state.owner || s.state.staff.some((m) => m.citizenId === o.citizenId)) return false;
     const a = world?.where(o.source);
     return !a || distance(a, s.spot) <= s.reach * 3;
@@ -259,16 +335,41 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
       shelves,
       buys,
       satchel: can.stock ? p.items.list().map((i) => ({ slot: i.slot, ...itemView(p, i.name), count: i.count, shelvable: Object.keys(i.metadata ?? {}).length === 0 })) : null,
-      items: can.price ? Object.keys(sb.items.all()).map((n) => ({ item: n, label: itemLabel(p.source, n) })).sort((a, b) => a.label.localeCompare(b.label)) : null,
+      items: can.price ? allItems(p) : null,
       till: can.till ? { balance: s.state.till, ledger: await store.history(s.id, 20) } : null,
-      staff: can.staff ? {
-        owner: s.state.ownerName,
-        members: s.state.staff.map((m) => ({ ...m, gradeLabel: tr(p, `rank.${m.grade}`), online: !!sb.getPlayerByCitizenId(m.citizenId), self: m.citizenId === p.citizenId })),
-        nearby: others(p, s).map((o) => ({ id: o.source, name: nameOf(o) })),
-      } : null,
+      // Staff who can't manage anyone still see who they work with (and can hand in their notice).
+      staff: can.staff || (s.kind === 'deed' && !!s.state.owner && can.rank >= 0 && can.rank < 3) ? { ...staffView(p, s, can.staff ? can.staffPower : 0), manage: can.staff } : null,
       deed: deedFor,
       nearby: can.deed ? others(p, s).map((o) => ({ id: o.source, name: nameOf(o) })) : null,
       maxPrice: config.maxPrice,
+    };
+  }
+
+  /** The staff tab: a Proprietor's own staff, or, for a trade's boss, everyone in the job who is in play. */
+  function staffView(p: SpellBoxPlayer, s: Shop, power: number) {
+    const nearby = others(p, s).map((o) => ({ id: o.source, name: nameOf(o) }));
+    if (s.kind === 'trade' && s.job) {
+      const job = sb.jobs.get(s.job);
+      const gradeName = (g: number) => sb.i18n.label(p.source, `core.job.${s.job}.${g}`, job?.grades[String(g)]?.label ?? String(g));
+      return {
+        kind: 'trade' as const,
+        owner: nameOf(p),
+        ownerLabel: rankLabel(p, s, 3),
+        members: sb.getPlayers().filter((o) => o.data.job.name === s.job && o.citizenId !== p.citizenId)
+          .map((o) => ({ citizenId: o.citizenId, name: nameOf(o), grade: o.data.job.grade, gradeLabel: gradeName(o.data.job.grade), online: true, self: false }))
+          .sort((a, b) => b.grade - a.grade || a.name.localeCompare(b.name)),
+        grades: Object.keys(job?.grades ?? {}).map(Number).filter((g) => Number.isInteger(g) && g < power).sort((a, b) => a - b).map((g) => ({ grade: g, label: gradeName(g) })),
+        nearby,
+      };
+    }
+    return {
+      kind: 'deed' as const,
+      owner: s.state.ownerName,
+      ownerLabel: tr(p, 'rank.3'),
+      members: s.state.staff.map((m) => ({ ...m, gradeLabel: tr(p, `rank.${m.grade}`), online: !!sb.getPlayerByCitizenId(m.citizenId), self: m.citizenId === p.citizenId }))
+        .sort((a, b) => b.grade - a.grade || a.name.localeCompare(b.name)),
+      grades: GRADES.filter((g) => g < power).map((g) => ({ grade: g, label: tr(p, `rank.${g}`) })),
+      nearby,
     };
   }
 
@@ -364,7 +465,10 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
     let line = s.kind === 'ministry' ? undefined : s.state.stock.find((l) => l.item === item);
     if (s.kind !== 'ministry' && !line && s.state.stock.length >= config.maxListings) return no(p, 'shelvesFull');
     if (!p.items.remove(item, count)) return no(p, 'youHaveOnly', { count: p.items.count(item), item: itemLabel(p.source, item) });
-    if (total > 0) p.money.add('purse', total, tr(p, 'ledger.soldTo', { shop: s.label }));
+    if (total > 0 && !p.money.add('purse', total, tr(p, 'ledger.soldTo', { shop: s.label }))) {
+      p.items.add(item, count);
+      return no(p, 'refused');
+    }
     if (s.kind !== 'ministry') {
       if (!line) { line = { item, count: 0, price: 0 }; s.state.stock.push(line); }
       line.count = (line.count ?? 0) + count;
@@ -460,8 +564,8 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
       if (!can.withdraw) return no(p, 'onlyOwnerTill');
       if (amount > s.state.till) return no(p, 'tillOnly', { amount: coins(p, s.state.till) });
       const to = graduate(p) ? 'gringotts' : 'purse';
+      if (!p.money.add(to, amount, tr(p, 'ledger.takings', { shop: s.label }))) return no(p, 'refused');
       s.state.till -= amount;
-      p.money.add(to, amount, tr(p, 'ledger.takings', { shop: s.label }));
       ledger(s, 'withdraw', -amount, '', nameOf(p));
       save(s);
       return { ok: true, message: tr(p, to === 'gringotts' ? 'withdrewVault' : 'withdrewPurse', { amount: coins(p, amount) }) };
@@ -485,7 +589,43 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
     return pick === 'yes';
   };
 
+  /** A trade's boss runs their people through sb-jobs, the same as its /boss menu. */
+  async function tradeStaff(p: SpellBoxPlayer, s: Shop, action: 'hire' | 'grade' | 'fire' | 'quit', input: { target?: number; citizenId?: string; grade?: number }): Promise<Reply> {
+    if (!canReach(p, s)) return no(p, 'notHere');
+    const can = powers(p, s);
+    const jobs = jobsApi();
+    if (!can.staff || !jobs) return no(p, 'notStaff');
+    if (action === 'quit') return no(p, 'notStaff');
+    if (action === 'hire') {
+      const t = input.target !== undefined ? sb.getPlayer(input.target) : undefined;
+      if (!t || t.source === p.source) return no(p, 'noOneThere');
+      if (!graduate(t)) return no(p, 'stillAtSchool', { name: nameOf(t) });
+      if (t.data.job.name === s.job) return no(p, 'alreadyStaff', { name: nameOf(t) });
+      const a = world?.where(t.source);
+      if (a && distance(a, s.spot) > s.reach * 3) return no(p, 'tooFarAway', { name: nameOf(t) });
+      p.notify(tr(p, 'offerSent', { name: nameOf(t) }), 'info');
+      const r = await jobs.hire(p, t);
+      return r.ok ? { ok: true, message: tr(p, 'hired', { name: nameOf(t) }) } : fail(r.reason);
+    }
+    const t = input.citizenId ? sb.getPlayerByCitizenId(input.citizenId) : undefined;
+    if (!t || t.data.job.name !== s.job) return no(p, 'noOneThere');
+    if (t.data.job.grade >= can.staffPower) return no(p, 'notAbove', { name: nameOf(t) });
+    if (action === 'grade') {
+      const g = input.grade ?? -1;
+      if (g < 0 || g >= can.staffPower) return no(p, 'notAbove', { name: nameOf(t) });
+      const r = jobs.setGrade(p, t, g);
+      if (!r.ok) return fail(r.reason);
+      refresh(s);
+      return { ok: true, message: tr(p, 'graded', { name: nameOf(t), grade: sb.i18n.label(p.source, `core.job.${s.job}.${g}`, sb.jobs.get(s.job!)?.grades[String(g)]?.label ?? String(g)) }) };
+    }
+    const r = jobs.fire(p, t);
+    if (!r.ok) return fail(r.reason);
+    refresh(s);
+    return { ok: true, message: tr(p, 'fired', { name: nameOf(t) }) };
+  }
+
   async function staffAction(p: SpellBoxPlayer, s: Shop, action: 'hire' | 'grade' | 'fire' | 'quit', input: { target?: number; citizenId?: string; grade?: number }): Promise<Reply> {
+    if (s.kind === 'trade') return tradeStaff(p, s, action, input);
     if (s.kind !== 'deed' || !s.state.owner) return no(p, 'notStaff');
     if (!canReach(p, s)) return no(p, 'notHere');
     if (action === 'quit') {
@@ -536,16 +676,26 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
 
   /* ---------------- deeds ---------------- */
 
-  /** Pays whatever's in the till to the Proprietor's vault (they may be away). */
-  const emptyTill = async (s: Shop) => {
-    if (!s.state.owner || s.state.till <= 0) return;
+  /**
+   * Takes whatever's in the till for the Proprietor, there and then. The coin reaches their vault a
+   * moment later (they may be away), but the till is already empty, so nothing can pay it out twice.
+   */
+  const takeTill = (s: Shop): { citizenId: string; amount: number; label: string } | null => {
+    if (!s.state.owner || s.state.till <= 0) return null;
     const amount = s.state.till;
     s.state.till = 0;
     ledger(s, 'withdraw', -amount, '', s.state.ownerName ?? s.state.owner);
-    if (!(await sb.money.addOffline(s.state.owner, 'gringotts', amount, sb.i18n.t(sb.getPlayerByCitizenId(s.state.owner)?.source ?? sb.i18n.default, 'shops.ledger.takings', { shop: s.label })))) {
-      log.warn(`couldn't pay ${amount} Knuts from ${s.id}'s till to ${s.state.owner}`);
+    return { citizenId: s.state.owner, amount, label: s.label };
+  };
+  const payOut = async (out: { citizenId: string; amount: number; label: string } | null, reasonKey = 'shops.ledger.takings') => {
+    if (!out || out.amount <= 0) return;
+    const reason = sb.i18n.t(sb.getPlayerByCitizenId(out.citizenId)?.source ?? sb.i18n.default, reasonKey, { shop: out.label });
+    if (!(await sb.money.addOffline(out.citizenId, 'gringotts', out.amount, reason))) {
+      log.warn(`couldn't pay ${out.amount} Knuts from ${out.label} to ${out.citizenId}`);
     }
   };
+  /** Shops with a deed deal under way (an offer out, a sale going through): one at a time. */
+  const dealing = new Set<string>();
 
   const setOwner = (s: Shop, owner: { citizenId: string; name: string } | null) => {
     const previous = s.state.owner;
@@ -560,6 +710,9 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
   async function deed(p: SpellBoxPlayer, s: Shop, action: 'buy' | 'sell' | 'transfer', input: { target?: number; price?: number }): Promise<Reply> {
     if (s.kind !== 'deed') return no(p, 'noDeed');
     if (!canReach(p, s)) return no(p, 'notHere');
+    if (dealing.has(s.id)) return no(p, 'deedBusy');
+    // Every change below happens before the first wait, so two clicks (or two offers) can never
+    // both go through: by the time the second one looks, the deed has already changed hands.
     if (action === 'buy') {
       if (s.state.owner) return no(p, 'deedTaken');
       if (!graduate(p)) return no(p, 'noVault');
@@ -574,11 +727,12 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
     if (s.state.owner !== p.citizenId) return no(p, 'onlyOwner');
     if (action === 'sell') {
       if (s.state.stock.some((l) => (l.count ?? 0) > 0)) return no(p, 'clearShelves');
-      await emptyTill(s);
+      const takings = takeTill(s);
       const refund = Math.round(s.deedPrice * config.deedRefund);
-      if (refund > 0) p.money.add('gringotts', refund, tr(p, 'ledger.deedBack', { shop: s.label }));
       ledger(s, 'deed', 0, '', 'Ministry of Magic');
       setOwner(s, null);
+      if (refund > 0) p.money.add('gringotts', refund, tr(p, 'ledger.deedBack', { shop: s.label }));
+      await payOut(takings);
       return { ok: true, message: tr(p, 'deedSold', { shop: s.label, amount: coins(p, refund) }) };
     }
     // Handing it on, for a price the other player agrees to.
@@ -591,9 +745,13 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
     const a = world?.where(t.source);
     if (a && distance(a, s.spot) > s.reach * 3) return no(p, 'tooFarAway', { name: nameOf(t) });
     p.notify(tr(p, 'offerSent', { name: nameOf(t) }), 'info');
-    const yes = await offer(t, tr(t, 'offer.deedTitle', { shop: s.label }), tr(t, 'offer.deed', { name: nameOf(p), shop: s.label, amount: coins(t, price) }));
+    dealing.add(s.id);
+    let yes = false;
+    try {
+      yes = await offer(t, tr(t, 'offer.deedTitle', { shop: s.label }), tr(t, 'offer.deed', { name: nameOf(p), shop: s.label, amount: coins(t, price) }));
+    } finally { dealing.delete(s.id); }
     if (!yes) return no(p, 'turnedDown', { name: nameOf(t) });
-    if (s.state.owner !== p.citizenId) return no(p, 'refused');
+    if (s.state.owner !== p.citizenId || !sb.getPlayer(t.source)) return no(p, 'refused');
     if (heldBy(t.citizenId) >= config.maxDeeds) return no(p, 'theyHaveEnough', { name: nameOf(t) });
     if (price > 0) {
       if (t.money.get('gringotts') < price || !t.money.remove('gringotts', price, tr(t, 'ledger.deed', { shop: s.label }))) {
@@ -602,10 +760,11 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
       }
       p.money.add('gringotts', price, tr(p, 'ledger.deedSale', { shop: s.label, name: nameOf(t) }));
     }
-    await emptyTill(s);
+    const takings = takeTill(s);
     ledger(s, 'deed', 0, '', nameOf(t));
     setOwner(s, { citizenId: t.citizenId, name: nameOf(t) });
     t.notify(tr(t, 'deedReceived', { shop: s.label }), 'success');
+    await payOut(takings);
     return { ok: true, message: tr(p, 'deedHanded', { shop: s.label, name: nameOf(t) }) };
   }
 
@@ -624,7 +783,7 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
     if (!s) throw new Error('no such shop');
     return s;
   };
-  const answer = async (p: SpellBoxPlayer, s: Shop, r: Reply) => ({ ...r, view: await viewFor(p, s, undefined) });
+  const answer = async (p: SpellBoxPlayer, s: Shop, r: Reply) => { answered(p, s); return { ...r, view: await viewFor(p, s, undefined) }; };
   const count = (v: unknown) => int(v, 1, 9999, 'count');
   const price = (v: unknown) => int(v, 0, Number.MAX_SAFE_INTEGER, 'price');
   const item = (v: unknown) => str(v, 'item', 64);
@@ -692,7 +851,7 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
       shop: shopRef(i), action,
       ...(i.target !== undefined ? { target: int(i.target, 0, 1_000_000, 'target') } : {}),
       ...(i.citizenId !== undefined ? { citizenId: str(i.citizenId, 'citizen', 32) } : {}),
-      ...(i.grade !== undefined ? { grade: int(i.grade, 0, 2, 'grade') } : {}),
+      ...(i.grade !== undefined ? { grade: int(i.grade, 0, 100, 'grade') } : {}),
     };
   }));
 
@@ -906,18 +1065,23 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
         if (s.kind !== 'deed') return say(source, `${s.id} isn't a deed shop.`);
         const t = sb.findPlayer(rest[0]);
         if (!t) return say(source, 'Nobody by that id is playing.');
-        await emptyTill(s);
+        if (dealing.has(s.id)) return say(source, `${s.label} has a deed offer waiting for an answer. Try again in a moment.`);
+        const takings = takeTill(s);
         setOwner(s, { citizenId: t.citizenId, name: nameOf(t) });
+        await payOut(takings);
         t.notify(tr(t, 'deedReceived', { shop: s.label }), 'success');
         return say(source, `${nameOf(t)} now holds the deed to ${s.label}.`);
       }
       case 'evict': {
         if (!s) return need();
         if (s.kind !== 'deed' || !s.state.owner) return say(source, `${s.id} has no Proprietor.`);
+        if (dealing.has(s.id)) return say(source, `${s.label} has a deed offer waiting for an answer. Try again in a moment.`);
         const who = s.state.ownerName;
-        await emptyTill(s);
-        if (s.deedPrice > 0) await sb.money.addOffline(s.state.owner, 'gringotts', s.deedPrice, sb.i18n.t(sb.i18n.default, 'shops.ledger.deedBack', { shop: s.label }));
+        const takings = takeTill(s);
+        const refund = { citizenId: s.state.owner, amount: s.deedPrice, label: s.label };
         setOwner(s, null);
+        await payOut(takings);
+        await payOut(refund, 'shops.ledger.deedBack');
         return say(source, `${who} was paid the till and the full deed price back. ${s.label} is for sale again (its shelves were cleared).`);
       }
       case 'remove': {

@@ -55,5 +55,7 @@ for (const [event, callback] of Object.entries(ACTIONS)) {
 }
 
 core.on('shops:open', show);
+// Someone else bought, sold or restocked at the counter we have open: show the shelves as they are now.
+core.on('shops:refresh', (data: { shop?: { id?: string } }) => { if (shop && data?.shop?.id === shop) view.emit('refresh', data); });
 // Character select (logout) closes it.
 core.on('characters', () => { if (shop) hide(); });

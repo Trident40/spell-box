@@ -1,11 +1,12 @@
 /* sb-shops: the shop counter.
-   The client script sends 'open' / 'update' with the view, 'done' and 'error' with a message, and
-   'close'. Everything the player does goes back as an event (buy, sell, stock, unstock, price,
-   want, till, staff, deed, sign, view) and the server answers with a fresh view. Nothing here
-   decides anything: prices, stock and who may do what all come from the server. */
+   The client script sends 'open' / 'update' with the view, 'refresh' when someone else changed the
+   shop, 'done' and 'error' with a message, and 'close'. Everything the player does goes back as an
+   event (buy, sell, stock, unstock, price, want, till, staff, deed, sign, view) and the server
+   answers with a fresh view. Nothing here decides anything: prices, stock and who may do what all
+   come from the server. */
 
 import { $, el, glyph, language, on, onLanguage, ornament, send, t, useLocales, type Kid } from '@spellbox/ui-kit';
-import { formatCoins, parseCoins } from '@spellbox/sdk';
+import { formatCoins, parseCoins, splitCoins, KNUTS_PER_GALLEON, KNUTS_PER_SICKLE } from '@spellbox/sdk';
 import { locales } from '../locales/index.js';
 
 useLocales(locales);
@@ -17,6 +18,17 @@ interface Carried extends Thing { slot: number; count: number; shelvable: boolea
 interface Line { at: string; kind: string; delta: number; balance: number; detail: string; who: string }
 interface Member { citizenId: string; name: string; grade: number; gradeLabel: string; online: boolean; self: boolean }
 interface Person { id: number; name: string }
+interface StaffView {
+  kind?: 'deed' | 'trade';
+  owner: string | null;
+  ownerLabel?: string;
+  members: Member[];
+  /** Grades this player can hand out, lowest first. */
+  grades?: { grade: number; label: string }[];
+  nearby: Person[];
+  /** False for staff who only see the list (and can hand in their notice). */
+  manage?: boolean;
+}
 interface View {
   tab: string;
   shop: { id: string; label: string; kind: 'ministry' | 'trade' | 'deed'; job: string; owner: string | null; closed: boolean; levy: number; here: boolean };
@@ -27,7 +39,7 @@ interface View {
   satchel: Carried[] | null;
   items: { item: string; label: string }[] | null;
   till: { balance: number; ledger: Line[] } | null;
-  staff: { owner: string | null; members: Member[]; nearby: Person[] } | null;
+  staff: StaffView | null;
   deed: { price: number; forSale: boolean; refund: number; held: number; max: number } | null;
   nearby: Person[] | null;
   maxPrice: number;
@@ -41,8 +53,14 @@ let pay: 'purse' | 'gringotts' = 'purse';
 let note: { text: string; kind: 'ok' | 'err' } | null = null;
 let noteTimer = 0;
 let busy = false;
+/** What's typed in the shelf search. */
+let query = '';
+/** How many the player means to sell, per item on the "we buy" list. */
+const selling = new Map<string, number>();
 /** Buttons that want a second click ("Sell up?"), by their key. */
 let arming: string | null = null;
+/** A view that came in while the player was typing; shown once they finish. */
+let held: View | null = null;
 
 const money = (k: number) => formatCoins(k, 'short', language());
 const kindIcon: Record<string, string> = { ministry: 'seal', trade: 'briefcase', deed: 'scroll' };
@@ -50,19 +68,39 @@ const catIcon = (c: string) => (['food', 'potion', 'ingredient', 'book', 'docume
 
 /* ---------------- small pieces ---------------- */
 
+/**
+ * An amount as struck coins: a gold, silver or bronze disc before each part, so Galleons, Sickles
+ * and Knuts read at a glance in every language. The plain text is there for screen readers.
+ */
+function purse(k: number, cls = ''): HTMLElement {
+  const { galleons, sickles, knuts } = splitCoins(Math.max(0, k));
+  const parts: [number, number, string][] = [[galleons, KNUTS_PER_GALLEON, 'g'], [sickles, KNUTS_PER_SICKLE, 's'], [knuts, 1, 'k']];
+  const shown = parts.filter(([n]) => n > 0);
+  const box = el('span', { class: `coins ${cls}`, title: money(k), 'aria-label': money(k) });
+  for (const [n, per, metal] of shown.length ? shown : [[0, 1, 'k'] as [number, number, string]]) {
+    box.append(el('span', { class: `cn ${metal}` }, el('i', { class: 'disc' }), formatCoins(n * per, 'short', language())));
+  }
+  return box;
+}
+
 const resolved = new Map<string, string | null>();
 /** The item's picture from the icon CDN when it loads, our own inked glyph until then (or for good). */
 function picture(x: Thing): HTMLElement {
   const box = el('div', { class: 'pic drawn' }, glyph(catIcon(x.category), '', true));
   const known = resolved.get(x.item);
   if (known === null || !x.icons.length) return box;
-  const show = (src: string) => { const img = new Image(); img.alt = ''; img.src = src; box.replaceChildren(img); box.classList.remove('drawn'); };
-  if (known) { show(known); return box; }
+  const show = (src: string, fresh: boolean) => {
+    const img = new Image(); img.alt = ''; img.src = src;
+    if (fresh) img.className = 'fresh';
+    box.replaceChildren(img); box.classList.remove('drawn');
+  };
+  // Already loaded once: no fade, so redrawing the page doesn't make every picture flicker.
+  if (known) { show(known, false); return box; }
   const tryAt = (i: number) => {
     const src = x.icons[i];
     if (!src) { resolved.set(x.item, null); return; }
     const img = new Image();
-    img.onload = () => { resolved.set(x.item, src); show(src); };
+    img.onload = () => { resolved.set(x.item, src); show(src, true); };
     img.onerror = () => tryAt(i + 1);
     img.src = src;
   };
@@ -70,7 +108,7 @@ function picture(x: Thing): HTMLElement {
   return box;
 }
 
-const button = (text: string, cls: string, fn: () => void, disabled = false): HTMLButtonElement => {
+const button = (text: Kid, cls: string, fn: () => void, disabled = false): HTMLButtonElement => {
   const b = el('button', { class: `btn ${cls}`, type: 'button' }, text);
   if (disabled || busy) b.disabled = true;
   b.onclick = (e) => { e.stopPropagation(); fn(); };
@@ -87,7 +125,7 @@ const careful = (key: string, text: string, sure: string, cls: string, fn: () =>
 };
 const ribbon = (text: string, cls = '') => el('span', { class: `sb-ribbon ${cls}` }, text);
 const stamp = (text: string, cls = '') => el('span', { class: `sb-stamp ${cls}` }, text);
-const input = (attrs: Record<string, string>) => el('input', { class: 'input', type: 'text', spellcheck: 'false', ...attrs });
+const input = (attrs: Record<string, string>) => el('input', { class: 'input', type: 'text', spellcheck: 'false', autocomplete: 'off', ...attrs });
 const numberBox = (value: number, max: number) => input({ class: 'input qty', inputmode: 'numeric', value: String(value), 'data-max': String(max) });
 const qty = (box: HTMLInputElement, max = 9999) => Math.max(1, Math.min(max, Math.floor(Number(box.value) || 1)));
 const coinsOf = (box: HTMLInputElement): number | null => {
@@ -96,6 +134,46 @@ const coinsOf = (box: HTMLInputElement): number | null => {
   const k = parseCoins(raw);
   return k === null || k < 0 ? null : k;
 };
+/** A price box that shows what it reads as ("2s 10k") while you type. */
+const coinBox = (attrs: Record<string, string>) => {
+  const box = input({ class: 'input coin', ...attrs });
+  const wrap = el('span', { class: 'coinbox' }, box, el('span', { class: 'reads' }));
+  const echo = () => {
+    const k = coinsOf(box);
+    const out = wrap.querySelector('.reads')!;
+    out.replaceChildren(box.value.trim() ? (k === null ? el('span', { class: 'bad' }, '?') : purse(k, 'tiny')) : '');
+  };
+  box.addEventListener('input', echo);
+  echo();
+  return { wrap, box };
+};
+/** − [n] + : a quantity you can type or step, from 1 to max. */
+function stepper(value: number, max: number, set: (n: number) => void, opts: { min?: number; all?: boolean } = {}): HTMLElement {
+  const min = opts.min ?? 1;
+  const clamp = (n: number) => Math.max(min, Math.min(max, Math.floor(n) || min));
+  const box = input({ class: 'input qty', inputmode: 'numeric', value: String(value), 'aria-label': t('shops.ui.quantity') });
+  const minus = el('button', { class: 'step', type: 'button', title: t('shops.ui.less') }, glyph('minus'));
+  const plus = el('button', { class: 'step', type: 'button', title: t('shops.ui.more') }, glyph('plus'));
+  minus.disabled = value <= min || busy;
+  plus.disabled = value >= max || busy;
+  minus.onclick = (e) => { e.stopPropagation(); set(clamp(value - 1)); };
+  plus.onclick = (e) => { e.stopPropagation(); set(clamp(value + 1)); };
+  box.onchange = () => set(clamp(Number(box.value)));
+  box.onkeydown = (e) => {
+    if (e.key === 'ArrowUp') { e.preventDefault(); set(clamp(value + (e.shiftKey ? 10 : 1))); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); set(clamp(value - (e.shiftKey ? 10 : 1))); }
+    else if (e.key === 'Enter') box.blur();
+  };
+  box.onclick = (e) => e.stopPropagation();
+  const kids: Kid[] = [minus, box, plus];
+  if (opts.all && max > min) {
+    const all = el('button', { class: 'step wide', type: 'button', title: t('shops.ui.all') }, t('shops.ui.all'));
+    all.disabled = value >= max || busy;
+    all.onclick = (e) => { e.stopPropagation(); set(max); };
+    kids.push(all);
+  }
+  return el('span', { class: 'stepper' }, ...kids);
+}
 const empty = (text: string, icon = 'box') => el('div', { class: 'empty' }, glyph(icon, '', true), el('p', {}, text));
 const section = (title: string, ...kids: Kid[]) => el('section', { class: 'block' }, el('h3', {}, title), ...kids);
 
@@ -119,7 +197,8 @@ function say(text: string, kind: 'ok' | 'err') {
 function tabs(view: View): { id: string; icon: string; label: string; badge?: string }[] {
   const out: { id: string; icon: string; label: string; badge?: string }[] = [];
   const owned = view.shop.kind !== 'deed' || !!view.shop.owner;
-  if (owned) out.push({ id: 'shelves', icon: 'coins', label: t('shops.ui.tab.shelves') });
+  const items = [...basket.values()].reduce((a, b) => a + b, 0);
+  if (owned) out.push({ id: 'shelves', icon: 'coins', label: t('shops.ui.tab.shelves'), ...(items ? { badge: String(items) } : {}) });
   if (owned && (view.buys.length || view.can.price)) out.push({ id: 'sell', icon: 'hand', label: t('shops.ui.tab.sell') });
   if (view.can.stock || view.can.price) out.push({ id: 'stock', icon: 'box', label: t('shops.ui.tab.stock') });
   if (view.till) out.push({ id: 'till', icon: 'valuable', label: t('shops.ui.tab.till') });
@@ -130,60 +209,95 @@ function tabs(view: View): { id: string; icon: string; label: string; badge?: st
 
 /* ---------------- shelves: buying ---------------- */
 
+const matches = (s: { label: string; item: string }) => !query || s.label.toLowerCase().includes(query) || s.item.includes(query);
+/** Puts n of an item in the basket, never more than the shelf holds. */
+function setBasket(s: Shelf, n: number) {
+  const most = s.count === null ? 9999 : s.count;
+  const k = Math.max(0, Math.min(most, n));
+  if (k <= 0) basket.delete(s.item); else basket.set(s.item, k);
+  render();
+}
+
 function shelvesTab(view: View): HTMLElement {
   const forSale = view.shelves.filter((s) => s.price > 0 && s.count !== 0);
-  const cards = view.shelves
-    .filter((s) => s.price > 0 || view.me.rank >= 0 || view.me.admin)
-    .map((s) => {
-      const out = s.count === 0 || s.price <= 0;
-      const inBasket = basket.get(s.item) ?? 0;
-      const left = s.count === null ? Infinity : s.count - inBasket;
-      const card = el('div', { class: `ware${out ? ' out' : ''}${inBasket ? ' picked' : ''}` },
-        picture(s),
-        el('div', { class: 'name' }, s.label),
-        el('div', { class: 'price' }, s.price > 0 ? money(s.yours) : t('shops.ui.notForSale'),
-          s.price > 0 && s.yours !== s.price ? el('s', {}, money(s.price)) : null),
-        el('div', { class: 'tags' },
-          s.count === 0 ? stamp(t('shops.ui.soldOut'), 'red') : s.count !== null && s.count <= 5 ? ribbon(t('shops.ui.left', { count: s.count }), 'amber') : null,
-          inBasket ? el('span', { class: 'sb-seal' }, String(inBasket)) : null),
-      );
-      if (!out && left > 0 && !view.shop.closed) {
-        card.classList.add('can');
-        card.title = t('shops.ui.addToBasket');
-        card.onclick = () => { basket.set(s.item, inBasket + 1); render(); };
-      }
-      return card;
-    });
-  const wares = cards.length ? el('div', { class: 'wares' }, ...cards) : empty(t('shops.ui.bareShelves'), 'box');
+  const visible = view.shelves.filter((s) => s.price > 0 || view.me.rank >= 0 || view.me.admin);
+  const cards = visible.map((s) => {
+    const out = s.count === 0 || s.price <= 0;
+    const inBasket = basket.get(s.item) ?? 0;
+    const left = s.count === null ? Infinity : s.count - inBasket;
+    const card = el('div', { class: `ware${out ? ' out' : ''}${inBasket ? ' picked' : ''}`, 'data-find': `${s.label.toLowerCase()} ${s.item}` },
+      picture(s),
+      el('div', { class: 'name' }, s.label),
+      el('div', { class: 'price' }, s.price > 0 ? purse(s.yours) : el('span', { class: 'nfs' }, t('shops.ui.notForSale')),
+        s.price > 0 && s.yours !== s.price ? el('s', {}, money(s.price)) : null),
+      el('div', { class: 'tags' },
+        s.count === 0 ? stamp(t('shops.ui.soldOut'), 'red') : s.count !== null && s.count <= 5 ? ribbon(t('shops.ui.left', { count: s.count }), 'amber') : null,
+        inBasket ? el('span', { class: 'sb-seal' }, String(inBasket)) : null),
+    );
+    if (!matches(s)) card.hidden = true;
+    if (!out && !view.shop.closed) {
+      card.classList.add('can');
+      card.tabIndex = 0;
+      card.title = `${t('shops.ui.addToBasket')}. ${t('shops.ui.quickHint')}`;
+      if (left <= 0) card.classList.add('full');
+      // Click adds one, shift-click five; right-click takes one back off.
+      card.onclick = (e) => { if (left > 0) setBasket(s, inBasket + (e.shiftKey ? 5 : 1)); };
+      card.oncontextmenu = (e) => { e.preventDefault(); if (inBasket) setBasket(s, inBasket - 1); };
+      card.onkeydown = (e) => {
+        if (e.key === 'Enter' || e.key === ' ' || e.key === '+') { e.preventDefault(); if (left > 0) setBasket(s, inBasket + (e.shiftKey ? 5 : 1)); }
+        else if (e.key === '-' || e.key === 'Backspace') { e.preventDefault(); if (inBasket) setBasket(s, inBasket - 1); }
+      };
+    }
+    return card;
+  });
+  const none = el('p', { class: 'hint nomatch' }, t('shops.ui.noMatch'));
+  none.hidden = !cards.length || cards.some((c) => !c.hidden);
+  const wares = cards.length ? el('div', { class: 'wares' }, ...cards) : empty(view.shop.closed ? t('shops.ui.closedNote') : t('shops.ui.bareShelves'), 'box');
+
+  // Searching filters the cards where they are, so the box keeps its focus while you type.
+  const search = input({ class: 'input search', placeholder: t('shops.ui.search'), value: query, 'data-k': 'search', 'aria-label': t('shops.ui.search') });
+  search.oninput = () => {
+    query = search.value.trim().toLowerCase();
+    let any = false;
+    for (const c of Array.from(root.querySelectorAll<HTMLElement>('.ware'))) { const hit = !query || (c.dataset.find ?? '').includes(query); c.hidden = !hit; any ||= hit; }
+    none.hidden = any || !cards.length;
+  };
+  search.onkeydown = (e) => { if (e.key === 'Escape' && search.value) { e.stopPropagation(); search.value = ''; search.dispatchEvent(new Event('input')); } };
+  const toolbar = visible.length > 6 ? el('div', { class: 'toolbar' }, el('span', { class: 'sicon' }, glyph('search')), search) : null;
 
   // The basket
   const lines = [...basket.entries()].map(([item, n]) => ({ s: view.shelves.find((x) => x.item === item)!, n })).filter((l) => l.s);
   const total = lines.reduce((sum, l) => sum + l.s.yours * l.n, 0);
   const from = pay === 'gringotts' ? view.me.vault ?? 0 : view.me.purse;
   const rows = lines.map(({ s, n }) => {
-    const minus = el('button', { class: 'step', type: 'button', title: t('shops.ui.less') }, glyph('minus'));
-    const plus = el('button', { class: 'step', type: 'button', title: t('shops.ui.more') }, glyph('plus'));
-    minus.onclick = () => { if (n <= 1) basket.delete(s.item); else basket.set(s.item, n - 1); render(); };
-    plus.onclick = () => { if (s.count === null || n < s.count) { basket.set(s.item, n + 1); render(); } };
-    return el('div', { class: 'bline' }, el('span', { class: 'bname' }, s.label), el('span', { class: 'bqty' }, minus, el('b', {}, String(n)), plus), el('span', { class: 'bsum' }, money(s.yours * n)));
+    const drop = el('button', { class: 'step drop', type: 'button', title: t('shops.ui.removeLine') }, glyph('close'));
+    drop.onclick = () => setBasket(s, 0);
+    return el('div', { class: 'bline' },
+      el('div', { class: 'bhead' }, el('span', { class: 'bname' }, s.label), drop),
+      el('div', { class: 'bfoot' },
+        stepper(n, s.count === null ? 9999 : s.count, (k) => setBasket(s, k)),
+        el('span', { class: 'beach' }, t('shops.ui.each', { amount: money(s.yours) })),
+        purse(s.yours * n, 'bsum')));
   });
-  const purse = el('button', { class: `pay${pay === 'purse' ? ' on' : ''}`, type: 'button' }, glyph('satchel'), el('span', {}, t('shops.ui.purse')), el('b', {}, money(view.me.purse)));
-  purse.onclick = () => { pay = 'purse'; render(); };
-  const vault = el('button', { class: `pay${pay === 'gringotts' ? ' on' : ''}`, type: 'button' }, glyph('lock'), el('span', {}, t('shops.ui.vault')), el('b', {}, view.me.vault === null ? '—' : money(view.me.vault)));
-  if (view.me.vault === null) { vault.disabled = true; vault.title = t('shops.ui.noVault'); } else vault.onclick = () => { pay = 'gringotts'; render(); };
+  const purseBtn = el('button', { class: `pay${pay === 'purse' ? ' on' : ''}`, type: 'button', 'aria-pressed': String(pay === 'purse') }, glyph('satchel'), el('span', {}, t('shops.ui.purse')), purse(view.me.purse));
+  purseBtn.onclick = () => { pay = 'purse'; render(); };
+  const vaultBtn = el('button', { class: `pay${pay === 'gringotts' ? ' on' : ''}`, type: 'button', 'aria-pressed': String(pay === 'gringotts') }, glyph('lock'), el('span', {}, t('shops.ui.vault')), view.me.vault === null ? el('b', {}, '—') : purse(view.me.vault));
+  if (view.me.vault === null) { vaultBtn.disabled = true; vaultBtn.title = t('shops.ui.noVault'); } else vaultBtn.onclick = () => { pay = 'gringotts'; render(); };
   const short = total > from;
+  const payLabel = busy ? t('shops.ui.paying') : short ? t('shops.ui.notEnough') : t('shops.ui.pay', { amount: money(total) });
   const basketBox = el('aside', { class: 'basket' },
     el('h3', {}, t('shops.ui.basket')),
-    rows.length ? el('div', { class: 'blines' }, ...rows) : el('p', { class: 'hint' }, forSale.length ? t('shops.ui.basketHint') : t('shops.ui.nothingToBuy')),
-    el('div', { class: 'total' }, el('span', {}, t('shops.ui.total')), el('b', {}, money(total))),
-    el('div', { class: 'pays' }, purse, vault),
-    button(short ? t('shops.ui.notEnough') : t('shops.ui.pay', { amount: money(total) }), 'btn-gold wide', () => {
+    rows.length ? el('div', { class: 'blines' }, ...rows) : el('div', { class: 'bempty' }, glyph('satchel', '', true), el('p', { class: 'hint' }, forSale.length ? t('shops.ui.basketHint') : t('shops.ui.nothingToBuy')), forSale.length ? el('p', { class: 'fine' }, t('shops.ui.quickHint')) : null),
+    el('div', { class: 'total' }, el('span', {}, t('shops.ui.total')), purse(total, 'big')),
+    rows.length ? el('div', { class: `after${short ? ' short' : ''}` }, short ? t('shops.ui.shortBy', { amount: money(total - from) }) : t('shops.ui.leftAfter', { amount: money(from - total) })) : null,
+    el('div', { class: 'pays' }, purseBtn, vaultBtn),
+    button(payLabel, `btn-gold wide${busy ? ' working' : ''}`, () => {
       act('buy', { basket: lines.map((l) => ({ item: l.s.item, count: l.n })), total, pay });
     }, !rows.length || short || view.shop.closed),
     rows.length ? button(t('shops.ui.clear'), 'btn-ghost wide', () => { basket.clear(); render(); }) : null,
     view.shop.levy > 0 ? el('p', { class: 'fine' }, t('shops.ui.levyNote', { percent: Math.round(view.shop.levy * 1000) / 10 })) : null,
   );
-  return el('div', { class: 'split' }, el('div', { class: 'main' }, view.shop.closed ? el('div', { class: 'closed-sign' }, stamp(t('shops.ui.closed'), 'red'), el('p', {}, t('shops.ui.closedNote'))) : null, wares), basketBox);
+  return el('div', { class: 'split' }, el('div', { class: 'main' }, view.shop.closed ? el('div', { class: 'closed-sign' }, stamp(t('shops.ui.closed'), 'red'), el('p', {}, t('shops.ui.closedNote'))) : null, toolbar, wares, none), basketBox);
 }
 
 /* ---------------- we buy: selling to the shop ---------------- */
@@ -193,14 +307,16 @@ function sellTab(view: View): HTMLElement {
   if (!lines.length) return empty(t('shops.ui.buyingNothing'), 'hand');
   return el('div', { class: 'list' }, ...lines.map((w) => {
     const most = Math.min(w.have, w.wanted ?? Infinity);
-    const box = numberBox(Math.max(1, Math.min(most, 1)), Math.max(1, most));
-    return el('div', { class: 'row' },
+    const n = Math.max(1, Math.min(selling.get(w.item) ?? most, Math.max(1, most)));
+    return el('div', { class: `row sellrow${most < 1 ? ' dim' : ''}` },
       picture(w),
       el('div', { class: 'what' }, el('b', {}, w.label), el('span', {}, t('shops.ui.paysEach', { amount: money(w.price) }))),
       el('div', { class: 'facts' },
         w.wanted !== null ? ribbon(t('shops.ui.wants', { count: w.wanted }), 'blue') : ribbon(t('shops.ui.wantsAny'), 'blue'),
         ribbon(t('shops.ui.youHave', { count: w.have }), w.have ? 'green' : 'dim')),
-      el('div', { class: 'doit' }, box, button(t('shops.ui.sell'), 'btn-gold', () => act('sell', { item: w.item, count: qty(box, Math.max(1, most)), price: w.price }), most < 1)),
+      el('div', { class: 'doit' },
+        most >= 1 ? stepper(n, most, (k) => { selling.set(w.item, k); render(); }, { all: true }) : null,
+        button(most >= 1 ? t('shops.ui.sellFor', { amount: money(w.price * n) }) : t('shops.ui.sell'), 'btn-gold', () => act('sell', { item: w.item, count: n, price: w.price }), most < 1)),
     );
   }));
 }
@@ -224,11 +340,10 @@ function stockTab(view: View): HTMLElement {
     blocks.push(section(t('shops.ui.fromSatchel'), goods.length ? el('div', { class: 'list tight' }, ...goods.map((c) => {
       const n = numberBox(c.count, c.count);
       const onShelf = view.shelves.find((s) => s.item === c.item);
-      const price = input({ class: 'input coin', placeholder: onShelf?.price ? money(onShelf.price) : t('shops.ui.pricePh') });
-      if (!view.can.price) price.disabled = true;
+      const { wrap: priceWrap, box: price } = coinBox({ placeholder: onShelf?.price ? money(onShelf.price) : t('shops.ui.pricePh'), 'data-k': `sp:${c.slot}` });
       return el('div', { class: 'row' }, picture(c),
         el('div', { class: 'what' }, el('b', {}, c.label), el('span', {}, t('shops.ui.carrying', { count: c.count }))),
-        el('div', { class: 'doit' }, n, view.can.price ? price : null, button(t('shops.ui.shelve'), 'btn-gold', () => {
+        el('div', { class: 'doit' }, n, view.can.price ? priceWrap : null, button(t('shops.ui.shelve'), 'btn-gold', () => {
           const k = view.can.price ? coinsOf(price) : null;
           if (view.can.price && price.value.trim() && k === null) return say(t('shops.ui.badAmount'), 'err');
           act('stock', { slot: c.slot, count: qty(n, c.count), ...(k !== null ? { price: k } : {}) });
@@ -238,14 +353,13 @@ function stockTab(view: View): HTMLElement {
 
   // What's on the shelves
   const shelfRows = view.shelves.map((s) => {
-    const price = input({ class: 'input coin', value: s.price > 0 ? money(s.price) : '', placeholder: t('shops.ui.notForSale') });
-    if (!view.can.price) price.disabled = true;
+    const { wrap: priceWrap, box: price } = coinBox({ value: s.price > 0 ? money(s.price) : '', placeholder: t('shops.ui.notForSale'), 'data-k': `pr:${s.item}` });
     const take = numberBox(1, Math.max(1, s.count ?? 1));
     return el('div', { class: 'row' }, picture(s),
       el('div', { class: 'what' }, el('b', {}, s.label), el('span', {}, s.count === null ? t('shops.ui.neverRunsOut') : t('shops.ui.onShelf', { count: s.count }))),
       el('div', { class: 'facts' }, s.price > 0 ? ribbon(t('shops.ui.onSale'), 'green') : ribbon(t('shops.ui.inBack'), 'dim')),
       el('div', { class: 'doit' },
-        view.can.price ? price : null,
+        view.can.price ? priceWrap : null,
         view.can.price ? button(t('shops.ui.setPrice'), 'btn-ghost', () => {
           const k = price.value.trim() ? coinsOf(price) : 0;
           if (k === null) return say(t('shops.ui.badAmount'), 'err');
@@ -262,11 +376,11 @@ function stockTab(view: View): HTMLElement {
   // The "we buy" list
   if (view.can.price && view.items) {
     const wantRows = view.buys.map((w) => {
-      const price = input({ class: 'input coin', value: money(w.price) });
+      const { wrap: priceWrap, box: price } = coinBox({ value: money(w.price), 'data-k': `wp:${w.item}` });
       const wanted = input({ class: 'input qty', inputmode: 'numeric', value: w.wanted === null ? '' : String(w.wanted), placeholder: '∞' });
       return el('div', { class: 'row' }, picture(w),
         el('div', { class: 'what' }, el('b', {}, w.label), el('span', {}, w.wanted === null ? t('shops.ui.wantsAny') : t('shops.ui.wants', { count: w.wanted }))),
-        el('div', { class: 'doit' }, price, wanted,
+        el('div', { class: 'doit' }, priceWrap, wanted,
           button(t('shops.ui.save'), 'btn-ghost', () => {
             const k = coinsOf(price);
             if (!k) return say(t('shops.ui.badAmount'), 'err');
@@ -292,8 +406,8 @@ function picker(view: View, done: (item: string, price: number) => void, label: 
   };
   search.oninput = fill;
   fill();
-  const price = input({ class: 'input coin', placeholder: t('shops.ui.pricePh') });
-  return el('div', { class: 'picker' }, search, list, price, button(label, 'btn-gold', () => {
+  const { wrap: priceWrap, box: price } = coinBox({ placeholder: t('shops.ui.pricePh') });
+  return el('div', { class: 'picker' }, search, list, priceWrap, button(label, 'btn-gold', () => {
     const k = coinsOf(price);
     if (!list.value) return say(t('shops.ui.pickItem'), 'err');
     if (!k) return say(t('shops.ui.badAmount'), 'err');
@@ -305,19 +419,19 @@ function picker(view: View, done: (item: string, price: number) => void, label: 
 
 function tillTab(view: View): HTMLElement {
   const till = view.till!;
-  const take = input({ class: 'input coin', placeholder: money(till.balance) });
-  const put = input({ class: 'input coin', placeholder: '5g' });
+  const { wrap: takeWrap, box: take } = coinBox({ placeholder: money(till.balance), 'data-k': 'take' });
+  const { wrap: putWrap, box: put } = coinBox({ placeholder: '5g', 'data-k': 'put' });
   const kinds: Record<string, string> = { sale: 'coins', levy: 'seal', bought: 'hand', withdraw: 'back', deposit: 'bring', deed: 'scroll', staff: 'users' };
   return el('div', { class: 'stack' },
     el('div', { class: 'tillhead' },
-      el('div', { class: 'balance' }, el('span', {}, t('shops.ui.inTheTill')), el('b', {}, money(till.balance))),
+      el('div', { class: 'balance' }, el('span', {}, t('shops.ui.inTheTill')), purse(till.balance, 'huge')),
       el('div', { class: 'tillacts' },
-        view.can.withdraw ? el('div', { class: 'doit' }, take, button(t('shops.ui.toVault'), 'btn-gold', () => {
+        view.can.withdraw ? el('div', { class: 'doit' }, takeWrap, button(t('shops.ui.toVault'), 'btn-gold', () => {
           const k = take.value.trim() ? coinsOf(take) : till.balance;
           if (!k) return say(t('shops.ui.badAmount'), 'err');
           act('till', { action: 'withdraw', amount: k });
         }, till.balance <= 0)) : el('p', { class: 'hint' }, t('shops.ui.onlyOwnerTakes')),
-        view.can.deposit ? el('div', { class: 'doit' }, put, button(t('shops.ui.float'), 'btn-ghost', () => {
+        view.can.deposit ? el('div', { class: 'doit' }, putWrap, button(t('shops.ui.float'), 'btn-ghost', () => {
           const k = coinsOf(put);
           if (!k) return say(t('shops.ui.badAmount'), 'err');
           act('till', { action: 'deposit', amount: k });
@@ -330,33 +444,41 @@ function tillTab(view: View): HTMLElement {
       el('span', { class: 'lsum' }, l.delta === 0 ? '' : `${l.delta > 0 ? '+' : '−'}${money(Math.abs(l.delta))}`)))) : el('p', { class: 'hint' }, t('shops.ui.noLedger'))));
 }
 
+
 /* ---------------- staff ---------------- */
 
 function staffTab(view: View): HTMLElement {
   const st = view.staff!;
+  const manage = st.manage !== false && view.can.staff;
   const power = view.can.staffPower;
+  const grades = st.grades ?? [];
   const members = st.members.map((m) => {
     const acts: Kid[] = [];
-    if (m.grade < power && !m.self) {
-      if (m.grade + 1 < power && m.grade < 2) acts.push(button(t('shops.ui.promote'), 'btn-ghost small', () => act('staff', { action: 'grade', citizenId: m.citizenId, grade: m.grade + 1 })));
-      if (m.grade > 0) acts.push(button(t('shops.ui.demote'), 'btn-ghost small', () => act('staff', { action: 'grade', citizenId: m.citizenId, grade: m.grade - 1 })));
+    if (manage && m.grade < power && !m.self) {
+      const up = grades.find((g) => g.grade > m.grade);
+      const down = [...grades].reverse().find((g) => g.grade < m.grade);
+      if (up) acts.push(button(t('shops.ui.promote'), 'btn-ghost small', () => act('staff', { action: 'grade', citizenId: m.citizenId, grade: up.grade })));
+      if (down) acts.push(button(t('shops.ui.demote'), 'btn-ghost small', () => act('staff', { action: 'grade', citizenId: m.citizenId, grade: down.grade })));
       acts.push(careful(`fire:${m.citizenId}`, t('shops.ui.letGo'), t('shops.ui.sure'), 'btn-ghost small danger', () => act('staff', { action: 'fire', citizenId: m.citizenId })));
     }
+    const top = grades.length ? grades[grades.length - 1]!.grade : 2;
     return el('div', { class: 'row person' },
       el('span', { class: `dot${m.online ? ' on' : ''}`, title: m.online ? t('shops.ui.inTown') : t('shops.ui.away') }),
-      el('div', { class: 'what' }, el('b', {}, m.name), el('span', {}, m.self ? t('shops.ui.you') : '')),
-      el('div', { class: 'facts' }, ribbon(m.gradeLabel, m.grade === 2 ? '' : m.grade === 1 ? 'blue' : 'dim')),
+      el('div', { class: 'what' }, el('b', {}, m.name), el('span', {}, m.self ? t('shops.ui.you') : m.online ? t('shops.ui.inTown') : t('shops.ui.away'))),
+      el('div', { class: 'facts' }, ribbon(m.gradeLabel, m.grade >= top ? '' : m.grade > 0 ? 'blue' : 'dim')),
       el('div', { class: 'doit' }, ...acts));
   });
   const hire = st.nearby.map((p) => el('div', { class: 'row person' },
     el('span', { class: 'dot on' }),
     el('div', { class: 'what' }, el('b', {}, p.name)),
+    el('div', { class: 'facts' }),
     el('div', { class: 'doit' }, button(t('shops.ui.offerJob'), 'btn-gold small', () => act('staff', { action: 'hire', target: p.id })))));
   const me = st.members.find((m) => m.self);
+  const canHire = manage && (st.kind === 'trade' || power >= 2);
   return el('div', { class: 'stack' },
-    el('div', { class: 'row person owner' }, el('span', { class: 'dot on' }), el('div', { class: 'what' }, el('b', {}, st.owner ?? '')), el('div', { class: 'facts' }, ribbon(t('shops.rank.3'), ''))),
+    el('div', { class: 'row person owner' }, el('span', { class: 'dot on' }), el('div', { class: 'what' }, el('b', {}, st.owner ?? ''), el('span', {}, st.kind === 'trade' ? t('shops.ui.tradeStaffHint') : '')), el('div', { class: 'facts' }, ribbon(st.ownerLabel ?? t('shops.rank.3'), '')), el('div', { class: 'doit' })),
     section(t('shops.ui.staff'), members.length ? el('div', { class: 'list tight' }, ...members) : el('p', { class: 'hint' }, t('shops.ui.noStaff'))),
-    power >= 2 ? section(t('shops.ui.hire'), el('p', { class: 'hint' }, t('shops.ui.hireHint')), hire.length ? el('div', { class: 'list tight' }, ...hire) : el('p', { class: 'hint' }, t('shops.ui.nobodyNear'))) : null,
+    canHire ? section(t('shops.ui.hire'), el('p', { class: 'hint' }, t('shops.ui.hireHint')), hire.length ? el('div', { class: 'list tight' }, ...hire) : el('p', { class: 'hint' }, t('shops.ui.nobodyNear'))) : null,
     me ? careful('quit', t('shops.ui.quit'), t('shops.ui.sure'), 'btn-ghost danger', () => act('staff', { action: 'quit' })) : null);
 }
 
@@ -369,7 +491,7 @@ function deedTab(view: View): HTMLElement {
     el('p', { class: 'deed-kicker' }, t('shops.ui.deedOf')),
     el('h2', {}, view.shop.label),
     el('p', { class: 'deed-body' }, d.forSale ? t('shops.ui.deedForSale') : t('shops.ui.deedHeld', { name: view.shop.owner ?? '' })),
-    el('div', { class: 'deed-price' }, el('span', {}, t('shops.ui.deedPrice')), el('b', {}, money(d.price))),
+    el('div', { class: 'deed-price' }, el('span', {}, t('shops.ui.deedPrice')), purse(d.price, 'big')),
   );
   const acts: Kid[] = [];
   if (d.forSale) {
@@ -382,8 +504,8 @@ function deedTab(view: View): HTMLElement {
       el('p', { class: 'hint' }, t('shops.ui.handOnHint')),
       view.nearby?.length ? (() => {
         const who = el('select', { class: 'input' }, ...view.nearby!.map((p) => el('option', { value: String(p.id) }, p.name)));
-        const price = input({ class: 'input coin', placeholder: '0' });
-        return el('div', { class: 'picker' }, who, price, button(t('shops.ui.offerDeed'), 'btn-gold', () => {
+        const { wrap: priceWrap, box: price } = coinBox({ placeholder: '0', 'data-k': 'deedprice' });
+        return el('div', { class: 'picker' }, who, priceWrap, button(t('shops.ui.offerDeed'), 'btn-gold', () => {
           const k = price.value.trim() ? coinsOf(price) : 0;
           if (k === null) return say(t('shops.ui.badAmount'), 'err');
           act('deed', { action: 'transfer', target: Number(who.value), price: k });
@@ -396,19 +518,24 @@ function deedTab(view: View): HTMLElement {
   return el('div', { class: 'deedwrap' }, paper, el('div', { class: 'stack' }, ...acts));
 }
 
+
 /* ---------------- the whole page ---------------- */
 
+/** Redraws the page, keeping where each list was scrolled to. */
 function render() {
   if (!v) return;
   const view = v;
   const list = tabs(view);
   if (!list.some((x) => x.id === tab)) tab = list[0]?.id ?? 'shelves';
   // The basket only keeps what's still on sale.
+  let trimmed = false;
   for (const [item, n] of basket) {
     const s = view.shelves.find((x) => x.item === item);
-    if (!s || s.price <= 0 || s.count === 0) basket.delete(item);
-    else if (s.count !== null && n > s.count) basket.set(item, s.count);
+    if (!s || s.price <= 0 || s.count === 0) { basket.delete(item); trimmed = true; }
+    else if (s.count !== null && n > s.count) { basket.set(item, s.count); trimmed = true; }
   }
+
+  const scrolls = Array.from(root.querySelectorAll<HTMLElement>('[data-scroll]')).map((e) => [e.dataset.scroll!, e.scrollTop] as const);
 
   const sub = view.shop.kind === 'ministry' ? t('shops.ui.kind.ministry')
     : view.shop.kind === 'trade' ? t('shops.ui.kind.trade', { job: view.shop.job })
@@ -416,29 +543,47 @@ function render() {
   const close = el('button', { class: 'x', type: 'button', title: t('shops.ui.close') }, glyph('close'));
   close.onclick = closeScreen;
 
-  const nav = el('nav', { class: 'tabs' }, ...list.map((x) => {
-    const b = el('button', { class: `tab${x.id === tab ? ' on' : ''}`, type: 'button' }, glyph(x.icon), el('span', {}, x.label));
-    b.onclick = () => { tab = x.id; arming = null; render(); };
+  const nav = el('nav', { class: 'tabs', role: 'tablist' }, ...list.map((x, i) => {
+    const b = el('button', { class: `tab${x.id === tab ? ' on' : ''}`, type: 'button', role: 'tab', 'aria-selected': String(x.id === tab), title: `${x.label} (${i + 1})` },
+      glyph(x.icon), el('span', {}, x.label), x.badge ? el('em', { class: 'badge' }, x.badge) : null);
+    b.onclick = () => switchTab(x.id);
     return b;
   }));
 
   const body = tab === 'sell' ? sellTab(view) : tab === 'stock' ? stockTab(view) : tab === 'till' ? tillTab(view) : tab === 'staff' ? staffTab(view) : tab === 'deed' ? deedTab(view) : shelvesTab(view);
+  const bodyBox = el('div', { class: `body t-${tab}`, 'data-scroll': `body:${tab}` }, body);
+  const main = body.querySelector<HTMLElement>('.split .main');
+  if (main) main.dataset.scroll = 'main';
+  const blines = body.querySelector<HTMLElement>('.blines');
+  if (blines) blines.dataset.scroll = 'blines';
 
-  const card = el('div', { class: 'counter frame' },
+  const card = el('div', { class: `counter frame k-${view.shop.kind}` },
     el('header', {},
       el('div', { class: 'crest' }, glyph(kindIcon[view.shop.kind] ?? 'coins', '', true)),
       el('div', { class: 'titles' },
         el('h2', {}, view.shop.label),
         el('div', { class: 'sub' }, sub, view.me.rankLabel ? ribbon(view.me.rankLabel, view.me.rank < 0 ? 'red' : '') : null)),
       view.shop.kind !== 'deed' || view.shop.owner ? (view.shop.closed ? stamp(t('shops.ui.closed'), 'red') : stamp(t('shops.ui.open'), 'green')) : stamp(t('shops.ui.forSale'), 'amber'),
-      el('div', { class: 'purse' }, el('span', {}, t('shops.ui.purse')), el('b', {}, money(view.me.purse))),
+      el('div', { class: 'wallet' },
+        el('div', { class: 'purse' }, el('span', {}, t('shops.ui.purse')), purse(view.me.purse)),
+        view.me.vault !== null ? el('div', { class: 'purse' }, el('span', {}, t('shops.ui.vault')), purse(view.me.vault)) : null),
       close),
     ornament(),
     nav,
-    el('div', { class: `body t-${tab}` }, body),
-    el('footer', {}, el('div', { class: `note${note ? ` on ${note.kind}` : ''}` }, note?.text ?? ''), busy ? el('div', { class: 'quill' }, glyph('wand')) : null),
+    bodyBox,
+    el('footer', {}, el('div', { class: `note${note ? ` on ${note.kind}` : ''}`, role: 'status', 'aria-live': 'polite' }, note?.text ?? ''), busy ? el('div', { class: 'quill' }, glyph('wand')) : null),
   );
+  const keep = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement.dataset.k : undefined;
   root.replaceChildren(el('div', { class: 'veil' }), card);
+  for (const [k, top] of scrolls) { const e = root.querySelector<HTMLElement>(`[data-scroll="${k}"]`); if (e) e.scrollTop = top; }
+  if (keep) root.querySelector<HTMLElement>(`[data-k="${keep}"]`)?.focus();
+  if (trimmed && held === null && lastWasRefresh) say(t('shops.ui.basketChanged'), 'err');
+}
+let lastWasRefresh = false;
+
+function switchTab(id: string) {
+  if (id === tab) return;
+  tab = id; arming = null; render();
 }
 
 function closeScreen() {
@@ -447,10 +592,17 @@ function closeScreen() {
   send('close');
 }
 
+/** Is the player typing in one of the page's boxes? */
+const typing = () => {
+  const a = document.activeElement;
+  return !!a && root.contains(a) && (a.tagName === 'INPUT' || a.tagName === 'SELECT' || a.tagName === 'TEXTAREA');
+};
+
 on('open', (data: View) => {
   const fresh = !v || v.shop.id !== data.shop.id || root.hidden;
-  if (fresh) { basket.clear(); arming = null; note = null; pay = data.me.vault !== null && data.me.purse === 0 ? 'gringotts' : 'purse'; }
+  if (fresh) { basket.clear(); selling.clear(); query = ''; arming = null; note = null; pay = data.me.vault !== null && data.me.purse === 0 ? 'gringotts' : 'purse'; }
   v = data;
+  held = null;
   tab = data.tab;
   busy = false;
   const wasHidden = root.hidden;
@@ -458,23 +610,53 @@ on('open', (data: View) => {
   render();
   if (wasHidden) { root.classList.add('entering'); setTimeout(() => root.classList.remove('entering'), 450); }
 });
-on('update', (data: View) => { busy = false; const keep = tab; v = data; tab = keep; render(); });
+on('update', (data: View) => { busy = false; held = null; v = data; lastWasRefresh = false; render(); });
+// Someone else changed the shop. Don't pull the page out from under a half-typed price: wait.
+on('refresh', (data: View) => {
+  if (!v || data.shop.id !== v.shop.id) return;
+  if (typing() && tab !== 'shelves') { held = data; return; }
+  v = data;
+  lastWasRefresh = true;
+  render();
+  lastWasRefresh = false;
+});
+root.addEventListener('focusout', () => {
+  setTimeout(() => {
+    if (!held || typing()) return;
+    v = held; held = null;
+    if (!busy) render();
+  }, 0);
+});
 on('done', ({ message }: { message: string }) => {
   // A finished sale empties the basket.
   if (tab === 'shelves') basket.clear();
+  if (tab === 'sell') selling.clear();
   busy = false;
   render();
   say(message, 'ok');
 });
 on('error', ({ message, key }: { message?: string; key?: string }) => { busy = false; render(); say(message ?? t(key ?? 'shops.ui.didntWork'), 'err'); });
-on('close', () => { root.hidden = true; });
+on('close', () => { root.hidden = true; held = null; });
 onLanguage(() => { if (v && !root.hidden) render(); });
 
 window.addEventListener('keydown', (e) => {
-  if (root.hidden || e.key !== 'Escape') return;
-  e.preventDefault();
-  if (arming) { arming = null; render(); return; }
-  closeScreen();
+  if (root.hidden) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (arming) { arming = null; render(); return; }
+    if (typing()) { (document.activeElement as HTMLElement).blur(); return; }
+    closeScreen();
+    return;
+  }
+  if (typing() || e.ctrlKey || e.altKey || e.metaKey || !v) return;
+  // 1-6 jump between tabs, / goes to the shelf search.
+  const list = tabs(v);
+  const n = Number(e.key);
+  if (Number.isInteger(n) && n >= 1 && n <= list.length) { e.preventDefault(); switchTab(list[n - 1]!.id); return; }
+  if (e.key === '/' && tab === 'shelves') {
+    const box = root.querySelector<HTMLInputElement>('.toolbar .search');
+    if (box) { e.preventDefault(); box.focus(); }
+  }
 });
 
 send('ready');

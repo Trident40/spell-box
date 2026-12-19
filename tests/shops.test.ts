@@ -280,4 +280,133 @@ describe('sb-shops', () => {
     assert.equal(row.owner, p.citizenId);
     assert.equal(Number(row.closed), 1);
   });
+
+  it('never pays a deed out twice, even when the Proprietor clicks twice', async () => {
+    await start();
+    await adult(1);
+    await adult(2);
+    await adult(3);
+    const owner = w.sb.getPlayer(1)!;
+    owner.money.set('gringotts', coins(100), 'test');
+    await visit(1, 'high_street_5');
+    assert.equal((await call(1, 'sb-shops:deed', { shop: 'high_street_5', action: 'buy' })).ok, true);
+    getShops()!.payTill('high_street_5', coins(4), 'takings');
+
+    // An offer that's turned down changes nothing for anyone.
+    spots.set(2, { ...here, x: 4000 });
+    w.sb.getPlayer(2)!.money.set('gringotts', coins(30), 'test');
+    const offer = call(1, 'sb-shops:deed', { shop: 'high_street_5', action: 'transfer', target: 2, price: coins(10) });
+    await answer(2, 'no');
+    assert.equal((await offer).ok, false);
+    assert.equal(w.sb.getPlayer(2)!.money.get('gringotts'), coins(30));
+
+    // Selling up twice in the same breath: one refund, one payout of the till.
+    const [a, b] = await Promise.all([
+      call(1, 'sb-shops:deed', { shop: 'high_street_5', action: 'sell' }),
+      call(1, 'sb-shops:deed', { shop: 'high_street_5', action: 'sell' }),
+    ]);
+    assert.deepEqual([a.ok, b.ok].sort(), [false, true]);
+    await w.shops!.flush();
+    await flush();
+    assert.equal(owner.money.get('gringotts'), coins(50) + coins(4), 'half the deed price back and the till, once');
+    assert.equal(getShops()!.get('high_street_5')!.till, 0);
+  });
+
+  it('gives a trade boss a staff tab to hire, promote and let people go', async () => {
+    await start();
+    await adult(1);
+    await adult(2);
+    await adult(3);
+    const boss = w.sb.getPlayer(1)!;
+    const clerk = w.sb.getPlayer(2)!;
+    assert.ok(boss.setJob('three_broomsticks', 2).ok);
+    assert.ok(clerk.setJob('three_broomsticks', 0).ok);
+    spots.set(3, { ...here, x: 2000 });
+    await visit(1, 'pippins');
+    const view = opened(1).at(-1);
+    assert.equal(view.can.staff, true, 'the boss runs the staff');
+    assert.equal(view.staff.kind, 'trade');
+    assert.deepEqual(view.staff.members.map((m: { citizenId: string }) => m.citizenId), [clerk.citizenId]);
+    assert.deepEqual(view.staff.grades.map((g: { grade: number }) => g.grade), [0, 1]);
+    assert.ok(view.staff.nearby.some((n: { id: number }) => n.id === 3));
+
+    await visit(2, 'pippins');
+    assert.equal(opened(2).at(-1).staff, null, 'a clerk sees no staff tab');
+    assert.equal((await call(2, 'sb-shops:staff', { shop: 'pippins', action: 'fire', citizenId: boss.citizenId })).ok, false);
+
+    const up = await call(1, 'sb-shops:staff', { shop: 'pippins', action: 'grade', citizenId: clerk.citizenId, grade: 1 });
+    assert.equal(up.ok, true, up.reason);
+    assert.equal(clerk.data.job.grade, 1);
+    assert.equal((await call(1, 'sb-shops:staff', { shop: 'pippins', action: 'grade', citizenId: clerk.citizenId, grade: 2 })).ok, false, 'not up to the boss grade');
+
+    const hiring = call(1, 'sb-shops:staff', { shop: 'pippins', action: 'hire', target: 3 });
+    await answer(3, 'yes');
+    const hired = await hiring;
+    assert.equal(hired.ok, true, hired.reason);
+    assert.equal(w.sb.getPlayer(3)!.data.job.name, 'three_broomsticks');
+
+    const fired = await call(1, 'sb-shops:staff', { shop: 'pippins', action: 'fire', citizenId: clerk.citizenId });
+    assert.equal(fired.ok, true, fired.reason);
+    assert.notEqual(clerk.data.job.name, 'three_broomsticks');
+  });
+
+  it('lets a Shop Assistant see the staff list and hand in their notice', async () => {
+    await start();
+    await adult(1);
+    await adult(2);
+    w.sb.getPlayer(1)!.money.set('gringotts', coins(100), 'test');
+    await visit(1, 'high_street_5');
+    await call(1, 'sb-shops:deed', { shop: 'high_street_5', action: 'buy' });
+    spots.set(2, { ...here, x: 4000 });
+    const hire = call(1, 'sb-shops:staff', { shop: 'high_street_5', action: 'hire', target: 2 });
+    await answer(2, 'yes');
+    assert.equal((await hire).ok, true);
+    await visit(2, 'high_street_5');
+    const view = opened(2).at(-1);
+    assert.equal(view.staff.manage, false);
+    assert.equal(view.can.staff, false);
+    assert.equal((await call(2, 'sb-shops:staff', { shop: 'high_street_5', action: 'quit' })).ok, true);
+    assert.deepEqual(getShops()!.get('high_street_5')!.staff, []);
+  });
+
+  it('shows everyone at the counter the shelves as they are, and keeps the till and ledger in step', async () => {
+    await start();
+    await adult(1);
+    await adult(2);
+    await adult(3);
+    const boss = w.sb.getPlayer(1)!;
+    boss.setJob('three_broomsticks', 2);
+    boss.items.add('butterbeer', 3);
+    w.sb.getPlayer(2)!.money.set('purse', coins(5), 'test');
+    await visit(1, 'pippins');
+    await visit(3, 'pippins');
+    const slot = boss.items.list().find((i) => i.name === 'butterbeer')!.slot;
+    assert.equal((await call(1, 'sb-shops:stock', { shop: 'pippins', slot, count: 3, price: coins(0, 2) })).ok, true);
+    await visit(2, 'pippins');
+
+    const pushes = () => w.host.players.get(3)!.events.filter((e) => e.name === 'spellbox:push' && e.payload.event === 'shops:refresh').map((e) => e.payload.payload);
+    const before = pushes().length;
+    const mine = () => w.host.players.get(2)!.events.filter((e) => e.name === 'spellbox:push' && e.payload.event === 'shops:refresh').length;
+    const minesBefore = mine();
+    // Several quick sales go to the database as one write per burst, with their ledger lines.
+    for (let i = 0; i < 3; i++) assert.equal((await call(2, 'sb-shops:buy', { shop: 'pippins', basket: [{ item: 'butterbeer', count: 1 }], total: coins(0, 2), pay: 'purse' })).ok, true);
+    await new Promise((r) => setTimeout(r, 5));
+    await flush();
+    assert.ok(pushes().length > before, 'the other customer saw the shelves change');
+    assert.equal(pushes().at(-1).shelves.some((s: { item: string }) => s.item === 'butterbeer'), false, 'sold out, so off the shelves');
+    assert.equal(mine(), minesBefore, 'the buyer gets their view in the answer, not twice');
+
+    const till = getShops()!.get('pippins')!.till;
+    const view = (await call(1, 'sb-shops:view', { shop: 'pippins', tab: 'till' })).view;
+    assert.equal(view.till.balance, till);
+    assert.equal(view.till.ledger.length, 6, 'three sales and three levies, newest first');
+    assert.equal(view.till.ledger[0].kind, 'levy');
+    await w.shops!.flush();
+    const lines = await w.core.db.selectFrom('sb_shop_ledger' as never).selectAll().execute() as { kind: string; balance: number }[];
+    assert.equal(lines.length, 6);
+    assert.equal(Number(lines.at(-1)!.balance), till, 'the last ledger line matches the till');
+    const row = (await w.core.db.selectFrom('sb_shop_state' as never).selectAll().execute() as { shop_id: string; till: number; stock: string }[]).find((r) => r.shop_id === 'pippins')!;
+    assert.equal(Number(row.till), till);
+    assert.equal(JSON.parse(row.stock)[0].count, 0);
+  });
 });
