@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { coins, getSchool, getThirdEye } from '@spellbox/sdk';
 import { boot, flush, playable, type World } from './harness.js';
-import { checkTarget, inBox, matches, normalize } from '../resources/sb-3rdeye/shared/match.js';
+import { byOrder, checkTarget, inBox, interestOf, matches, normalize, worthAsking, type WireOption } from '../resources/sb-3rdeye/shared/match.js';
+import { TraceGate, angle, edgeFocus, sight, stepFocus } from '../resources/sb-3rdeye/shared/aim.js';
 import type { EyeWorld } from '../resources/sb-3rdeye/server/register.js';
 
 let w: World;
@@ -36,7 +37,10 @@ let cbId = 100;
 async function call(source: number, name: string, input: unknown) {
   const id = ++cbId;
   await w.host.callClient(source, 'spellbox:cb', { id, name, input });
-  const reply = w.host.getPlayer(source)!.events.find((e) => e.name === 'spellbox:cbr' && e.payload.id === id)?.payload;
+  const find = () => w.host.getPlayer(source)!.events.find((e) => e.name === 'spellbox:cbr' && e.payload.id === id)?.payload;
+  // An async canInteract can keep the answer a few ms; give it up to a second.
+  for (let i = 0; i < 100 && !find(); i++) await new Promise((r) => setTimeout(r, 10));
+  const reply = find();
   assert.ok(reply, `${name} answered`);
   return reply;
 }
@@ -270,5 +274,166 @@ describe('3rd eye: other players', () => {
     await adult(1, 'acc-1');
     await adult(2, 'acc-2');
     assert.deepEqual((await look(1, { type: 'player', id: 2 })).options, []);
+  });
+});
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const wire = (key: string, label: string, distance = 300, order = 0, disabled?: string): WireOption => ({ key, label, icon: null, distance, order, ...(disabled ? { disabled } : {}) });
+
+describe('3rd eye: aiming (client logic)', () => {
+  it('only traces again when the camera moves, turns, or has been still a while', () => {
+    const g = new TraceGate(250);
+    const pose = { position: { x: 0, y: 0, z: 0 }, rotation: { pitch: 0, yaw: 10 } };
+    assert.ok(g.due(pose, 0), 'the first look always traces');
+    g.traced(pose, 0);
+    assert.ok(!g.due(pose, 50), 'a still camera is not traced again at once');
+    assert.ok(!g.due({ ...pose, position: { x: 1, y: 0, z: 0 } }, 50), 'a centimetre of sway is nothing');
+    assert.ok(g.due({ ...pose, position: { x: 10, y: 0, z: 0 } }, 50), 'walking is something');
+    assert.ok(g.due({ ...pose, rotation: { pitch: 0, yaw: 11 } }, 50), 'turning is something');
+    assert.ok(g.due(pose, 250), 'still, but long enough for someone to walk into view');
+    g.traced({ position: pose.position, rotation: { pitch: 0, yaw: 359.95 } }, 300);
+    assert.ok(!g.due({ position: pose.position, rotation: { pitch: 0, yaw: 0.02 } }, 320), '359.95 and 0.02 degrees are next to each other');
+    assert.equal(angle(359, 1), 2);
+    g.reset();
+    assert.ok(g.due(pose, 330));
+  });
+
+  it('shows what is in reach in menu order, and says how much closer for the rest', () => {
+    const all = [wire('b', 'Beta', 300, 1), wire('a', 'Alpha', 300, 1), wire('z', 'First', 300, 0), wire('far', 'Far', 100), wire('a', 'Alpha again', 300, 1)];
+    const near = sight(all, 200);
+    assert.deepEqual(near.options.map((o) => o.label), ['First', 'Alpha', 'Beta'], 'order, then label; a repeated key shows once');
+    assert.equal(near.far, false);
+    const away = sight([wire('x', 'X', 200), wire('y', 'Y', 400)], 1000);
+    assert.deepEqual(away.options, []);
+    assert.equal(away.far, true);
+    assert.equal(away.closer, 1000 - 450, 'measured to the option you can reach soonest (plus the slack)');
+    assert.deepEqual(sight([], 10), { options: [], far: false, closer: 0 }, 'nothing at all is not "far"');
+    assert.ok(byOrder(wire('k1', 'Same'), wire('k2', 'Same')) < 0, 'equal labels never swap places');
+  });
+
+  it('moves the keyboard round greyed-out rows and wraps', () => {
+    const rows = [{ disabled: 'no' }, {}, { disabled: 'no' }, {}];
+    assert.equal(edgeFocus(rows, 'first'), 1);
+    assert.equal(edgeFocus(rows, 'last'), 3);
+    assert.equal(stepFocus(rows, 1, 1), 3);
+    assert.equal(stepFocus(rows, 3, 1), 1, 'wraps from the bottom');
+    assert.equal(stepFocus(rows, 1, -1), 3, 'wraps from the top');
+    assert.equal(stepFocus([{ disabled: 'x' }], 0, 1), -1, 'nothing to land on');
+    assert.equal(edgeFocus([], 'first'), -1);
+  });
+
+  it("doesn't ask the server about things it has nothing for", () => {
+    const spot = { entity: null, levelObject: null, location: { x: 0, y: 0, z: 0 } };
+    const npc = { ...spot, entity: { type: 'npc' as const, id: 4 } };
+    const wall = { ...spot, levelObject: 'Overland:Wall_12' };
+    const players = interestOf([{ type: 'global', entityType: 'player' }]);
+    assert.ok(!worthAsking(players, spot), 'bare floor');
+    assert.ok(!worthAsking(players, npc), 'an npc, when only players have options');
+    assert.ok(!worthAsking(players, wall));
+    assert.ok(worthAsking(players, { ...spot, entity: { type: 'player', id: 2 } }));
+    assert.ok(worthAsking(interestOf([{ type: 'global', entityType: 'any' }]), npc));
+    assert.ok(worthAsking(interestOf([{ type: 'levelObject', keys: ['x'] }]), wall));
+    assert.ok(worthAsking(interestOf([{ type: 'sphere', center: spot.location, radius: 5 }]), spot), 'zones cover any surface');
+    assert.ok(worthAsking(null, spot), 'before the server has said, ask');
+  });
+});
+
+describe('3rd eye: greyed-out options and the API', () => {
+  it('shows a disabled option with its reason, and refuses to run it', async () => {
+    const where = await start({ interactions: { enabled: false } });
+    await adult(1, 'acc-1');
+    where.npc(40, 100);
+    const ran: string[] = [];
+    getThirdEye()!.addEntity(40, [
+      { name: 'shop', label: 'Browse wares', onSelect: () => { ran.push('shop'); }, disabled: () => 'The shutters are down.' },
+      { name: 'key', label: 'Ask about the key', onSelect: () => { ran.push('key'); }, disabled: 'eye.tooSoon' },
+      { name: 'talk', label: 'Talk', onSelect: () => { ran.push('talk'); }, disabled: () => false },
+    ] as never, { resource: 'my-shop' });
+
+    const seen = await look(1, { type: 'npc', id: 40 });
+    const shop = seen.options.find((o) => o.label === 'Browse wares') as { disabled?: string };
+    assert.equal(shop.disabled, 'The shutters are down.');
+    assert.match((seen.options.find((o) => o.label === 'Ask about the key') as { disabled?: string }).disabled!, /Give it a moment/, 'a locale key is translated');
+    assert.equal((seen.options.find((o) => o.label === 'Talk') as { disabled?: string }).disabled, undefined);
+
+    assert.deepEqual(await pick(1, seen, 'Browse wares'), { ok: false, reason: 'unavailable' });
+    assert.equal(w.host.getPlayer(1)!.pushed('notify').at(-1).message, 'The shutters are down.', 'the server says why');
+    assert.deepEqual(await pick(1, seen, 'Talk'), { ok: true });
+    assert.deepEqual(ran, ['talk']);
+  });
+
+  it('greys out a slow disabled check rather than letting it through, and hides a slow canInteract', async () => {
+    const where = await start({ interactions: { enabled: false }, canInteractTimeoutMs: 20 });
+    await adult(1, 'acc-1');
+    where.npc(41, 100);
+    getThirdEye()!.addEntity(41, [
+      { name: 'slow', label: 'Slow', disabled: () => new Promise((r) => setTimeout(() => r(false), 200)) },
+      { name: 'hidden', label: 'Hidden', canInteract: () => new Promise<boolean>((r) => setTimeout(() => r(true), 200)) },
+      { name: 'quick', label: 'Quick', canInteract: async () => true },
+    ] as never, { resource: 'slowpoke' });
+    const seen = await look(1, { type: 'npc', id: 41 });
+    assert.deepEqual(labels(seen.options), ['Slow', 'Quick']);
+    assert.ok((seen.options[0] as { disabled?: string }).disabled, 'greyed out');
+    await sleep(220); // let the slow ones finish so nothing outlives the test
+  });
+
+  it('keeps options in registration order however long each canInteract takes', async () => {
+    const where = await start({ interactions: { enabled: false } });
+    await adult(1, 'acc-1');
+    where.npc(42, 100);
+    getThirdEye()!.addEntity(42, [
+      { name: 'a', label: 'A', canInteract: () => new Promise<boolean>((r) => setTimeout(() => r(true), 30)) },
+      { name: 'b', label: 'B', canInteract: () => true },
+      { name: 'c', label: 'C', canInteract: async () => true },
+    ], { resource: 'order' });
+    for (let i = 0; i < 3; i++) assert.deepEqual(labels((await look(1, { type: 'npc', id: 42 })).options), ['A', 'B', 'C']);
+  });
+
+  it('greys out introducing yourself while it cools down', async () => {
+    await start();
+    await adult(1, 'acc-1');
+    await adult(2, 'acc-2');
+    const first = await look(1, { type: 'player', id: 2 });
+    assert.equal((first.options.find((o) => o.label === 'Introduce yourself') as { disabled?: string }).disabled, undefined);
+    await pick(1, first, 'Introduce yourself');
+    const again = await look(1, { type: 'player', id: 2 });
+    assert.match((again.options.find((o) => o.label === 'Introduce yourself') as { disabled?: string }).disabled!, /Give it a moment/);
+    assert.equal((again.options.find((o) => o.label === 'Show your papers') as { disabled?: string }).disabled, undefined, 'each on its own clock');
+    const other = await look(2, { type: 'player', id: 1 });
+    assert.equal((other.options.find((o) => o.label === 'Introduce yourself') as { disabled?: string }).disabled, undefined, 'and per pair');
+  });
+
+  it('tells only players who are using the eye that options changed, and everyone what kinds exist', async () => {
+    await start({ interactions: { enabled: false } });
+    const a = await adult(1, 'acc-1');
+    const b = await adult(2, 'acc-2');
+    assert.deepEqual(a.pushed('sb-3rdeye:config').at(-1).interest.globals, [], 'nothing registered yet');
+    await look(1, null);
+    const eye = getThirdEye()!;
+    eye.addGlobalNpc({ name: 'wave', label: 'Wave' }, { resource: 'greeter' });
+    await sleep(150);
+    assert.equal(a.pushed('sb-3rdeye:invalidate').length, 1, 'the one looking hears it');
+    assert.equal(b.pushed('sb-3rdeye:invalidate').length, 0, 'the one not looking is left alone');
+    assert.deepEqual(a.pushed('sb-3rdeye:interest').at(-1).globals, ['npc']);
+    assert.deepEqual(b.pushed('sb-3rdeye:interest').at(-1).globals, ['npc'], 'everyone learns the new kind');
+
+    eye.addGlobalNpc({ name: 'bow', label: 'Bow' }, { resource: 'greeter' });
+    await sleep(150);
+    assert.equal(b.pushed('sb-3rdeye:interest').length, 1, 'no news when the kinds are the same');
+    const hello = await call(2, 'sb-3rdeye:hello', {});
+    assert.deepEqual(hello.result.interest.globals, ['npc']);
+    assert.equal(hello.result.config.idleTraceMs, 250);
+  });
+
+  it('removeOption and remove take options away straight off', async () => {
+    const where = await start({ interactions: { enabled: false } });
+    await adult(1, 'acc-1');
+    where.npc(43, 100);
+    const eye = getThirdEye()!;
+    const id = eye.addEntity(43, [{ name: 'a', label: 'A' }, { name: 'b', label: 'B' }], { resource: 'tidy' });
+    assert.ok(eye.removeOption(id, 'a'));
+    assert.deepEqual(labels((await look(1, { type: 'npc', id: 43 })).options), ['B']);
+    assert.ok(eye.remove(id));
+    assert.deepEqual((await look(1, { type: 'npc', id: 43 })).options, []);
   });
 });

@@ -21,7 +21,7 @@ Look at someone within a couple of metres:
 | **Award / Take house points** | Prefects (up to 5) and staff with `school.points` (up to 50) (needs sb-school) | Pick how many, say why, done. Goes on the House Cup record. |
 | **Who is this? (staff)** | Staff with `admin.lookup` | Session number, Spell-Box id, citizen id, year or job, purse. Works from further away. |
 
-Introductions and papers have a short cooldown per pair, so nobody can spam someone's screen. Every one of these can be switched off in config, or all of them at once if you'd rather bring your own.
+Introductions and papers have a short cooldown per pair, so nobody can spam someone's screen. While it runs the option stays on the list, greyed out, with "Give it a moment" underneath. Every one of these can be switched off in config, or all of them at once if you'd rather bring your own.
 
 ## Controls
 
@@ -29,8 +29,10 @@ Introductions and papers have a short cooldown per pair, so nobody can spam some
 | --- | --- |
 | Open the eye | Hold **Left Alt** (players can change it in the game's Controls, under your server's name) |
 | Open the menu | **Left-click** |
-| Pick | Click it, or **1 to 9**, or **↑/↓** (or W/S) then **Enter** |
+| Pick | Click it, or **1 to 9**, or **↑/↓** (or W/S, Tab) then **Enter**. **Home**/**End** jump to the first or last. Greyed-out options are skipped. |
 | Close | Let go of Alt, **Esc**, **right-click**, or click anywhere else |
+
+Look at something that has options but is too far off and the eye half wakes, with **Draw nearer** and roughly how many metres. Walk away from someone with the menu open and the options you're now out of reach for grey out, then come back as you return.
 
 While the eye is open only casting is held off, so the click doesn't also throw a spell. You can still walk and look about. The eye stays shut while the satchel, a menu or the chat has your keyboard, and before a character is loaded.
 
@@ -46,6 +48,7 @@ While the eye is open only casting is held off, so the click doesn't also throw 
 | `rayLength` | `1500` | How far the eye sees, in cm (15 m). |
 | `defaultDistance` | `300` | How close you have to be for an option that doesn't say, in cm. |
 | `traceIntervalMs` | `50` | How often the eye looks again. |
+| `idleTraceMs` | `250` | With the camera still, the eye only traces this often (a moving camera traces every `traceIntervalMs`). |
 | `traceCharacters` | `true` | Also trace character bodies. Leave it on, or you can only see players you're duelling. |
 | `freezeMovement` | `false` | Stop the player walking while the eye is open. |
 | `zoneGridCm` | `25` | How far your aim has to move before zones are checked again. |
@@ -106,6 +109,8 @@ Every call returns an id. `remove(id)`, `removeOption(id, name)` and `removeReso
   order: 0,                    // lower first, then alphabetical
   args: { loot: 'common' },    // anything, handed back to you
   canInteract: (ctx) => true,  // hide it unless this says yes (can be async, keep it quick)
+  disabled: (ctx) => ctx.player.money.get('purse') < 5 ? 'Not enough coin' : false,
+                               // show it greyed out with this reason (a locale key or text), or true
   onSelect: (ctx) => { ... },  // runs on the server
   serverEvent: 'my:event',     // sb.on('my:event', (ctx) => ...)
   clientEvent: 'my:open',      // pushed to their client: getSpellBoxClient().on('my:open', ({ option, args, hit }) => ...)
@@ -126,6 +131,10 @@ Every call returns an id. `remove(id)`, `removeOption(id, name)` and `removeReso
 | `registrationId`, `option`, `args` | Which option this is |
 
 `canInteract` runs when they look (to decide what to show) and again when they pick (in case things changed). If it throws or takes longer than `canInteractTimeoutMs`, the option stays hidden.
+
+`disabled` runs after `canInteract` says yes. Use it when the player should know the option exists but can't use it right now: the row stays, greyed out, with your reason under it, and can't be picked (if a client tries anyway, the server tells them the reason). It can be a function (sync or async), a string, or `true`. If it is too slow to answer, the option is greyed out rather than let through. The SDK's `EyeOption` type doesn't list `disabled` yet, so add it with a cast (`as EyeOption`) until it does.
+
+Options keep the order you registered them in between looks, however long each `canInteract` takes; the menu then sorts by `order` and label.
 
 ### A request and an answer
 
@@ -173,6 +182,7 @@ They're checked on that client only, so never put anything that changes the game
 - The client only ever says "I'm looking at X, at this spot". The server checks X exists, isn't you, and is within reach of where the server sees you, then runs `canInteract` and sends back only what passed.
 - When you pick, the server starts over: the target still exists and still matches, the distance from the server's own positions, and `canInteract` again. Only then does `onSelect` run. A client can only pick something the server offered it on its last look, once.
 - Looks are rate limited per player, and need a character in play.
+- The client only asks the server about things something is registered for (the server sends it a short summary of the kinds: player, NPC, level objects, zones...). Sweeping the eye across bare floor with no zones registered sends nothing.
 - Your own handlers still own their rules (can they afford it, is there room in their satchel). The built-in ones check everything again after every question they ask, because people walk off.
 
 ## Console and staff

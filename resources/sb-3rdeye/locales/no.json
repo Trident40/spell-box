@@ -68,5 +68,15 @@
   "eye.client.gone": "Det er ikke der lenger.",
   "eye.client.failed": "Det gikk ikke. Prøv igjen.",
   "eye.ui.hintMenu": "<b>Klikk</b> eller <b>1–{n}</b> &nbsp;·&nbsp; <b>Esc</b> for å lukke",
-  "eye.ui.hintPick": "<b>Klikk</b> for å velge"
+  "eye.ui.hintPick": "<b>Klikk</b> for å velge",
+  "eye.kind.player": "Heks eller trollmann",
+  "eye.kind.npc": "Lokal",
+  "eye.kind.beast": "Magisk skapning",
+  "eye.kind.worldObject": "Gjenstand",
+  "eye.kind.character": "Skikkelse",
+  "eye.kind.levelObject": "Noe her",
+  "eye.kind.place": "Dette stedet",
+  "eye.ui.drawNearer": "Kom nærmere",
+  "eye.ui.closer": "Omtrent {m} m nærmere",
+  "eye.ui.hintKeys": "<b>↑ ↓</b> og <b>Enter</b> virker også"
 }

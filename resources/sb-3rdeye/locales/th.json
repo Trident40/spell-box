@@ -68,5 +68,15 @@
   "eye.client.gone": "สิ่งนั้นไม่อยู่แล้ว",
   "eye.client.failed": "ไม่สำเร็จ ลองอีกครั้ง",
   "eye.ui.hintMenu": "<b>คลิก</b> หรือ <b>1–{n}</b> &nbsp;·&nbsp; <b>Esc</b> เพื่อปิด",
-  "eye.ui.hintPick": "<b>คลิก</b> เพื่อเลือก"
+  "eye.ui.hintPick": "<b>คลิก</b> เพื่อเลือก",
+  "eye.kind.player": "แม่มดหรือพ่อมด",
+  "eye.kind.npc": "ชาวบ้าน",
+  "eye.kind.beast": "สัตว์วิเศษ",
+  "eye.kind.worldObject": "สิ่งของ",
+  "eye.kind.character": "ร่างหนึ่ง",
+  "eye.kind.levelObject": "มีบางอย่างตรงนี้",
+  "eye.kind.place": "จุดนี้",
+  "eye.ui.drawNearer": "เข้าไปใกล้อีก",
+  "eye.ui.closer": "ใกล้อีกราว {m} ม.",
+  "eye.ui.hintKeys": "ใช้ <b>↑ ↓</b> และ <b>Enter</b> ได้ด้วย"
 }

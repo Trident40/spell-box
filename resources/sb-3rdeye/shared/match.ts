@@ -127,6 +127,8 @@ export interface WireOption {
   distance: number;
   order: number;
   local?: boolean;
+  /** Shown but greyed out, with this reason (already in the player's language). */
+  disabled?: string;
 }
 
 const SEP = '\u0001';
@@ -136,7 +138,9 @@ export function splitKey(key: string): [string, string] | null {
   return i <= 0 ? null : [key.slice(0, i), key.slice(i + 1)];
 }
 
-export const byOrder = (a: WireOption, b: WireOption) => a.order - b.order || a.label.localeCompare(b.label);
+/** Lower `order` first, then alphabetical, then by key so two equal labels never swap places between looks. */
+export const byOrder = (a: WireOption, b: WireOption) =>
+  a.order - b.order || a.label.localeCompare(b.label) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
 
 /** What the server tells each client about the eye (config/3rdeye.json, minus the server-only bits). */
 export interface EyeClientConfig {
@@ -150,6 +154,8 @@ export interface EyeClientConfig {
   freezeMovement: boolean;
   zoneGridCm: number;
   debug: boolean;
+  /** With a still camera, how often the eye looks again anyway (someone may walk into view), in ms. */
+  idleTraceMs?: number;
 }
 
 /** Names on the sb-core push channel and callbacks. */
@@ -160,4 +166,48 @@ export const EV = {
   resolve: 'sb-3rdeye:resolve',
   select: 'sb-3rdeye:select',
   hello: 'sb-3rdeye:hello',
+  /** The Interest summary changed (a resource added or took away options). */
+  interest: 'sb-3rdeye:interest',
 } as const;
+
+/**
+ * A short summary of what the server has options for, so the client only asks about things that
+ * could have any. Looking across bare floor with no zones registered costs the server nothing.
+ */
+export interface Interest {
+  /** Entity types with a global registration ('any' for all of them). */
+  globals: (EyeEntityType | 'any')[];
+  /** Some registration names entities by id. */
+  entities: boolean;
+  /** Some registration names world objects by mesh. */
+  models: boolean;
+  levelObjects: boolean;
+  /** Spheres or boxes: any surface can have options. */
+  zones: boolean;
+}
+
+export function interestOf(specs: Iterable<EyeTarget>): Interest {
+  const globals = new Set<EyeEntityType | 'any'>();
+  const i: Interest = { globals: [], entities: false, models: false, levelObjects: false, zones: false };
+  for (const s of specs) {
+    if (s.type === 'global') globals.add(s.entityType);
+    else if (s.type === 'entity') i.entities = true;
+    else if (s.type === 'model') i.models = true;
+    else if (s.type === 'levelObject') i.levelObjects = true;
+    else i.zones = true;
+  }
+  i.globals = [...globals].sort();
+  return i;
+}
+
+/** Could anything the server knows about match this hit? With no summary yet, assume so. */
+export function worthAsking(i: Interest | null | undefined, hit: EyeHit): boolean {
+  if (!i) return true;
+  if (i.zones) return true;
+  if (hit.levelObject && i.levelObjects) return true;
+  const e = hit.entity;
+  if (!e) return false;
+  if (i.entities) return true;
+  if (e.type === 'worldObject' && i.models) return true;
+  return i.globals.includes('any') || i.globals.includes(e.type);
+}
