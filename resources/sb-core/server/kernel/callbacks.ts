@@ -55,7 +55,16 @@ export class Callbacks {
       if (entry.preLogin) return reply({ ok: true, result: await entry.preLogin(hp.id, req.input) });
       const player = this.getPlayer(hp.id);
       if (!player) return reply({ ok: false, error: 'no character loaded' });
-      const input = entry.validate ? entry.validate(req.input) : req.input;
+      let input = req.input;
+      if (entry.validate) {
+        try {
+          input = entry.validate(req.input);
+        } catch (e) {
+          // Bad input is the client's doing, not a bug on the server: no error box, and a short line only.
+          if (this.limiter.take(`${hp.id}:cb-invalid`, 0.2, 3)) this.log.warn(`callback ${req.name} from ${hp.accountId}: input refused (${firstLine(e)})`);
+          return reply({ ok: false, error: 'request rejected' });
+        }
+      }
       reply({ ok: true, result: await entry.handler(player, input) });
     } catch (e) {
       this.reportError(e, hp.id, `callback ${req.name}`);
@@ -63,6 +72,12 @@ export class Callbacks {
       reply({ ok: false, error: 'request rejected' });
     }
   }
+}
+
+function firstLine(e: unknown): string {
+  const issues = (e as { issues?: { path?: unknown[]; message?: string }[] })?.issues;
+  if (Array.isArray(issues) && issues[0]) return `${issues[0].path?.join('.') || 'input'}: ${issues[0].message ?? 'invalid'}`;
+  return String((e as Error)?.message ?? e).split('\n')[0]!.slice(0, 200);
 }
 
 function safeJson(s: string): unknown {

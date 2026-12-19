@@ -7,7 +7,7 @@ import type { Permissions } from '../kernel/permissions.js';
 import type { Definitions } from './definitions.js';
 import { gangState, jobState, Player, type PlayerContext } from './player.js';
 import { sanitizeLook } from './appearance.js';
-import { CharacterRepository, rowToData } from './repository.js';
+import { CharacterRepository, rowColumns, rowToData } from './repository.js';
 
 const NAME = /^[\p{L}][\p{L}' -]*$/u;
 const CITIZEN_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -23,6 +23,12 @@ export class Players {
   /** Sources that left while a request of theirs was still running. */
   private readonly gone = new Set<number>();
   private readonly hooks: CharacterHook[] = [];
+  /**
+   * One thing at a time per character: loading it, its last save on the way out, and money paid
+   * to it while it's offline. Without this a quick rejoin could read the row before the final save
+   * of the session before landed, and play on with stale money and items.
+   */
+  private readonly locks = new Map<string, Promise<unknown>>();
   readonly repo: CharacterRepository;
 
   constructor(
@@ -32,7 +38,7 @@ export class Players {
     private readonly bus: Bus,
     private readonly perms: Permissions,
     private readonly log: Logger,
-    private readonly ctx: Omit<PlayerContext, 'bus' | 'defs' | 'config' | 'log' | 'persist'> & { dropPlayer?(source: number): void },
+    private readonly ctx: Omit<PlayerContext, 'bus' | 'defs' | 'config' | 'log' | 'persist' | 'columns'> & { dropPlayer?(source: number): void },
     private readonly random: () => number = Math.random,
   ) { this.repo = repo; }
 
@@ -45,9 +51,24 @@ export class Players {
 
   async connected(host: HostPlayer): Promise<void> {
     this.gone.delete(host.id); // ids get reused
-    await this.repo.touchAccount(host.accountId, host.nickname);
-    await this.perms.load(host.accountId);
+    // Independent of each other, so both go out at once: one round trip of waiting instead of two.
+    await Promise.all([this.repo.touchAccount(host.accountId, host.nickname), this.perms.load(host.accountId)]);
     this.bus.emit('account:connected', host.id, host.accountId);
+  }
+
+  /** Runs `fn` while nothing else loads, unloads or pays this character. */
+  withCharacter<T>(citizenId: string, fn: () => Promise<T> | T): Promise<T> {
+    const before = this.locks.get(citizenId) ?? Promise.resolve();
+    const run = before.then(() => fn());
+    const tail = run.then(() => undefined, () => undefined);
+    this.locks.set(citizenId, tail);
+    void tail.then(() => { if (this.locks.get(citizenId) === tail) this.locks.delete(citizenId); });
+    return run;
+  }
+
+  /** Resolves once every character load, unload and offline payment under way has finished. */
+  async settle(): Promise<void> {
+    while (this.locks.size) await Promise.all([...this.locks.values()]);
   }
 
   async disconnected(host: HostPlayer): Promise<void> {
@@ -128,12 +149,20 @@ export class Players {
   }
 
   async select(host: HostPlayer, citizenId: string): Promise<{ ok: true; player: Player } | { ok: false; reason: string }> {
-    return this.exclusive(host.id, async () => {
-      const row = await this.repo.get(citizenId);
+    return this.exclusive(host.id, () => this.withCharacter(citizenId, async () => {
+      let row = await this.repo.get(citizenId);
       if (!row || row.account_id !== host.accountId) return { ok: false as const, reason: this.ctx.t(host.id, 'core.characters.notYours') };
       const elsewhere = this.byCitizen.get(citizenId);
       if (elsewhere && elsewhere.source !== host.id) return { ok: false as const, reason: this.ctx.t(host.id, 'core.characters.inPlay') };
-      await this.unload(host.id);
+      const current = this.bySource.get(host.id);
+      if (current?.citizenId === citizenId) {
+        // Picking the one they already play: we hold its lock, so put it away here and read it fresh.
+        await this.release(current);
+        row = await this.repo.get(citizenId);
+        if (!row) return { ok: false as const, reason: this.ctx.t(host.id, 'core.characters.notYours') };
+      } else {
+        await this.unload(host.id);
+      }
       // They left while we were reading: loading now would strand the character "in play" until a restart.
       if (this.gone.has(host.id)) return { ok: false as const, reason: this.ctx.t(host.id, 'core.characters.left') };
 
@@ -143,15 +172,20 @@ export class Players {
       data.gang = gangState(this.defs, data.gang.name, data.gang.grade) ?? gangState(this.defs, this.config.jobs.defaultGang, 0)!;
       for (const acc of this.config.economy.accounts) data.money[acc] ??= 0;
 
-      const player = new Player(host, data, { ...this.ctx, bus: this.bus, defs: this.defs, config: this.config, log: this.log, persist: (d) => this.repo.save(d) });
+      const player = new Player(host, data, {
+        ...this.ctx, bus: this.bus, defs: this.defs, config: this.config, log: this.log,
+        persist: (id, columns) => this.repo.saveColumns(id, columns),
+        columns: (d) => this.repo.columns(d),
+      }, rowColumns(row));
       this.bySource.set(host.id, player);
       this.byCitizen.set(citizenId, player);
       if (data.school.house !== 'Unaffiliated') host.house = data.school.house;
       player.sync();
       player.wearLook();
+      this.log.info(`[${host.id}] ${host.nickname} is playing ${data.charinfo.firstName} ${data.charinfo.lastName} (${citizenId})`);
       this.bus.emit('player:loaded', player);
       return { ok: true as const, player };
-    });
+    }));
   }
 
   /** The game says a player's look changed. Kept if a character is in play. */
@@ -162,22 +196,36 @@ export class Players {
   async delete(host: HostPlayer, citizenId: string): Promise<boolean> {
     // Not while a select is running, or the character could be loaded after it was deleted.
     if (this.busy.has(host.id) || this.byCitizen.has(citizenId)) return false;
-    return this.repo.softDelete(host.accountId, citizenId);
+    return this.withCharacter(citizenId, () => (this.byCitizen.has(citizenId) ? false : this.repo.softDelete(host.accountId, citizenId)));
   }
 
   async unload(source: number): Promise<void> {
     const player = this.bySource.get(source);
     if (!player) return;
+    // Out of the lists straight away (nobody should find them now), saved under the character's lock.
     this.bySource.delete(source);
     this.byCitizen.delete(player.citizenId);
-    await player.unload();
+    await this.withCharacter(player.citizenId, () => player.unload());
     this.bus.emit('player:unloaded', player.citizenId, source);
   }
 
-  /** Saves every loaded character, a handful at a time so a full server doesn't flood the pool. */
-  async saveAll(batch = 10): Promise<void> {
-    const list = this.all();
-    for (let i = 0; i < list.length; i += batch) await Promise.all(list.slice(i, i + batch).map((p) => p.save()));
+  /** Unload for a caller that already holds this character's lock. */
+  private async release(player: Player): Promise<void> {
+    this.bySource.delete(player.source);
+    this.byCitizen.delete(player.citizenId);
+    await player.unload();
+    this.bus.emit('player:unloaded', player.citizenId, player.source);
+  }
+
+  /**
+   * Saves every loaded character that changed. They all queue at once and the repository writes
+   * them in a few transactions, so a full server costs a handful of commits, not hundreds.
+   */
+  async saveAll(): Promise<{ saved: number; ms: number }> {
+    const started = Date.now();
+    const list = this.all().filter((p) => p.unsaved);
+    await Promise.all(list.map((p) => p.save()));
+    return { saved: list.length, ms: Date.now() - started };
   }
 
   private async newCitizenId(): Promise<string> {

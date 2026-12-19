@@ -9,6 +9,7 @@ import type { Definitions } from './definitions.js';
 import { checkRequirements } from './requirements.js';
 import { lookForGame, sameLook, sanitizeLook } from './appearance.js';
 import { exposeOwn } from '../kernel/own-surface.js';
+import { COLUMN_NAMES, type CharacterColumns } from './repository.js';
 
 type Result = { ok: true } | { ok: false; reason: string };
 const fail = (reason: string): { ok: false; reason: string } => ({ ok: false, reason });
@@ -18,8 +19,10 @@ export interface PlayerContext {
   defs: Definitions;
   config: CoreConfig;
   log: Logger;
-  /** Persist the character. Called debounced after changes and when they leave. */
-  persist(data: PlayerData): Promise<void>;
+  /** Writes the columns of a character that changed. Called debounced after changes and when they leave. */
+  persist(citizenId: string, columns: Partial<CharacterColumns>): Promise<void>;
+  /** The character as it is stored, to compare with what was saved last. */
+  columns(data: PlayerData): CharacterColumns;
   logMoney(citizenId: string, account: string, delta: number, balance: number, reason: string): void;
   schedule(fn: () => void, ms: number): void;
   ask(source: number, kind: 'menu' | 'input' | 'progress', payload: Record<string, unknown>, timeoutMs: number): Promise<unknown>;
@@ -65,11 +68,14 @@ export class Player implements SpellBoxPlayer {
   readonly #host: HostPlayer;
   readonly #d: PlayerData;
   readonly #ctx: PlayerContext;
+  /** The columns as the database has them, so a save only sends what changed (and nothing at all when nothing did). */
+  #stored: Partial<CharacterColumns>;
 
-  constructor(host: HostPlayer, d: PlayerData, ctx: PlayerContext) {
+  constructor(host: HostPlayer, d: PlayerData, ctx: PlayerContext, stored: Partial<CharacterColumns> = {}) {
     this.#host = host;
     this.#d = d;
     this.#ctx = ctx;
+    this.#stored = { ...stored };
     // So other resources see the methods and getters too. Keep in step with SpellBoxPlayer.
     exposeOwn(this, ['data', 'source', 'citizenId', 'setJob', 'setDuty', 'setGang', 'setInfo', 'setStage', 'setHouse', 'updateSchool', 'notify', 't', 'language', 'push', 'save']);
   }
@@ -109,21 +115,34 @@ export class Player implements SpellBoxPlayer {
     this.#saving = this.#saving.then(async () => {
       if (!this.#dirty) return;
       this.#dirty = false;
+      // The snapshot is taken here, when the write actually starts, so it is always the newest data.
+      const now = this.#ctx.columns(this.#d);
+      const changed: Partial<CharacterColumns> = {};
+      let any = false;
+      for (const key of COLUMN_NAMES) {
+        if (now[key] !== this.#stored[key]) { (changed as Record<string, unknown>)[key] = now[key]; any = true; }
+      }
+      if (!any) return;
       try {
-        await this.#ctx.persist(this.#d);
+        await this.#ctx.persist(this.#d.citizenId, changed);
+        Object.assign(this.#stored, changed);
       } catch (e) {
         this.#dirty = true;
-        this.#ctx.log.error(`saving ${this.#d.citizenId} failed`, e);
+        this.#ctx.log.error(`saving character ${this.#d.citizenId} failed (kept in memory, tried again on the next save)`, e);
       }
     });
     return this.#saving;
   }
 
+  /** Whether there are changes the database doesn't have yet. */
+  get unsaved(): boolean { return this.#dirty; }
+
   async unload(): Promise<void> {
     await this.save();
-    // Something may have changed the character while that save was in flight.
-    if (this.#dirty) await this.save();
+    // Something may have changed the character while a save was in flight; give it a few goes.
+    for (let i = 0; i < 3 && this.#dirty; i++) await this.save();
     this.#unloaded = true;
+    if (this.#dirty) this.#ctx.log.warn(`character ${this.#d.citizenId} left with changes the database didn't take; see the errors above`);
   }
 
   /* ---------------- appearance ---------------- */
@@ -240,7 +259,11 @@ export class Player implements SpellBoxPlayer {
   /* ---------------- items ---------------- */
 
   items = {
-    count: (name: string): number => this.#d.items.filter((s) => s.name === name).reduce((n, s) => n + s.count, 0),
+    count: (name: string): number => {
+      let n = 0;
+      for (const s of this.#d.items) if (s.name === name) n += s.count;
+      return n;
+    },
     list: (): ItemSlot[] => this.#d.items.map((s) => ({ ...s, metadata: { ...s.metadata } })),
     add: (name: string, count: number, metadata: Record<string, unknown> = {}): boolean => {
       const def = this.#ctx.defs.items[name];
@@ -341,9 +364,11 @@ export class Player implements SpellBoxPlayer {
     return this.#d.items.find((s) => s.name === name && sameMeta(s.metadata, metadata))?.slot ?? null;
   }
 
-  private freeSlot(taken: number[] = []): number | null {
-    const used = new Set([...this.#d.items.map((s) => s.slot), ...taken]);
-    for (let i = 1; i <= MAX_SLOTS; i++) if (!used.has(i)) return i;
+  private freeSlot(taken: readonly number[] = []): number | null {
+    const used = new Uint8Array(MAX_SLOTS + 1);
+    for (const s of this.#d.items) if (s.slot >= 1 && s.slot <= MAX_SLOTS) used[s.slot] = 1;
+    for (const s of taken) if (s >= 1 && s <= MAX_SLOTS) used[s] = 1;
+    for (let i = 1; i <= MAX_SLOTS; i++) if (!used[i]) return i;
     return null;
   }
 
@@ -426,6 +451,11 @@ export class Player implements SpellBoxPlayer {
   metadata = {
     get: <T = unknown>(key: string): T | undefined => this.#d.metadata[key] as T | undefined,
     set: (key: string, value: unknown): void => {
+      // Needs and timers often write the value that's already there: no push, no save.
+      const unchanged = value === undefined
+        ? !(key in this.#d.metadata)
+        : value === this.#d.metadata[key] && (value === null || typeof value !== 'object');
+      if (unchanged) return;
       if (value === undefined) delete this.#d.metadata[key];
       else this.#d.metadata[key] = value;
       this.changed();
@@ -448,6 +478,7 @@ export class Player implements SpellBoxPlayer {
   }
 
   setHouse(house: House): void {
+    if (this.#d.school.house === house) { this.#host.house = house; return; }
     this.#d.school.house = house;
     this.#host.house = house;
     this.changed();

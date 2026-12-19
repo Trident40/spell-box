@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { CompiledQuery, Kysely, sql } from 'kysely';
+import { CompiledQuery, Kysely, sql, type LogEvent } from 'kysely';
 import { Migrator, type Migration, type MigrationProvider } from 'kysely/migration';
 import type { CoreConfig } from '../config-schema.js';
 import type { Logger } from './log.js';
@@ -160,6 +160,40 @@ export const coreMigrations = (dialect: Dialect): Record<string, Migration> => (
   },
 });
 
+/** What to tell an owner when MySQL says no, by its error code. */
+const MYSQL_HINTS: Record<string, string> = {
+  ECONNREFUSED: 'nothing answered on that address and port. Is MySQL running, and listening on that port?',
+  ENOTFOUND: "that host name doesn't resolve. Check \"host\" for a typo (127.0.0.1 for a database on this machine).",
+  EAI_AGAIN: "that host name doesn't resolve right now. Check \"host\" and the machine's DNS.",
+  ETIMEDOUT: 'the connection timed out. A firewall may be in the way, or the host is wrong.',
+  ER_ACCESS_DENIED_ERROR: 'MySQL turned down that user and password. Check "user" and "password", and that the user may connect from this machine.',
+  ER_DBACCESS_DENIED_ERROR: 'the user may not use that database. GRANT ALL ON <database>.* TO the user.',
+  ER_BAD_DB_ERROR: 'that database does not exist yet. Create it first: CREATE DATABASE <name> CHARACTER SET utf8mb4;',
+  ER_NOT_SUPPORTED_AUTH_MODE: "the user's login method isn't supported. Use mysql_native_password or caching_sha2_password.",
+  PROTOCOL_CONNECTION_LOST: 'the connection dropped while connecting. Check the port is MySQL\'s and not something else.',
+};
+/** Errors that won't fix themselves by waiting. */
+const NO_RETRY = new Set(['ER_ACCESS_DENIED_ERROR', 'ER_DBACCESS_DENIED_ERROR', 'ER_BAD_DB_ERROR', 'ENOTFOUND', 'ER_NOT_SUPPORTED_AUTH_MODE']);
+
+/**
+ * Warns about queries slower than `slowMs`, at most once every 10 seconds (with a count of the
+ * ones it skipped), so a struggling database shows up in the console without burying it.
+ */
+export function slowQueryLogger(slowMs: number, log: Logger, clock: () => number = Date.now): ((event: LogEvent) => void) | undefined {
+  if (!(slowMs > 0)) return undefined;
+  let quietUntil = 0;
+  let skipped = 0;
+  return (event) => {
+    if (event.level !== 'query' || event.queryDurationMillis < slowMs) return;
+    const t = clock();
+    if (t < quietUntil) { skipped++; return; }
+    quietUntil = t + 10_000;
+    const text = event.query.sql.replace(/\s+/g, ' ').slice(0, 160);
+    log.warn(`slow query: ${Math.round(event.queryDurationMillis)} ms for ${text}${skipped ? ` (and ${skipped} more slow ones since the last warning)` : ''}`);
+    skipped = 0;
+  };
+}
+
 class StaticProvider implements MigrationProvider {
   constructor(private readonly migrations: Record<string, Migration>) {}
   async getMigrations() { return this.migrations; }
@@ -168,7 +202,8 @@ class StaticProvider implements MigrationProvider {
 export async function openDatabase(config: CoreConfig['database'], resourceDir: string, log: Logger): Promise<DB> {
   if (config.driver === 'sqlite') {
     const file = config.sqlite.file === ':memory:' ? ':memory:' : path.resolve(resourceDir, config.sqlite.file);
-    const db = new Kysely<Database>({ dialect: createNodeSqliteDialect(file) });
+    const slow = slowQueryLogger(config.slowQueryMs, log);
+    const db = new Kysely<Database>({ dialect: createNodeSqliteDialect(file), ...(slow ? { log: slow } : {}) });
     log.warn(`database: sqlite ${file}. Fine for testing, switch to mysql before you open the server to players.`);
     await sql`select 1`.execute(db);
     return db;
@@ -177,7 +212,9 @@ export async function openDatabase(config: CoreConfig['database'], resourceDir: 
   const { createPool } = await import('mysql2');
   const { MysqlDialect } = await import('kysely');
   const m = config.mysql;
+  const slow = slowQueryLogger(config.slowQueryMs, log);
   const db = new Kysely<Database>({
+    ...(slow ? { log: slow } : {}),
     dialect: new MysqlDialect({
       pool: createPool({
         host: m.host, port: m.port, user: m.user, password: m.password, database: m.database,
@@ -194,14 +231,16 @@ export async function openDatabase(config: CoreConfig['database'], resourceDir: 
       break;
     } catch (e) {
       const err = e as Error & { code?: string };
-      if (attempt >= 5 || err.code === 'ER_ACCESS_DENIED_ERROR' || err.code === 'ER_BAD_DB_ERROR') {
+      if (attempt >= 5 || (err.code && NO_RETRY.has(err.code))) {
         await db.destroy().catch(() => {});
+        const hint = err.code ? MYSQL_HINTS[err.code] : undefined;
         throw new Error(
           `can't connect to MySQL at ${m.host}:${m.port} as "${m.user}" (database "${m.database}"): ${err.code ?? err.message}.\n` +
+          (hint ? `  ${hint.replace('<database>', m.database).replace('<name>', m.database)}\n` : '') +
           '  Check the "database.mysql" block in config/core.json. For a quick local test you can set "driver": "sqlite".',
         );
       }
-      log.warn(`MySQL not reachable yet (${err.code ?? err.message}), retrying in ${attempt * 2}s...`);
+      log.warn(`MySQL not reachable yet (${err.code ?? err.message}), attempt ${attempt} of 5, retrying in ${attempt * 2}s...`);
       await new Promise((r) => setTimeout(r, attempt * 2000));
     }
   }
@@ -220,9 +259,13 @@ export async function migrate(db: DB, owner: string, migrations: Record<string, 
   const { error, results } = await migrator.migrateToLatest();
   for (const r of results ?? []) {
     if (r.status === 'Success') log.info(`migration ${owner}/${r.migrationName} applied`);
-    if (r.status === 'Error') log.error(`migration ${owner}/${r.migrationName} failed`);
+    if (r.status === 'Error') log.error(`migration ${owner}/${r.migrationName} failed: ${(error as Error | undefined)?.message ?? 'unknown error'}`);
   }
-  if (error) throw error;
+  if (error) {
+    const e = error instanceof Error ? error : new Error(String(error));
+    e.message = `database update for ${owner} failed: ${e.message}. Nothing after it was applied; fix the cause and restart.`;
+    throw e;
+  }
 }
 
 /** What a query sent from another resource gets back. Plain data only, so it survives the trip. */
