@@ -38,6 +38,26 @@ const toWarrant = (r: Record<string, any>): AurorWarrant => ({
   issuedBy: r.issued_by, createdAt: r.created_at, closedAt: r.closed_at ?? null, closedBy: r.closed_by ?? null, closedReason: r.closed_reason ?? null,
 });
 
+/** What a record adds up to, over every case on file (not just the ones a page shows). */
+export interface RecordTotals {
+  cases: number;
+  pardoned: number;
+  azkaban: number;
+  /** Knuts fined on cases still standing, what came in, and what's still owed. */
+  fined: number;
+  paid: number;
+  owed: number;
+}
+
+/** One person found by a records search. */
+export interface RecordHit { citizenId: string; name: string; cases: number; warrants: number; lastAt: string }
+
+/** Someone let out while they were away: sorted out (moved, wand back) when they next arrive. */
+export interface PendingRelease { citizenId: string; kind: 'cell' | 'azkaban'; at: string }
+
+/** A LIKE pattern for what was typed. Wildcards are dropped (SQLite and MySQL escape them differently). */
+const likeOf = (q: string) => `%${q.replace(/[\\%_]/g, '')}%`;
+
 const toCustody = (r: Record<string, any>): AurorCustody => ({
   citizenId: r.citizen_id, name: r.name, kind: r.kind, place: r.place, secondsLeft: Number(r.seconds_left), caseRef: r.case_ref ?? null, since: r.since,
 });
@@ -125,6 +145,23 @@ export class AurorStore {
           await d.insertInto('sb_auror_treasury').values({ id: 1, balance: 0 }).execute();
         },
       },
+      // Records open newest first per person, and the wanted list is only ever the open ones.
+      '006_lookups': {
+        async up(d: any) {
+          await d.schema.createIndex('sb_auror_cases_citizen_id').on('sb_auror_cases').columns(['citizen_id', 'id']).execute();
+          await d.schema.createIndex('sb_auror_warrants_open').on('sb_auror_warrants').columns(['closed_at', 'id']).execute();
+          await d.schema.createIndex('sb_auror_warrants_citizen_id').on('sb_auror_warrants').columns(['citizen_id', 'id']).execute();
+        },
+      },
+      '007_pending': {
+        async up(d: any) {
+          await d.schema.createTable('sb_auror_pending')
+            .addColumn('citizen_id', 'varchar(32)', (c: any) => c.primaryKey())
+            .addColumn('kind', 'varchar(8)', (c: any) => c.notNull())
+            .addColumn('at', 'varchar(32)', (c: any) => c.notNull())
+            .execute();
+        },
+      },
     });
   }
 
@@ -150,6 +187,48 @@ export class AurorStore {
     return rows.map(toCase);
   }
 
+  /** The whole record in two indexed queries, so the summary is right however long the record gets. */
+  async totals(citizenId: string): Promise<RecordTotals> {
+    const [all, standing] = await Promise.all([
+      this.db.selectFrom('sb_auror_cases').select((eb: any) => [eb.fn.countAll().as('n'), eb.fn.count('pardoned_at').as('p')]).where('citizen_id', '=', citizenId).executeTakeFirst(),
+      this.db.selectFrom('sb_auror_cases')
+        .select((eb: any) => ['outcome', eb.fn.countAll().as('n'), eb.fn.sum('fine').as('fine'), eb.fn.sum('fine_paid').as('paid')])
+        .where('citizen_id', '=', citizenId).where('pardoned_at', 'is', null).groupBy('outcome').execute(),
+    ]);
+    let fined = 0, paid = 0, azkaban = 0;
+    for (const r of standing as Record<string, unknown>[]) {
+      fined += Number(r.fine ?? 0); paid += Number(r.paid ?? 0);
+      if (r.outcome === 'azkaban') azkaban += Number(r.n ?? 0);
+    }
+    return { cases: Number(all?.n ?? 0), pardoned: Number(all?.p ?? 0), azkaban, fined, paid, owed: Math.max(0, fined - paid) };
+  }
+
+  /**
+   * Everyone on file whose name, citizen id or case / warrant reference matches, most recent first.
+   * Works for people who aren't in town, which is the point of it.
+   */
+  async search(query: string, limit = 20): Promise<RecordHit[]> {
+    const q = query.trim().slice(0, 60);
+    if (q.length < 2) return [];
+    const like = likeOf(q);
+    const ref = q.toUpperCase();
+    const match = (eb: any) => eb.or([eb('suspect', 'like', like), eb('citizen_id', '=', q), eb('ref', '=', ref)]);
+    const [cases, warrants] = await Promise.all([
+      this.db.selectFrom('sb_auror_cases').select((eb: any) => ['citizen_id', eb.fn.max('suspect').as('name'), eb.fn.countAll().as('n'), eb.fn.max('created_at').as('last')])
+        .where(match).groupBy('citizen_id').orderBy('last', 'desc').limit(limit).execute(),
+      this.db.selectFrom('sb_auror_warrants').select((eb: any) => ['citizen_id', eb.fn.max('suspect').as('name'), eb.fn.countAll().as('n'), eb.fn.max('created_at').as('last')])
+        .where(match).groupBy('citizen_id').orderBy('last', 'desc').limit(limit).execute(),
+    ]);
+    const hits = new Map<string, RecordHit>();
+    for (const r of cases as Record<string, any>[]) hits.set(r.citizen_id, { citizenId: r.citizen_id, name: r.name, cases: Number(r.n), warrants: 0, lastAt: String(r.last) });
+    for (const r of warrants as Record<string, any>[]) {
+      const h = hits.get(r.citizen_id);
+      if (h) { h.warrants = Number(r.n); if (String(r.last) > h.lastAt) h.lastAt = String(r.last); }
+      else hits.set(r.citizen_id, { citizenId: r.citizen_id, name: r.name, cases: 0, warrants: Number(r.n), lastAt: String(r.last) });
+    }
+    return [...hits.values()].sort((a, b) => b.lastAt.localeCompare(a.lastAt)).slice(0, limit);
+  }
+
   async recentCases(limit = 30): Promise<AurorCase[]> {
     const rows = await this.db.selectFrom('sb_auror_cases').selectAll().orderBy('id', 'desc').limit(limit).execute();
     return rows.map(toCase);
@@ -171,12 +250,21 @@ export class AurorStore {
 
   /* ---------------- warrants ---------------- */
 
+  /*
+   * The open warrants are read on every office refresh, every arrival and every poster repaint, and
+   * there are only ever a handful: they're kept in memory and only read again after a change.
+   */
+  private open: AurorWarrant[] | null = null;
+  private loadingOpen: Promise<AurorWarrant[]> | null = null;
+  private dirty() { this.open = null; this.loadingOpen = null; }
+
   async addWarrant(w: Omit<AurorWarrant, 'ref' | 'createdAt' | 'closedAt' | 'closedBy' | 'closedReason'>): Promise<AurorWarrant> {
     const ref = newRef('W');
     await this.db.insertInto('sb_auror_warrants').values({
       ref, citizen_id: w.citizenId, suspect: w.suspect.slice(0, 80), charges: JSON.stringify(w.charges.slice(0, 30)), reason: w.reason.slice(0, 500),
       reward: w.reward, issued_by: w.issuedBy.slice(0, 80), created_at: this.now(), closed_at: null, closed_by: null, closed_reason: null,
     }).execute();
+    this.dirty();
     return (await this.warrantByRef(ref))!;
   }
 
@@ -186,8 +274,29 @@ export class AurorStore {
   }
 
   async openWarrants(): Promise<AurorWarrant[]> {
-    const rows = await this.db.selectFrom('sb_auror_warrants').selectAll().where('closed_at', 'is', null).orderBy('id', 'desc').execute();
-    return rows.map(toWarrant);
+    if (this.open) return this.open.map((w) => ({ ...w, charges: [...w.charges] }));
+    if (!this.loadingOpen) {
+      const load = this.db.selectFrom('sb_auror_warrants').selectAll().where('closed_at', 'is', null).orderBy('id', 'desc').execute()
+        .then((rows: Record<string, any>[]) => rows.map(toWarrant));
+      this.loadingOpen = load;
+      // A change while this was loading leaves `open` empty, so the next read goes to the database.
+      load.then((list: AurorWarrant[]) => { if (this.loadingOpen === load) this.open = list; }, () => {}).finally(() => { if (this.loadingOpen === load) this.loadingOpen = null; });
+    }
+    const list = await this.loadingOpen!;
+    return list.map((w) => ({ ...w, charges: [...w.charges] }));
+  }
+
+  /** Their open warrant, if there is one (there's only ever one at a time). */
+  async openWarrantFor(citizenId: string): Promise<AurorWarrant | undefined> {
+    return (await this.openWarrants()).find((w) => w.citizenId === citizenId);
+  }
+
+  /** Closes every open warrant for this person. Returns the ones it closed. */
+  async closeWarrantsFor(citizenId: string, by: string, reason: string): Promise<AurorWarrant[]> {
+    const mine = (await this.openWarrants()).filter((w) => w.citizenId === citizenId);
+    const out: AurorWarrant[] = [];
+    for (const w of mine) { const c = await this.closeWarrant(w.ref, by, reason); if (c) out.push(c); }
+    return out;
   }
 
   async warrantsFor(citizenId: string, limit = 50): Promise<AurorWarrant[]> {
@@ -198,7 +307,8 @@ export class AurorStore {
   async closeWarrant(ref: string, by: string, reason: string): Promise<AurorWarrant | undefined> {
     const w = await this.warrantByRef(ref);
     if (!w || w.closedAt) return undefined;
-    await this.db.updateTable('sb_auror_warrants').set({ closed_at: this.now(), closed_by: by.slice(0, 80), closed_reason: reason.slice(0, 200) }).where('ref', '=', w.ref).execute();
+    await this.db.updateTable('sb_auror_warrants').set({ closed_at: this.now(), closed_by: by.slice(0, 80), closed_reason: reason.slice(0, 200) }).where('ref', '=', w.ref).where('closed_at', 'is', null).execute();
+    this.dirty();
     return this.warrantByRef(w.ref);
   }
 
@@ -228,6 +338,21 @@ export class AurorStore {
   async endCustody(citizenId: string): Promise<boolean> {
     const r = await this.db.deleteFrom('sb_auror_custody').where('citizen_id', '=', citizenId).executeTakeFirst();
     return Number(r?.numDeletedRows ?? 0) > 0;
+  }
+
+  /* ---------------- let out while away ---------------- */
+
+  async addPending(citizenId: string, kind: 'cell' | 'azkaban'): Promise<void> {
+    await this.db.deleteFrom('sb_auror_pending').where('citizen_id', '=', citizenId).execute();
+    await this.db.insertInto('sb_auror_pending').values({ citizen_id: citizenId, kind, at: this.now() }).execute();
+  }
+
+  /** Takes (and clears) a pending release, if they have one. */
+  async takePending(citizenId: string): Promise<PendingRelease | undefined> {
+    const r = await this.db.selectFrom('sb_auror_pending').selectAll().where('citizen_id', '=', citizenId).executeTakeFirst();
+    if (!r) return undefined;
+    await this.db.deleteFrom('sb_auror_pending').where('citizen_id', '=', citizenId).execute();
+    return { citizenId: r.citizen_id, kind: r.kind === 'azkaban' ? 'azkaban' : 'cell', at: r.at };
   }
 
   /* ---------------- places ---------------- */
