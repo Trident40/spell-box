@@ -90,18 +90,74 @@ const parse = <T>(text: unknown, fallback: T): T => {
   try { return typeof text === 'string' ? JSON.parse(text) as T : fallback; } catch { return fallback; }
 };
 
+/** How many ledger lines each shop keeps in memory for the till page. */
+const RECENT = 50;
+
+type StateRow = Record<string, unknown>;
+type LedgerRow = { shop_id: string; kind: LedgerKind; delta: number; balance: number; detail: string; who: string; created_at: string };
+
 /**
- * Shops live in memory; every change is written straight away, one write after another per shop,
- * so a newer state is never overwritten by an older one.
+ * Shops live in memory and are written to the database one shop at a time, in order. Changes that
+ * land while a write is under way are gathered up and go in the next one, so a busy counter costs
+ * one write per burst instead of one per sale. The state and the ledger lines that go with it are
+ * written in one transaction: the till and its history never disagree, even after a crash.
  */
 export function createStore(db: any, log: { error(m: string, e?: unknown): void }, now: () => Date) {
   const chains = new Map<string, Promise<void>>();
   const exists = new Set<string>();
+  /** What is waiting to be written, per shop: the newest state and every ledger line since the last write. */
+  const pending = new Map<string, { row: StateRow | null; lines: LedgerRow[] }>();
+  /** The last lines of each shop's ledger, newest first, once someone has looked. */
+  const recent = new Map<string, LedgerLine[]>();
+  const retries = new Map<string, ReturnType<typeof setTimeout>>();
 
   const run = (shopId: string, job: () => Promise<void>) => {
     const next = (chains.get(shopId) ?? Promise.resolve()).then(job).catch((e) => log.error(`saving shop ${shopId} failed`, e));
     chains.set(shopId, next);
     return next;
+  };
+
+  const writeBatch = async (id: string) => {
+    const batch = pending.get(id);
+    if (!batch || (!batch.row && !batch.lines.length)) return;
+    pending.delete(id);
+    const { row, lines } = batch;
+    try {
+      await db.transaction().execute(async (trx: any) => {
+        if (row) {
+          if (exists.has(id)) {
+            const r = await trx.updateTable('sb_shop_state').set(row).where('shop_id', '=', id).executeTakeFirst();
+            // Someone removed the row under us (or it never made it): put it back.
+            if (Number(r?.numUpdatedRows ?? 1) === 0) await trx.insertInto('sb_shop_state').values({ shop_id: id, ...row }).execute();
+          } else await trx.insertInto('sb_shop_state').values({ shop_id: id, ...row }).execute();
+        }
+        if (lines.length) await trx.insertInto('sb_shop_ledger').values(lines).execute();
+      });
+      if (row) exists.add(id);
+    } catch (e) {
+      // Keep it for the next write, so nothing is lost while the database is away.
+      const later = pending.get(id);
+      pending.set(id, { row: later?.row ?? row, lines: [...lines, ...(later?.lines ?? [])] });
+      if (!retries.has(id)) {
+        const t = setTimeout(() => { retries.delete(id); void schedule(id); }, 5000);
+        (t as { unref?: () => void }).unref?.();
+        retries.set(id, t);
+      }
+      throw e;
+    }
+  };
+
+  /** Queues one write for this shop, unless one is already waiting (it will pick up this change too). */
+  const queued = new Set<string>();
+  const schedule = (id: string): Promise<void> => {
+    if (queued.has(id)) return chains.get(id) ?? Promise.resolve();
+    queued.add(id);
+    return run(id, async () => { queued.delete(id); await writeBatch(id); });
+  };
+  const batchOf = (id: string) => {
+    let b = pending.get(id);
+    if (!b) { b = { row: null, lines: [] }; pending.set(id, b); }
+    return b;
   };
 
   return {
@@ -137,35 +193,50 @@ export function createStore(db: any, log: { error(m: string, e?: unknown): void 
     },
     /** Takes a placed shop down. Its state goes too; the ledger stays for the record. */
     async unplace(id: string): Promise<void> {
+      await schedule(id);
       await run(id, async () => {
+        pending.delete(id);
         await db.deleteFrom('sb_shops').where('id', '=', id).execute();
         await db.deleteFrom('sb_shop_state').where('shop_id', '=', id).execute();
         exists.delete(id);
+        recent.delete(id);
       });
     },
     save(id: string, s: ShopState): Promise<void> {
       // A snapshot now, so the write is of this moment even if it waits behind another.
-      const row = {
+      batchOf(id).row = {
         owner: s.owner, owner_name: s.ownerName, till: s.till, closed: s.closed ? 1 : 0, seeded: s.seeded ? 1 : 0,
         staff: JSON.stringify(s.staff), stock: JSON.stringify(s.stock), buys: JSON.stringify(s.buys), updated_at: now().toISOString(),
       };
-      return run(id, async () => {
-        if (exists.has(id)) await db.updateTable('sb_shop_state').set(row).where('shop_id', '=', id).execute();
-        else { await db.insertInto('sb_shop_state').values({ shop_id: id, ...row }).execute(); exists.add(id); }
-      });
+      return schedule(id);
     },
-    ledger(id: string, line: Omit<LedgerLine, 'at'>): Promise<void> {
+    /** Writes a ledger line with the next save of this shop (call `save` straight after). */
+    ledger(id: string, line: Omit<LedgerLine, 'at'>): void {
       const at = now().toISOString();
-      return run(id, async () => {
-        await db.insertInto('sb_shop_ledger').values({ shop_id: id, kind: line.kind, delta: line.delta, balance: line.balance, detail: line.detail.slice(0, 255), who: line.who.slice(0, 80), created_at: at }).execute();
-      });
+      const clean = { ...line, detail: line.detail.slice(0, 255), who: line.who.slice(0, 80) };
+      batchOf(id).lines.push({ shop_id: id, kind: clean.kind, delta: clean.delta, balance: clean.balance, detail: clean.detail, who: clean.who, created_at: at });
+      const mem = recent.get(id);
+      if (mem) { mem.unshift({ at, ...clean }); if (mem.length > RECENT) mem.length = RECENT; }
     },
+    /** The newest lines of a shop's ledger. Read from the database once, then kept in memory. */
     async history(id: string, limit = 25): Promise<LedgerLine[]> {
-      await chains.get(id);
-      const rows: any[] = await db.selectFrom('sb_shop_ledger').selectAll().where('shop_id', '=', id).orderBy('id', 'desc').limit(limit).execute();
-      return rows.map((r) => ({ at: r.created_at, kind: r.kind, delta: Number(r.delta), balance: Number(r.balance), detail: r.detail, who: r.who }));
+      if (!recent.has(id)) {
+        // Read inside the shop's write queue, so nothing is half-written while we look: what isn't in
+        // the database yet is still waiting in `pending`, and the two never overlap.
+        await run(id, async () => {
+          if (recent.has(id)) return;
+          const rows: any[] = await db.selectFrom('sb_shop_ledger').selectAll().where('shop_id', '=', id).orderBy('id', 'desc').limit(RECENT).execute();
+          const waiting = (pending.get(id)?.lines ?? []).slice().reverse().map((r) => ({ at: r.created_at, kind: r.kind, delta: r.delta, balance: r.balance, detail: r.detail, who: r.who }));
+          recent.set(id, [...waiting, ...rows.map((r) => ({ at: r.created_at, kind: r.kind, delta: Number(r.delta), balance: Number(r.balance), detail: r.detail, who: r.who }))].slice(0, RECENT));
+        });
+      }
+      const mem = recent.get(id) ?? [];
+      return mem.slice(0, Math.min(limit, RECENT)).map((l) => ({ ...l }));
     },
-    async flush(): Promise<void> { await Promise.all([...chains.values()]); },
+    async flush(): Promise<void> {
+      for (const id of pending.keys()) void schedule(id);
+      await Promise.all([...chains.values()]);
+    },
   };
 }
 export type Store = ReturnType<typeof createStore>;
