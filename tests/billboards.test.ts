@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { getBillboards } from '@spellbox/sdk';
 import { boot, flush, playable, type World } from './harness.js';
-import { cleanContent, decodeHash, directImageLink, encodeHash, toTexture, BOARDS_PAGE } from '../resources/sb-billboards/shared/content.js';
+import { cleanContent, decodeHash, directImageLink, encodeHash, linkAdvice, ratioLabel, shapeFor, toTexture, BOARDS_PAGE } from '../resources/sb-billboards/shared/content.js';
+import { pickDrawn } from '../resources/sb-billboards/shared/stream.js';
 import { aim, centreOf, checkModel, DEFAULT_AIM, modelFromBounds, poseFor, type BoardModel } from '../resources/sb-billboards/shared/placement.js';
 import { billboardsSchema } from '../resources/sb-billboards/server/config.js';
 import type { BillboardWorld } from '../resources/sb-billboards/server/register.js';
@@ -226,5 +227,173 @@ describe('sb-billboards', () => {
     await flush();
     assert.equal(staff.pushed('sb-billboards:panel').length, 1);
     assert.equal(player.pushed('sb-billboards:panel').length, 0);
+  });
+});
+
+describe('billboard streaming and link checks', () => {
+  const at = (x: number) => ({ x, y: 0, z: 0 });
+  const opts = { imageRange: 1000, webRange: 300, budget: 3, maxLive: 1 };
+
+  it('draws the nearest boards first, within range and budget, and only so many live ones', () => {
+    const list = [
+      { id: 'far', centre: at(5000), live: false },
+      { id: 'img3', centre: at(400), live: false },
+      { id: 'web1', centre: at(100), live: true },
+      { id: 'web2', centre: at(200), live: true },
+      { id: 'img1', centre: at(50), live: false },
+      { id: 'img2', centre: at(250), live: false },
+    ];
+    assert.deepEqual(pickDrawn(list, at(0), new Set(), opts), ['img1', 'web1', 'img2'], 'web2 is over maxLive, img3 is over budget, far is out of range');
+    assert.deepEqual(pickDrawn(list, null, new Set(['img3']), opts), ['img3'], 'no position yet: keep what is drawn');
+  });
+
+  it('keeps a drawn board a little past its range so it does not flicker at the edge', () => {
+    const list = [{ id: 'a', centre: at(1050), live: false }];
+    assert.deepEqual(pickDrawn(list, at(0), new Set(), opts), []);
+    assert.deepEqual(pickDrawn(list, at(0), new Set(['a']), opts), ['a']);
+  });
+
+  it('warns about links that expire or are pages around the picture, and guesses the shape', () => {
+    assert.match(linkAdvice('https://cdn.discordapp.com/attachments/1/2/a.png?ex=abc&is=def')[0]!, /Discord/);
+    assert.match(linkAdvice('https://www.google.com/imgres?imgurl=x')[0]!, /Google/);
+    assert.deepEqual(linkAdvice('https://i.imgur.com/AbC123.png'), []);
+    assert.deepEqual(linkAdvice('https://imgur.com/AbC123x'), [], 'Imgur page links become the picture');
+    assert.equal(shapeFor(1200, 600).name, 'landscape');
+    assert.equal(shapeFor(1920, 1080).name, 'wide');
+    assert.equal(shapeFor(600, 800).name, 'portrait');
+    assert.equal(ratioLabel(1600, 1200), '4:3');
+    assert.equal(ratioLabel(1000, 333), '3:1');
+  });
+});
+
+describe('sb-billboards workflow', () => {
+  let w: World;
+  afterEach(async () => { await w?.stop(); });
+
+  let cbId = 1000;
+  const call = async (player: number, name: string, input: unknown) => {
+    const id = ++cbId;
+    await w.host.callClient(player, 'spellbox:cb', { id, name, input });
+    await flush();
+    const reply = w.host.players.get(player)!.events.find((e) => e.name === 'spellbox:cbr' && e.payload.id === id)!.payload;
+    return reply.ok ? reply.result : { ok: false, reason: reply.error };
+  };
+
+  /** A fake game that can also slide meshes about, like the real one. */
+  const start = async (config: Record<string, unknown> = {}) => {
+    const spawned = new Map<string, { mesh: string; pose: { x: number; y: number; z: number; yaw: number }; scale: number; id: number }>();
+    const counts = { spawn: 0, move: 0 };
+    let next = 500;
+    const world: BillboardWorld = {
+      spawn: (key, model, pose, scale) => { counts.spawn++; const id = ++next; spawned.set(key, { mesh: model.mesh, pose, scale, id }); return id; },
+      destroy: (key) => { spawned.delete(key); },
+      move: (key, pose, scale) => { const s = spawned.get(key); if (!s) return false; counts.move++; s.pose = pose; s.scale = scale; return true; },
+      where: () => ({ area: 'Overland', x: 0, y: 0, z: 0 }),
+      name: (s) => `staff${s}`,
+      images: () => ['welcome.png'],
+    };
+    w = await boot({ resources: ['sb-characters', 'sb-billboards'], billboards: { houseCupSeconds: 0, models: { sign: SIGN }, ...config }, billboardWorld: world });
+    const staff = await playable(w, 1, 'acc-owner');
+    const player = await playable(w, 2, 'acc-2');
+    return { spawned, counts, staff, player };
+  };
+  const notice = { kind: 'template', template: 'notice', fields: { title: 'Duelling Club' } };
+  const place = (extra: Record<string, unknown> = {}) => call(1, 'sb-billboards:place', { model: 'sign', centre: { x: 100, y: 0, z: 300 }, facing: 90, scale: 1, content: notice, label: 'Club', ...extra });
+
+  it('undoes putting up, changing, moving and taking down, newest first', async () => {
+    const { spawned } = await start();
+    assert.deepEqual(await place(), { ok: true, id: 'b1' });
+    assert.equal((await call(1, 'sb-billboards:open', {})).undo, 'put up "Club"');
+    await call(1, 'sb-billboards:edit', { id: 'b1', label: 'Charms Club', content: { kind: 'link', url: 'https://i.imgur.com/AbC123.png' } });
+    await call(1, 'sb-billboards:place', { id: 'b1', centre: { x: 900, y: 0, z: 300 }, facing: 0 });
+    await call(1, 'sb-billboards:remove', { id: 'b1' });
+    assert.equal(spawned.has('sb-billboards:b1'), false);
+
+    const api = getBillboards()!;
+    let r = await call(1, 'sb-billboards:undo', {});
+    assert.equal(r.ok, true);
+    assert.match(r.message, /took down "Charms Club"/);
+    assert.equal(api.get('b1')!.centre.x, 900, 'back up where it was, same id');
+    assert.ok(spawned.has('sb-billboards:b1'));
+    const row = await w.core.db.selectFrom('sb_billboards' as never).selectAll().executeTakeFirstOrThrow() as Record<string, unknown>;
+    assert.equal(row.id, 'b1');
+
+    r = await call(1, 'sb-billboards:undo', {});
+    assert.match(r.message, /moved/);
+    assert.equal(api.get('b1')!.centre.x, 100);
+    r = await call(1, 'sb-billboards:undo', {});
+    assert.equal(api.get('b1')!.label, 'Club');
+    assert.equal(api.get('b1')!.content.kind, 'template');
+    r = await call(1, 'sb-billboards:undo', {});
+    assert.match(r.message, /put up "Club"/);
+    assert.equal(api.get('b1'), undefined);
+    assert.equal(r.undo, null);
+    assert.match((await call(1, 'sb-billboards:undo', {})).reason, /Nothing to undo/);
+    assert.equal((await call(2, 'sb-billboards:undo', {})).ok, false, 'staff only');
+  });
+
+  it("keeps each staff member's undo to their own changes, and none for resources", async () => {
+    await start();
+    await getBillboards()!.create({ model: 'sign', centre: { x: 0, y: 0, z: 0 }, facing: 0, content: notice as never });
+    assert.equal((await call(1, 'sb-billboards:open', {})).undo, null);
+  });
+
+  it('turns and raises a board from the panel without picking it up', async () => {
+    const { spawned, counts } = await start();
+    await place();
+    const api = getBillboards()!;
+    const entity = spawned.get('sb-billboards:b1')!.id;
+    assert.deepEqual(await call(1, 'sb-billboards:edit', { id: 'b1', lift: 10 }), { ok: true });
+    assert.equal(api.get('b1')!.centre.z, 310);
+    assert.equal(spawned.get('sb-billboards:b1')!.id, entity, 'slid, not respawned');
+    assert.equal(counts.move, 1);
+    await call(1, 'sb-billboards:edit', { id: 'b1', turn: 15 });
+    assert.equal(api.get('b1')!.facing, 105);
+    await call(1, 'sb-billboards:edit', { id: 'b1', turn: 180 });
+    assert.equal(api.get('b1')!.facing, -75);
+  });
+
+  it("slides the ghost about instead of spawning a new one every time", async () => {
+    const { counts } = await start();
+    const a = await call(1, 'sb-billboards:ghost', { model: 'sign', centre: { x: 0, y: 0, z: 100 }, facing: 0, scale: 1 });
+    const b = await call(1, 'sb-billboards:ghost', { model: 'sign', centre: { x: 50, y: 0, z: 100 }, facing: 0, scale: 1 });
+    assert.equal(a.entity, b.entity);
+    assert.equal(counts.spawn, 1);
+    assert.equal(counts.move, 1);
+  });
+
+  it('sends the board list once per load, and only changes after that', async () => {
+    const { player } = await start();
+    await place();
+    const late = await playable(w, 3, 'acc-3');
+    assert.equal(late.pushed('sb-billboards:all').length, 1);
+    const rev = late.pushed('sb-billboards:all')[0].rev;
+    // The game asking with the revision it already has gets nothing new.
+    assert.equal(await call(3, 'sb-billboards:all', { rev }), true);
+    assert.equal(late.pushed('sb-billboards:all').length, 1);
+    await new Promise((r) => setTimeout(r, 1050)); // it's limited to once a second
+    await call(3, 'sb-billboards:all', { rev: 0 });
+    assert.equal(late.pushed('sb-billboards:all').length, 2);
+    assert.equal(late.pushed('sb-billboards:all')[1].budget, 200);
+
+    // A new name alone changes nothing anyone draws: no push.
+    const sets = player.pushed('sb-billboards:set').length;
+    await call(1, 'sb-billboards:edit', { id: 'b1', label: 'Renamed' });
+    assert.equal(player.pushed('sb-billboards:set').length, sets);
+    await call(1, 'sb-billboards:edit', { id: 'b1', content: { kind: 'link', url: 'https://i.imgur.com/AbC123.png' } });
+    assert.equal(player.pushed('sb-billboards:set').length, sets + 1);
+    assert.ok(player.pushed('sb-billboards:set').at(-1).rev > rev);
+  });
+
+  it('only respawns boards when a model fix changes the mesh', async () => {
+    const { counts } = await start();
+    const painting = { ...SIGN, label: 'Painting', mesh: '/Game/Art/SM_Painting.SM_Painting', parameter: 'Diffuse' };
+    await call(1, 'sb-billboards:model', { name: 'painting', model: painting });
+    await call(1, 'sb-billboards:place', { model: 'painting', centre: { x: 0, y: 0, z: 0 }, facing: 0, content: notice });
+    const spawns = counts.spawn;
+    await call(1, 'sb-billboards:model', { name: 'painting', model: { ...painting, parameter: 'Diffuse Map', pivotUp: 10 } });
+    assert.equal(counts.spawn, spawns, 'same mesh: moved, not respawned');
+    await call(1, 'sb-billboards:model', { name: 'painting', model: { ...painting, mesh: '/Game/Art/SM_Other.SM_Other' } });
+    assert.equal(counts.spawn, spawns + 1);
   });
 });

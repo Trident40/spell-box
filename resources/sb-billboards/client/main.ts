@@ -1,5 +1,6 @@
 import { catchErrors, createManagedView, getSpellBoxClient } from '@spellbox/sdk';
 import { toTexture, type BoardContent, type LiveData } from '../shared/content.js';
+import { pickDrawn, type StreamBoard, type StreamOptions } from '../shared/stream.js';
 import { aim, DEFAULT_AIM, ghostShapes, modelFromBounds, norm, type AimState, type Aimed, type BoardModel, type Vec3 } from '../shared/placement.js';
 
 // Errors in this script show up in the red error box (sb-core), labelled sb-billboards.
@@ -27,25 +28,27 @@ const safe = <T>(what: string, fn: () => T, fallback: T): T => {
 interface ClientBoard { id: string; entity: number; slot: number; parameter: string; content: BoardContent; centre: Vec3; area: string }
 
 const boards = new Map<string, ClientBoard>();
-/** What's actually drawn right now, by board id, so nothing is redone needlessly. */
-const drawn = new Map<string, string>();
+/** What each drawn board was drawn with, so nothing is redone needlessly. */
+const drawn = new Map<string, { tex: string; entity: number; slot: number; parameter: string }>();
+/** Each board's texture, worked out once (packing a design into its address isn't free). */
+const textures = new Map<string, { tex: ReturnType<typeof toTexture>; sig: string }>();
 let live: LiveData = {};
-let webRange = 3000;
+let rev = 0;
+let gotBoards = false;
+const opts: StreamOptions = { webRange: 3000, imageRange: 20000, budget: 200, maxLive: 24 };
+/** New boards painted per pass, so walking into a busy street doesn't hitch. */
+const PER_PASS = 6;
 
-const isWeb = (b: ClientBoard) => b.content.kind !== 'image';
-const textureOf = (b: ClientBoard) => toTexture(b.content, live);
-
-function draw(b: ClientBoard, near: boolean): void {
-  const key = `board:${b.id}`;
-  if (isWeb(b) && !near) {
-    if (drawn.delete(b.id)) safe('hide a far board', () => Billboards.destroy(key), false);
-    return;
+const isLive = (b: ClientBoard) => b.content.kind !== 'image';
+const isHouseCup = (b: ClientBoard) => b.content.kind === 'template' && b.content.template === 'housecup';
+function textureOf(b: ClientBoard) {
+  let t = textures.get(b.id);
+  if (!t) {
+    const tex = toTexture(b.content, live);
+    t = { tex, sig: JSON.stringify(tex) };
+    textures.set(b.id, t);
   }
-  const tex = textureOf(b);
-  const sig = JSON.stringify([b.entity, b.slot, b.parameter, tex]);
-  if (drawn.get(b.id) === sig) return;
-  const ok = safe(`draw board ${b.id}`, () => Billboards.create(key, { entity: b.entity, slot: b.slot, parameter: b.parameter, ...tex }), false);
-  if (ok) drawn.set(b.id, sig); else drawn.delete(b.id);
+  return t;
 }
 
 function undraw(id: string): void {
@@ -56,46 +59,103 @@ function here(): Vec3 | null {
   return safe('position', () => LocalPlayer.getPosition(), null);
 }
 
-function redrawAll(): void {
-  const me = here();
-  for (const b of boards.values()) {
-    const near = !!me && Math.hypot(b.centre.x - me.x, b.centre.y - me.y, b.centre.z - me.z) <= webRange;
-    draw(b, near);
+let warnedFull = false;
+/** Paints one board, or just points it at a new mesh when only that changed. False if it couldn't. */
+function paint(b: ClientBoard): boolean {
+  const key = `board:${b.id}`;
+  const t = textureOf(b);
+  const had = drawn.get(b.id);
+  if (had && had.tex === t.sig && had.entity === b.entity && had.slot === b.slot && had.parameter === b.parameter) return true;
+  try {
+    // A respawned mesh (a turned board) keeps its texture: only the entity changes, nothing reloads.
+    const ok = had && had.tex === t.sig
+      ? Billboards.update(key, { entity: b.entity, slot: b.slot, parameter: b.parameter }) || Billboards.create(key, { entity: b.entity, slot: b.slot, parameter: b.parameter, ...t.tex })
+      : Billboards.create(key, { entity: b.entity, slot: b.slot, parameter: b.parameter, ...t.tex });
+    if (ok) drawn.set(b.id, { tex: t.sig, entity: b.entity, slot: b.slot, parameter: b.parameter });
+    return ok;
+  } catch (e) {
+    drawn.delete(b.id);
+    const msg = (e as Error)?.message ?? String(e);
+    // The game's limit of custom textures is shared with other resources: draw fewer from here on.
+    if (/256/.test(msg)) {
+      opts.budget = Math.max(1, drawn.size);
+      if (!warnedFull) { warnedFull = true; console.warn(`[sb-billboards] this game is at its limit of custom textures; drawing the nearest ${opts.budget} boards`); }
+    } else console.warn(`[sb-billboards] draw board ${b.id}:`, msg);
+    return false;
   }
 }
 
-core.on('sb-billboards:all', (p: { boards?: ClientBoard[]; live?: LiveData; webRange?: number }) => {
-  if (typeof p?.webRange === 'number') webRange = p.webRange;
+let streamTimer = -1;
+/** Works out which boards to draw from here and brings the game in line. Runs on a timer and on changes. */
+function stream(): void {
+  if (streamTimer >= 0) clearTimeout(streamTimer);
+  streamTimer = -1;
+  let pending = false;
+  if (boards.size || drawn.size) {
+    const me = here();
+    const list: StreamBoard[] = [];
+    for (const b of boards.values()) list.push({ id: b.id, centre: b.centre, live: isLive(b) });
+    const want = pickDrawn(list, me, drawn, opts);
+    const keep = new Set(want);
+    for (const id of [...drawn.keys()]) if (!keep.has(id)) undraw(id);
+    let made = 0;
+    for (const id of want) {
+      const b = boards.get(id)!;
+      const fresh = !drawn.has(id);
+      if (fresh && made >= PER_PASS) { pending = true; break; }
+      if (paint(b) && fresh) made++;
+    }
+  }
+  // Quicker while there's still a queue to paint; at rest once a second is plenty.
+  streamTimer = setTimeout(stream, pending ? 200 : 1000) as unknown as number;
+}
+
+core.on('sb-billboards:all', (p: { boards?: ClientBoard[]; live?: LiveData; rev?: number; webRange?: number; imageRange?: number; budget?: number; maxLive?: number }) => {
+  if (typeof p?.webRange === 'number') opts.webRange = p.webRange;
+  if (typeof p?.imageRange === 'number') opts.imageRange = p.imageRange;
+  if (typeof p?.budget === 'number' && !warnedFull) opts.budget = p.budget;
+  if (typeof p?.maxLive === 'number') opts.maxLive = p.maxLive;
+  if (typeof p?.rev === 'number') rev = p.rev;
   live = p?.live ?? {};
+  gotBoards = true;
   const keep = new Set((p?.boards ?? []).map((b) => b.id));
   for (const id of [...boards.keys()]) if (!keep.has(id)) { boards.delete(id); undraw(id); }
+  textures.clear();
   for (const b of p?.boards ?? []) boards.set(b.id, b);
-  redrawAll();
+  stream();
 });
-core.on('sb-billboards:set', (p: { board?: ClientBoard }) => {
+core.on('sb-billboards:set', (p: { board?: ClientBoard; rev?: number }) => {
   if (!p?.board) return;
+  if (typeof p.rev === 'number') rev = p.rev;
+  const was = boards.get(p.board.id);
   boards.set(p.board.id, p.board);
-  redrawAll();
+  if (!was || JSON.stringify(was.content) !== JSON.stringify(p.board.content)) textures.delete(p.board.id);
+  stream();
 });
-core.on('sb-billboards:remove', (p: { id?: string }) => {
+core.on('sb-billboards:remove', (p: { id?: string; rev?: number }) => {
   if (typeof p?.id !== 'string') return;
+  if (typeof p.rev === 'number') rev = p.rev;
   boards.delete(p.id);
+  textures.delete(p.id);
   undraw(p.id);
 });
-core.on('sb-billboards:live', (p: { live?: LiveData }) => {
+core.on('sb-billboards:live', (p: { live?: LiveData; rev?: number }) => {
+  if (typeof p?.rev === 'number') rev = p.rev;
   live = p?.live ?? {};
-  redrawAll();
+  // Only House Cup boards show live numbers; the rest keep their textures.
+  let any = false;
+  for (const b of boards.values()) if (isHouseCup(b)) { textures.delete(b.id); any = true; }
+  if (any) stream();
 });
 
-// Ask for the boards until the server answers (it might still be starting).
-let gotBoards = false;
+// Ask for the boards until the server answers (it might still be starting). It skips the list
+// when we already have the latest.
 const ask = (tries: number) => {
   if (gotBoards || tries <= 0) return;
-  core.callbacks.trigger('sb-billboards:all').then(() => { gotBoards = true; }).catch(() => setTimeout(() => ask(tries - 1), 3000));
+  core.callbacks.trigger('sb-billboards:all', { rev }).then(() => { gotBoards = true; }).catch(() => setTimeout(() => ask(tries - 1), 3000));
 };
 ask(20);
-// Live pages come and go with distance.
-setInterval(() => { if (boards.size) redrawAll(); }, 1500);
+stream();
 
 /* =====================================================================================
  * Staff: the panel
@@ -108,7 +168,7 @@ const view = createManagedView(core, {
 });
 let panelOpen = false;
 
-interface PanelData { boards: { id: string; model: string; content: BoardContent; scale: number; label: string }[]; models: ({ name: string } & BoardModel)[]; [k: string]: unknown }
+interface PanelData { boards: { id: string; model: string; content: BoardContent; scale: number; label: string; centre: Vec3 }[]; models: ({ name: string } & BoardModel)[]; [k: string]: unknown }
 let lastPanel: PanelData | null = null;
 
 /** What the crosshair is on: a trace along the middle of the view. */
@@ -148,9 +208,14 @@ const call = async (name: string, input: unknown): Promise<{ ok: boolean; reason
   try { return await core.callbacks.trigger(name, input); } catch (e) { return { ok: false, reason: (e as Error)?.message ?? 'No answer from the server.' }; }
 };
 
-view.on('edit', async (p: { id: string; content?: unknown; label?: string; scale?: number }) => {
+view.on('edit', async (p: { id: string; content?: unknown; label?: string; scale?: number; turn?: number; lift?: number }) => {
   const r = await call('sb-billboards:edit', p);
-  void openPanel({ ok: r.ok, message: r.ok ? 'Board updated.' : r.reason ?? "Couldn't change it." });
+  const nudge = p.turn !== undefined || p.lift !== undefined;
+  void openPanel({ ok: r.ok, message: r.ok ? (nudge ? 'Board adjusted.' : 'Board updated.') : r.reason ?? "Couldn't change it." });
+});
+view.on('undo', async () => {
+  const r = await call('sb-billboards:undo', {});
+  void openPanel({ ok: r.ok, message: r.ok ? String(r.message ?? 'Undone.') : r.reason ?? "Couldn't undo that." });
 });
 view.on('remove', async (p: { id: string }) => {
   const r = await call('sb-billboards:remove', p);
@@ -169,11 +234,18 @@ view.on('place', (p: { model: string; content: BoardContent; label?: string; sca
   if (!m) return;
   startPlacing({ model: p.model, data: m, content: p.content, label: p.label ?? '', scale: p.scale ?? 1 });
 });
+view.on('copy', (p: { id: string }) => {
+  // Another board just like this one: same model, picture, size and name, placed afresh.
+  const b = lastPanel?.boards.find((x) => x.id === p.id);
+  const m = b && lastPanel?.models.find((x) => x.name === b.model);
+  if (!b || !m) return;
+  startPlacing({ model: b.model, data: m, content: b.content, label: b.label, scale: b.scale });
+});
 view.on('move', (p: { id: string }) => {
   const b = lastPanel?.boards.find((x) => x.id === p.id);
   const m = b && lastPanel?.models.find((x) => x.name === b.model);
   if (!b || !m) return;
-  startPlacing({ model: b.model, data: m, content: b.content, label: b.label, scale: b.scale, editing: b.id });
+  startPlacing({ model: b.model, data: m, content: b.content, label: b.label, scale: b.scale, editing: b.id, from: b.centre });
 });
 view.on('pick', () => startPicking());
 
@@ -181,7 +253,7 @@ view.on('pick', () => startPicking());
  * Staff: placing (the ghost) and picking a mesh from the world
  * ===================================================================================== */
 
-interface Placing { model: string; data: BoardModel; content: BoardContent; label: string; scale: number; editing?: string }
+interface Placing { model: string; data: BoardModel; content: BoardContent; label: string; scale: number; editing?: string; from?: Vec3 }
 
 let tool: 'place' | 'pick' | null = null;
 let placing: Placing | null = null;
@@ -189,7 +261,11 @@ let state: AimState = { ...DEFAULT_AIM };
 let aimed: Aimed | null = null;
 let tick = -1;
 let ghostEntity = 0;
+let ghostPainted = false;
 let ghostSent = { at: 0, sig: '' };
+/** What was last sent to the shapes and the strip, so an unchanged frame costs nothing. */
+let shapesSig = '';
+let hudSent = { at: 0, sig: '' };
 let busy = false;
 let picked: { mesh: string; bounds: { center: Vec3; extent: Vec3 }; position: Vec3 | null; key: string } | null = null;
 
@@ -199,6 +275,10 @@ const RED_LINE = { r: 2.2, g: 0.35, b: 0.3 };
 const RED_FILL = { r: 1, g: 0.2, b: 0.15, a: 0.14 };
 const BLUE_LINE = { r: 0.5, g: 1.4, b: 2.4 };
 const BLUE_FILL = { r: 0.3, g: 0.6, b: 1, a: 0.12 };
+/** Held in the air on purpose (snap off): a soft violet, so it reads differently from a bad spot. */
+const VIOLET_LINE = { r: 1.5, g: 0.9, b: 2.4 };
+const VIOLET_FILL = { r: 0.6, g: 0.4, b: 1, a: 0.12 };
+const FAINT_LINE = { r: 0.9, g: 0.8, b: 0.6 };
 
 /* ---- keys ---- */
 
@@ -280,7 +360,11 @@ function stopTool(reopen: boolean): void {
   safe('clear shapes', () => Shapes.destroyAll(), 0);
   safe('clear ghost picture', () => Billboards.destroy('ghost'), false);
   if (ghostEntity) { ghostEntity = 0; void call('sb-billboards:ghost', { off: true }); }
+  ghostPainted = false;
   ghostSent = { at: 0, sig: '' };
+  shapesSig = '';
+  hudSent = { at: 0, sig: '' };
+  pickSig = '';
   hud('toolOff', {});
   if (was === 'place') placing = null;
   if (reopen) void openPanel();
@@ -307,6 +391,10 @@ function startPicking(): void {
 
 /* ---- the placing tick ---- */
 
+function setShape(key: string, shape: Record<string, unknown>): void {
+  if (!safe(key, () => Shapes.update(key, shape as never), false)) safe(key, () => Shapes.create(key, shape as never), false);
+}
+
 function placeTick(): void {
   if (!placing) return;
   const editingEntity = placing.editing ? boards.get(placing.editing)?.entity ?? 0 : 0;
@@ -315,19 +403,33 @@ function placeTick(): void {
   const rot = safe('look', () => LocalPlayer.getControlRotation(), null);
   const hit = look.hit ? { point: look.hit.impactPoint, normal: look.hit.impactNormal } : null;
   aimed = aim(placing.data, { origin: look.origin, dir: look.dir, yaw: rot?.yaw ?? 0, hit }, state);
-  const g = ghostShapes(placing.data, state.scale, aimed.centre, aimed.facing);
-  const good = aimed.surface !== 'free' || state.free;
-  const box = { ...g.box, color: good ? GOLD_LINE : RED_LINE, fill: good ? GOLD_FILL : RED_FILL, thickness: 2.5 };
-  if (!safe('ghost box', () => Shapes.update('ghost', box), false)) safe('ghost box', () => Shapes.create('ghost', box), false);
-  const arrow = { ...g.arrow, color: good ? GOLD_LINE : RED_LINE, thickness: 3 };
-  if (!safe('ghost arrow', () => Shapes.update('ghost:front', arrow), false)) safe('ghost arrow', () => Shapes.create('ghost:front', arrow), false);
+  const mode = aimed.surface === 'free' ? (state.free ? 'air' : 'bad') : 'good';
+  const line = mode === 'good' ? GOLD_LINE : mode === 'air' ? VIOLET_LINE : RED_LINE;
+  const fill = mode === 'good' ? GOLD_FILL : mode === 'air' ? VIOLET_FILL : RED_FILL;
+  // The shapes only change when the aim does (to the millimetre and a tenth of a degree).
+  const r1 = (n: number) => Math.round(n * 10);
+  const sig = [mode, r1(aimed.centre.x), r1(aimed.centre.y), r1(aimed.centre.z), r1(aimed.facing), state.scale].join('|');
+  if (sig !== shapesSig) {
+    shapesSig = sig;
+    const g = ghostShapes(placing.data, state.scale, aimed.centre, aimed.facing);
+    setShape('ghost', { ...g.box, color: line, fill, thickness: 2.5 });
+    setShape('ghost:front', { ...g.arrow, color: line, thickness: 3 });
+    setShape('ghost:head1', { ...g.head[0], color: line, thickness: 3 });
+    setShape('ghost:head2', { ...g.head[1], color: line, thickness: 3 });
+    // Moving a board: a faint line back to where it hangs now, so you can see how far it's going.
+    if (placing.from) setShape('ghost:tether', { type: 'line', from: placing.from, to: aimed.centre, color: FAINT_LINE, thickness: 1.5 });
+  }
   syncGhostMesh();
   const me = here();
-  hud('aim', {
+  const aimInfo = {
     surface: aimed.surface, free: state.free, scale: state.scale, spin: state.spin, lift: state.lift,
     width: Math.round(placing.data.size.width * state.scale), height: Math.round(placing.data.size.height * state.scale),
     distance: me ? Math.round(Math.hypot(aimed.centre.x - me.x, aimed.centre.y - me.y, aimed.centre.z - me.z) / 100) : null,
-  });
+  };
+  // The strip is a web page: tell it only what changed, and not more than about ten times a second.
+  const hs = JSON.stringify(aimInfo);
+  const now = Date.now();
+  if (hs !== hudSent.sig && now - hudSent.at >= 90) { hudSent = { at: now, sig: hs }; hud('aim', aimInfo); }
 }
 
 /** The real mesh, seen only by this staff member, with the picture on it. A few times a second. */
@@ -336,7 +438,7 @@ function syncGhostMesh(): void {
   const now = Date.now();
   const r = (n: number) => Math.round(n / 3) * 3;
   const sig = JSON.stringify([placing.model, r(aimed.centre.x), r(aimed.centre.y), r(aimed.centre.z), Math.round(aimed.facing), state.scale]);
-  if (sig === ghostSent.sig || now - ghostSent.at < 160) return;
+  if (sig === ghostSent.sig || now - ghostSent.at < 120) return;
   ghostSent = { at: now, sig };
   busy = true;
   call('sb-billboards:ghost', { model: placing.model, centre: aimed.centre, facing: aimed.facing, scale: state.scale })
@@ -345,8 +447,12 @@ function syncGhostMesh(): void {
       if (!tool || !placing) return;
       if (entity && entity !== ghostEntity) {
         ghostEntity = entity;
-        const tex = toTexture(placing.content, live);
-        safe('ghost picture', () => Billboards.create('ghost', { entity, slot: placing!.data.slot, parameter: placing!.data.parameter, ...tex }), false);
+        // The picture is made once per placing; a new ghost mesh just takes it over, so a live
+        // page doesn't reload every time the ghost turns.
+        const p = placing;
+        if (ghostPainted && safe('ghost picture', () => Billboards.update('ghost', { entity }), false)) return;
+        const tex = toTexture(p.content, live);
+        ghostPainted = safe('ghost picture', () => Billboards.create('ghost', { entity, slot: p.data.slot, parameter: p.data.parameter, ...tex }), false);
       }
     })
     .finally(() => { busy = false; });
@@ -367,6 +473,7 @@ async function confirm(): Promise<void> {
   busy = false;
   if (!r.ok) { hud('aimNote', { ok: false, message: r.reason ?? "Couldn't put it up." }); return; }
   ghostEntity = 0;
+  ghostPainted = false;
   safe('clear ghost picture', () => Billboards.destroy('ghost'), false);
   if (keepGoing) { hud('aimNote', { ok: true, message: 'Up! Placing another.' }); ghostSent = { at: 0, sig: '' }; return; }
   const editing = !!placing.editing;
@@ -376,16 +483,21 @@ async function confirm(): Promise<void> {
 
 /* ---- picking a mesh from the world ---- */
 
+/** The last thing the pick ray rested on, so the game is only asked to describe something new. */
+let pickSig = '';
+
 function pickTick(): void {
   const look = lookRay(4000);
   const hit = look?.hit ?? null;
   const key = hit?.levelObject ?? null;
+  const sig = `${key ?? ''}|${hit?.entity?.type ?? ''}`;
+  if (sig === pickSig) return;
+  pickSig = sig;
   const obj = key ? safe('describe', () => LevelObjects.describe(key), null) : null;
   if (obj?.mesh && obj.bounds) {
-    picked = { mesh: obj.mesh, bounds: obj.bounds, position: obj.position ?? null, key: key ?? "" };
+    picked = { mesh: obj.mesh, bounds: obj.bounds, position: obj.position ?? null, key: key ?? '' };
     const b = obj.bounds;
-    const box = { type: 'box' as const, center: b.center, size: { x: b.extent.x * 2, y: b.extent.y * 2, z: b.extent.z * 2 }, yaw: 0, color: BLUE_LINE, fill: BLUE_FILL, thickness: 2, visible: true };
-    if (!safe('pick box', () => Shapes.update('pick', box), false)) safe('pick box', () => Shapes.create('pick', box), false);
+    setShape('pick', { type: 'box', center: b.center, size: { x: b.extent.x * 2, y: b.extent.y * 2, z: b.extent.z * 2 }, yaw: 0, color: BLUE_LINE, fill: BLUE_FILL, thickness: 2, visible: true });
     hud('pickAim', { mesh: obj.mesh, actor: obj.actor, size: { w: Math.round(Math.max(b.extent.x, b.extent.y) * 2), h: Math.round(b.extent.z * 2) } });
   } else {
     picked = null;
