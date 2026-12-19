@@ -2,5 +2,6 @@
   "spells.learned": "Je hebt {spell} geleerd!",
   "spells.known": "Je kent: {spells}",
   "spells.none": "Je kent nog geen spreuken. Ga naar de les!",
-  "spells.help.spells": "Spreuken die je kent"
+  "spells.help.spells": "Spreuken die je kent",
+  "spells.forgotten": "{spell} is uit je geheugen verdwenen."
 }

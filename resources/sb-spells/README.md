@@ -19,7 +19,11 @@ getSpells()?.grant(player, 'Accio');
 
 ## Spell locking
 
-By default characters can only cast what they've actually learned. sb-spells uses the game's own spell locks for this, so a spell you don't know simply isn't there, same as early in the single-player game. Revoke a spell and it's locked again and taken off your spell sets.
+By default characters can only cast what they've actually learned. sb-spells uses the game's own spell locks for this, so a spell you don't know simply isn't there, same as early in the single-player game. Revoke a spell and it's locked again, taken off your spell sets, and the player is told it slipped from their memory. Switching to another character locks whatever the last one knew and the new one doesn't. If the game isn't ready for the locks yet (still loading in) they're applied as soon as it is.
+
+When a spell is learned the game's own lesson plays. Lessons wait their turn: three spells from one book play one after another, and one learned during a cutscene or with a menu open plays when the moment is quiet.
+
+Spell names are matched without caring about capitals, so `/teachspell 3 accio` teaches the same Accio the Charms lesson does, and nobody ends up knowing a spell twice.
 
 `config/spells.json`:
 

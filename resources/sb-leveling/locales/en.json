@@ -56,5 +56,11 @@
   "leveling.ui.consulting": "Consulting the records…",
   "leveling.ui.close": "Close",
   "leveling.ui.toClose": "to close",
-  "leveling.ui.nobody": "Nobody on the board yet."
+  "leveling.ui.nobody": "Nobody on the board yet.",
+  "leveling.ui.welcomeBack": "Welcome back · your time is counting",
+  "leveling.ui.yourPlace": "Your place",
+  "leveling.ui.fameFailed": "The records couldn't be reached just now. Try again in a moment.",
+  "leveling.ui.justNow": "just now",
+  "leveling.ui.ago": "{time} ago",
+  "leveling.ui.toSwitch": "to switch tabs"
 }

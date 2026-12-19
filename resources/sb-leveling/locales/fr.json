@@ -56,5 +56,11 @@
   "leveling.ui.consulting": "On consulte les registres…",
   "leveling.ui.close": "Fermer",
   "leveling.ui.toClose": "pour fermer",
-  "leveling.ui.nobody": "Personne au tableau pour l'instant."
+  "leveling.ui.nobody": "Personne au tableau pour l'instant.",
+  "leveling.ui.welcomeBack": "Bon retour · ton temps compte à nouveau",
+  "leveling.ui.yourPlace": "Ta place",
+  "leveling.ui.fameFailed": "Impossible de consulter les registres pour l'instant. Réessaie dans un moment.",
+  "leveling.ui.justNow": "à l'instant",
+  "leveling.ui.ago": "il y a {time}",
+  "leveling.ui.toSwitch": "pour changer d'onglet"
 }

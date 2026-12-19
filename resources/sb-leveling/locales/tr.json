@@ -56,5 +56,11 @@
   "leveling.ui.consulting": "Kayıtlara bakılıyor…",
   "leveling.ui.close": "Kapat",
   "leveling.ui.toClose": "kapatmak için",
-  "leveling.ui.nobody": "Panoda henüz kimse yok."
+  "leveling.ui.nobody": "Panoda henüz kimse yok.",
+  "leveling.ui.welcomeBack": "Tekrar hoş geldin · zamanın yine sayılıyor",
+  "leveling.ui.yourPlace": "Senin sıran",
+  "leveling.ui.fameFailed": "Kayıtlara şu an ulaşılamıyor. Birazdan yeniden dene.",
+  "leveling.ui.justNow": "az önce",
+  "leveling.ui.ago": "{time} önce",
+  "leveling.ui.toSwitch": "sekmeler arasında geçmek için"
 }

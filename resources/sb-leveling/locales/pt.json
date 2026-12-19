@@ -56,5 +56,11 @@
   "leveling.ui.consulting": "Consultando os registros…",
   "leveling.ui.close": "Fechar",
   "leveling.ui.toClose": "para fechar",
-  "leveling.ui.nobody": "Ninguém no quadro ainda."
+  "leveling.ui.nobody": "Ninguém no quadro ainda.",
+  "leveling.ui.welcomeBack": "Bem-vindo de volta · o teu tempo volta a contar",
+  "leveling.ui.yourPlace": "O teu lugar",
+  "leveling.ui.fameFailed": "Não foi possível consultar os registos agora. Tenta de novo daqui a pouco.",
+  "leveling.ui.justNow": "agora mesmo",
+  "leveling.ui.ago": "há {time}",
+  "leveling.ui.toSwitch": "para mudar de separador"
 }

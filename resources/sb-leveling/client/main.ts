@@ -49,6 +49,7 @@ const counts = { look: 0, move: 0, talk: 0, acts: 0, keys: 0 };
 let lastRot: { pitch: number; yaw: number } | null = null;
 let lastPos: { x: number; y: number; z: number } | null = null;
 let lastSent = 0;
+let lastCovered = false;
 
 const angle = (a: number, b: number) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
 
@@ -84,21 +85,34 @@ const sample = () => {
     counts.talk++;
     if (info?.away && Date.now() - lastSent > 1500) send();
   }
-  const keysAgo = safe('focus report', () => core.focus?.report().gameKeysMsAgo ?? null, null);
+  // One look at the focus manager a second: it builds a full report, so don't ask twice.
+  const report = safe('focus report', () => core.focus?.report() ?? null, null);
+  const keysAgo = report?.gameKeysMsAgo ?? null;
   if (keysAgo !== null && keysAgo < 1200) counts.keys++;
+  const owner = report?.owner ?? null;
+  // Typing or clicking in a Spell-Box screen (the satchel, a shop, a letter) is someone at the
+  // keyboard, even though the game itself hears nothing. A jiggler never clicks.
+  if (owner && report) {
+    const screen = report.views.find((v) => `${v.resource}/${v.name}` === owner);
+    if (screen && screen.lastInputMsAgo !== null && screen.lastInputMsAgo < 1100) act();
+  }
 
   // Another Spell-Box screen has the mouse (satchel, menus): tuck the bar away under it.
-  const owner = safe('focus owner', () => core.focus?.report().owner ?? null, null);
-  emit('covered', { on: !!owner && !owner.startsWith('sb-leveling') });
+  // Only told when it changes, not every second.
+  const covered = !!owner && !owner.startsWith('sb-leveling');
+  if (covered !== lastCovered) { lastCovered = covered; emit('covered', { on: covered }); }
 };
 
 if (has('Events')) {
   Events.on('chatSend', () => { act(); });
   Events.on('localSpellCast', () => act());
   Events.on('keybindPressed', () => act());
-  Events.on('voiceStart', () => { counts.talk++; if (info?.away) send(); });
+  Events.on('voiceStart', () => { counts.talk++; if (info?.away && Date.now() - lastSent > 1500) send(); });
   Events.on('localJumped', () => { counts.move++; });
   Events.on('localDodged', () => { counts.move++; });
+  // The game's own pastimes: a door or chest, an emote, a cauldron, a herb plot, a letter.
+  const also = ['objectInteracted', 'emoteWheelSlotSelected', 'brewingInput', 'herbInput', 'mailRead'] as const;
+  for (const e of also) safe(`listening to ${e}`, () => (Events.on as (e: string, f: () => void) => void)(e, () => act()), undefined);
 }
 
 let ticks = 0;
@@ -194,7 +208,7 @@ function closePanel() {
 }
 view.on('close', () => closePanel());
 view.on('top', async () => {
-  try { emit('top', await core.callbacks.trigger('sb-leveling:top')); } catch { emit('top', []); }
+  try { emit('top', await core.callbacks.trigger('sb-leveling:fame')); } catch { emit('top', { rows: [], me: null, failed: true }); }
 });
 
 // Back to character select: nothing of this character stays on screen.
@@ -204,6 +218,7 @@ core.on('characters', () => {
   closePanel();
   emit('reset');
   lastRot = lastPos = null;
+  lastCovered = false;
 });
 
 Exports.register('leveling', {

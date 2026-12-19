@@ -178,6 +178,58 @@ describe('who counts as playing', () => {
   });
 });
 
+describe('who counts as playing: the finer points', () => {
+  const cfg = { awayAfterMinutes: 3, proofMinutes: 15, lookSeconds: 4, moveMetres: 3 };
+  const quiet = { look: 0, move: 0, talk: 0, acts: 0, keys: 0 };
+
+  it('adds up two reports from the same minute instead of keeping only the last', () => {
+    let t = 0;
+    const a = createActivity(cfg, () => t);
+    a.start(1);
+    t += 16 * 60_000; // proof long gone, so only this minute's own signals can pay for it
+    a.minute(1, null);
+    t += 30_000;
+    a.pulse(1, { ...quiet, acts: 1 }); // sent early, on the way back
+    t += 30_000;
+    a.pulse(1, { ...quiet, look: 2 }); // the regular report, which used to overwrite it
+    assert.equal(a.minute(1, null).counted, true);
+  });
+
+  it('stops counting an open mic that talks without a breath while nothing else happens', () => {
+    let t = 0;
+    const a = createActivity(cfg, () => t);
+    a.start(1);
+    let paid = 0;
+    for (let i = 0; i < 60; i++) {
+      t += 60_000;
+      a.pulse(1, { ...quiet, talk: 60 });
+      if (a.minute(1, { x: 0, y: 0, z: 0 }).counted) paid++;
+    }
+    assert.ok(paid >= 15 && paid <= 17, `pays for about proofMinutes, then stops (${paid})`);
+    assert.equal(a.isAway(1), true);
+    assert.equal(a.peek(1)!.why, 'open mic');
+    // Anything real and it's someone at the keyboard again, voice and all.
+    a.act(1);
+    assert.equal(a.isAway(1), false);
+    t += 60_000;
+    a.pulse(1, { ...quiet, talk: 60 });
+    assert.equal(a.minute(1, null).counted, true);
+  });
+
+  it('keeps paying a long conversation where they also do things', () => {
+    let t = 0;
+    const a = createActivity(cfg, () => t);
+    a.start(1);
+    let paid = 0;
+    for (let i = 0; i < 90; i++) {
+      t += 60_000;
+      a.pulse(1, { ...quiet, talk: i % 7 === 0 ? 30 : 60, acts: i % 10 === 0 ? 1 : 0 }); // a word in chat now and then
+      if (a.minute(1, { x: 0, y: 0, z: 0 }).counted) paid++;
+    }
+    assert.equal(paid, 90);
+  });
+});
+
 describe('sb-leveling', () => {
   it('gives time XP only for minutes someone is really playing', async () => {
     const fake = await start();
@@ -298,6 +350,82 @@ describe('sb-leveling', () => {
     void c;
     assert.equal(getLeveling()!.isAway(p), false);
     assert.equal(c.pushed('sb-leveling:state').at(-1).info.away, false);
+  });
+
+  it("puts time XP on the character in batches, but level changes at once", async () => {
+    const fake = await start({ hoursToMax: 5000 }); // level 2 is a few hundred XP away, out of this test's way
+    const c = await playable(w);
+    const p = w.sb.getPlayer(1)!;
+    const lv = getLeveling()!;
+    const stored = () => (p.data.metadata.leveling as { xp: number; minutes: number; level: number });
+    const syncs = () => c.pushed('data').length;
+    fake.at(1, 0);
+    const before = syncs();
+    await minute(4, () => fake.act(1));
+    assert.equal(lv.get(p).xp, 40, 'the live numbers are right');
+    assert.equal(stored().xp, 0, 'but the character is not rewritten every minute');
+    assert.equal(syncs(), before, 'and their whole character is not re-sent every minute');
+    await minute(1, () => fake.act(1));
+    assert.deepEqual(stored(), { level: lv.get(p).level, xp: 50, minutes: 5 }, 'every fifth minute it goes on');
+    lv.addXp(p, 25, 'A quest');
+    assert.equal(stored().xp, 75, 'other XP goes on straight away');
+  });
+
+  it("loses nothing when someone leaves between two batches", async () => {
+    const fake = await start();
+    await playable(w, 1, 'acc-1');
+    const lv = getLeveling()!;
+    fake.at(1, 0);
+    await minute(3, () => fake.act(1));
+    assert.equal(lv.get(w.sb.getPlayer(1)!).xp, 30);
+    w.host.leave(1);
+    await flush();
+    w.host.join(1, 'acc-1');
+    await flush();
+    await w.host.command(1, '/play 1');
+    await flush();
+    const p = w.sb.getPlayer(1)!;
+    assert.equal(lv.get(p).xp, 30);
+    assert.equal(lv.get(p).activeMinutes, 3);
+  });
+
+  it('shows people in play on the Hall of Fame as they are now, not as of the last save', async () => {
+    const fake = await start();
+    await playable(w);
+    const p = w.sb.getPlayer(1)!;
+    const lv = getLeveling()!;
+    fake.at(1, 0);
+    assert.equal((await lv.top(5))[0]!.xp, 0);
+    await minute(2, () => fake.act(1));
+    const top = await lv.top(5);
+    assert.equal(top[0]!.citizenId, p.citizenId);
+    assert.equal(top[0]!.xp, 20);
+  });
+
+  it('answers the Hall of Fame tab with titles and where you stand', async () => {
+    await start();
+    await playable(w);
+    const p = w.sb.getPlayer(1)!;
+    getLeveling()!.setLevel(p, 12, 'test');
+    await w.host.callClient(1, 'spellbox:cb', { id: 7, name: 'sb-leveling:fame', input: {} });
+    const reply = w.host.getPlayer(1)!.events.find((e) => e.name === 'spellbox:cbr' && e.payload.id === 7)!.payload;
+    assert.equal(reply.ok, true);
+    assert.equal(reply.result.rows[0].level, 12);
+    assert.equal(reply.result.rows[0].title, 'Novice');
+    assert.equal(reply.result.rows[0].me, true);
+    assert.equal(reply.result.me.place, 1);
+  });
+
+  it('sends its settings once, then only the numbers', async () => {
+    const fake = await start();
+    const c = await playable(w);
+    fake.at(1, 0);
+    await minute(1, () => fake.act(1));
+    const states = c.pushed('sb-leveling:state');
+    assert.ok(states.length >= 2);
+    assert.ok(states[0].settings, 'the first one carries the settings');
+    assert.equal(states.at(-1).settings, undefined);
+    assert.equal(states.at(-1).info.xp, 10);
   });
 
   it('refuses a broken config with a clear reason', async () => {

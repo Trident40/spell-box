@@ -2,5 +2,6 @@
   "spells.learned": "¡Has aprendido {spell}!",
   "spells.known": "Conoces: {spells}",
   "spells.none": "Todavía no conoces ningún hechizo. ¡A clase!",
-  "spells.help.spells": "Los hechizos que conoces"
+  "spells.help.spells": "Los hechizos que conoces",
+  "spells.forgotten": "{spell} se ha borrado de tu memoria."
 }
