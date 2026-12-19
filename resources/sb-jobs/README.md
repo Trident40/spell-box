@@ -32,5 +32,5 @@ Jobs marked `"open": true` in `jobs.json` go on the Ministry job board (`/jobs`)
 | `/applyjob <job>` | Sign up for a job on the board |
 | `/quitjob` | Hand in your notice |
 | `/boss` | Bosses: the staff page |
-| `/hire <id>`, `/promote <id> <grade>`, `/fire <id>` | Bosses. `<id>` is a session number, or a citizen id for staff who are away |
+| `/hire <id>`, `/promote <id> <grade>`, `/fire <id>` | Bosses. `<id>` is a session number. `/promote` and `/fire` also take a citizen id for staff who are away (`/hire` needs them in town) |
 | `/setjob <id> <job> <grade>`, `/setgang <id> <gang> <grade>` | `admin.jobs` |

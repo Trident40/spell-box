@@ -82,7 +82,7 @@ export interface SpellBoxPlayer {
   };
 
   /** A toast on their screen (drawn by sb-ui). Translate it first: `player.notify(player.t('my.key'))`. */
-  notify(message: string, kind?: 'info' | 'success' | 'error'): void;
+  notify(message: string, kind?: 'info' | 'success' | 'warning' | 'error'): void;
 
   /** Text in this player's language, from the locales your resource registered with `sb.i18n.register`. */
   t(key: string, vars?: TranslationVars): string;
@@ -472,7 +472,7 @@ export interface SpellBoxClientApi {
 /** What `getSpellBoxUi()` returns: the `ui` export of sb-ui. Swap sb-ui for your own and keep this shape. */
 export interface SpellBoxUiApi {
   /** Shows a toast. Text is shown as given: translate it first. */
-  notify(message: string, kind?: 'info' | 'success' | 'error'): void;
+  notify(message: string, kind?: 'info' | 'success' | 'warning' | 'error'): void;
   /** Shows a menu and resolves with the picked item's value, or null if closed. */
   menu(title: string, items: MenuItem[], subtitle?: string): Promise<string | null>;
   /** Asks for a line of text; null if cancelled. */
@@ -602,6 +602,14 @@ export interface SpellBoxJobsApi {
   /** A boss moves an employee to another grade below their own. */
   setGrade(boss: SpellBoxPlayer, target: SpellBoxPlayer, grade: number): Result;
   fire(boss: SpellBoxPlayer, target: SpellBoxPlayer): Result;
+  /** True for the top grade of their job (and any grade marked isBoss): they get the staff page. */
+  isBoss(player: SpellBoxPlayer): boolean;
+  /** Opens the jobs page on their screen ('job', 'board' or 'staff'). */
+  open(player: SpellBoxPlayer, tab?: string): Promise<void>;
+  /** A boss promotes, demotes or fires someone by citizen id, in town or away (queued until they next play). */
+  manage(boss: SpellBoxPlayer, citizenId: string, action: { fire: true } | { grade: number }): Promise<Result & { queued?: boolean }>;
+  /** Milliseconds until the next round of wages. */
+  nextPayday(): number;
 }
 
 /* =====================================================================================
@@ -618,7 +626,17 @@ export interface SpellBoxGringottsApi {
   transfer(player: SpellBoxPlayer, toCitizenId: string, amount: number, note?: string): Promise<BankResult>;
   /** The goblins' cut on a transfer of this size. */
   fee(amount: number): number;
+  /** What a transfer would cost and who it would reach, without moving anything. */
+  quote(player: SpellBoxPlayer, toCitizenId: string, amount: number): Promise<GringottsQuote>;
+  /** The latest vault lines, newest first (at most 50). */
+  statement(player: SpellBoxPlayer, limit?: number): Promise<GringottsStatementLine[]>;
+  /** Opens the counter on the player's screen ('counter', 'send' or 'statement'). */
+  open(player: SpellBoxPlayer, tab?: string): Promise<void>;
 }
+
+/** One line of a vault statement. Amounts in Knuts. */
+export interface GringottsStatementLine { at: string; delta: number; balance: number; reason: string }
+export type GringottsQuote = { ok: true; to: string; name: string; amount: number; fee: number; total: number; after: number } | { ok: false; reason: string };
 
 /* =====================================================================================
  * sb-leveling (server)

@@ -201,7 +201,7 @@ export class Player implements SpellBoxPlayer {
     this.#ctx.bus.emit('player:appearanceChanged', this, structuredClone(clean));
   }
 
-  notify(message: string, kind: 'info' | 'success' | 'error' = 'info'): void {
+  notify(message: string, kind: 'info' | 'success' | 'warning' | 'error' = 'info'): void {
     this.push('notify', { message, kind });
   }
 
