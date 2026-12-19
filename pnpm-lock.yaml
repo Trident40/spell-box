@@ -209,6 +209,9 @@ importers:
       '@hogwartsmp/types':
         specifier: 1.18.2
         version: 1.18.2
+      '@spellbox/ui-kit':
+        specifier: workspace:*
+        version: link:../../packages/ui-kit
       '@types/node':
         specifier: 22.20.8
         version: 22.20.8
@@ -250,6 +253,9 @@ importers:
       '@hogwartsmp/types':
         specifier: 1.18.2
         version: 1.18.2
+      '@spellbox/ui-kit':
+        specifier: workspace:*
+        version: link:../../packages/ui-kit
       '@types/node':
         specifier: 22.20.8
         version: 22.20.8
