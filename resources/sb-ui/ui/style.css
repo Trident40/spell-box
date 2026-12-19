@@ -3,9 +3,26 @@
 
 :root { --hud-scale: 1; --hp-a: #ff6a5c; --hp-b: #b0182c; --st-a: #e9f3c9; --st-b: #8bb35a; }
 
+/* Nothing has happened for a while (config/hud.json "fadeWhenIdle"): the meters and the card fade
+   back slowly, and come straight back the moment anything changes. Listed before the rules below so
+   that the pause menu, a covering screen and so on still win. */
+#hud .idcard, #hud .strip, #hud .tracks { transition: opacity .35s var(--ease); }
+body.idle #vitals { opacity: .38; transition-duration: 1.6s; }
+body.idle #hud .idcard { opacity: .55; transition-duration: 1.6s; }
+body.idle #hud .strip { opacity: .7; transition-duration: 1.6s; }
+
+/* Down and out: only health and the words matter. The card steps back, breath and riding bars go. */
+body.downed #hud { opacity: .4; }
+body.downed .vital.st, body.downed .vital.boost, body.downed .vital.mount { opacity: 0; transform: translateY(6px); }
+
+/* A menu is open on the right, where the card is: the card slides out of its way.
+   A text box is up in the middle: everything else dims behind it. */
+body.asking-menu #hud { opacity: 0; translate: 40px 0; visibility: hidden; }
+body.asking-dialog #hud, body.asking-dialog #vitals { opacity: .25; }
+
 /* The game's pause menu (Field Guide) is up: fade the HUD out of its way. Menus and text boxes
    that are waiting on an answer stay. */
-#hud, #vitals, #toasts, #progress, #vignette, #wounded { transition: opacity .25s var(--ease), visibility .25s; }
+#hud, #vitals, #toasts, #progress, #vignette, #wounded { transition: opacity .25s var(--ease), visibility .25s, translate .35s var(--ease); }
 body.paused #hud, body.paused #vitals, body.paused #toasts, body.paused #progress, body.paused #vignette, body.paused #wounded { opacity: 0; visibility: hidden; }
 /* Another resource's screen is open (the satchel, a shop): the HUD steps aside, toasts stay. */
 body.covered #hud, body.covered #vitals, body.covered #vignette, body.covered #wounded { opacity: 0; visibility: hidden; }
@@ -19,7 +36,7 @@ body.covered #hud, body.covered #vitals, body.covered #vignette, body.covered #w
 #hud {
   position: fixed; top: 22px; right: 24px; z-index: 3; width: 380px;
   zoom: var(--hud-scale); display: grid; gap: 8px; justify-items: stretch;
-  animation: hud-in .7s var(--ease) both;
+  animation: hud-in .7s var(--ease) backwards; /* backwards, not both: a held end frame would override every fade below */
 }
 @keyframes hud-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
 
@@ -31,6 +48,7 @@ body.covered #hud, body.covered #vitals, body.covered #vignette, body.covered #w
   white-space: nowrap;
 }
 #hud .chip .ico { width: 16px; height: 16px; color: var(--gold); flex: none; }
+#hud .chip .cico { display: flex; flex: none; width: 16px; height: 16px; }
 #hud .chip small { font-family: var(--body); font-style: italic; text-transform: none; letter-spacing: 0; font-size: 14px; color: var(--text-dim); }
 #hud .chip.clock b { font-weight: 400; font-variant-numeric: lining-nums tabular-nums; letter-spacing: .08em; font-size: 13px; }
 #hud .chip.clock.night .ico { color: #b9c8ff; filter: drop-shadow(0 0 4px rgba(150,170,255,.6)); }
@@ -41,10 +59,11 @@ body.covered #hud, body.covered #vitals, body.covered #vignette, body.covered #w
   position: relative; overflow: hidden; padding: 16px 18px 14px 20px; border-radius: 4px;
   background:
     radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--house) 30%, transparent), transparent 60%),
-    linear-gradient(180deg, rgba(20,22,44,.86), rgba(8,9,20,.92));
+    linear-gradient(180deg, rgba(20,22,44,.9), rgba(8,9,20,.95));
   border: 1px solid rgba(212,175,55,.32);
   box-shadow: 0 18px 44px rgba(0,0,0,.5), 0 0 0 1px rgba(0,0,0,.4), var(--sheen);
-  backdrop-filter: blur(8px);
+  /* No backdrop blur: behind it is the game, which changes every frame, so the blur would be redone
+     every frame too. A deeper glass reads just as well. */
 }
 #hud .idcard::before { /* house ribbon down the left edge */
   content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px;
@@ -59,7 +78,8 @@ body.covered #hud, body.covered #vitals, body.covered #vignette, body.covered #w
 }
 #hud .plate { display: flex; align-items: center; gap: 14px; }
 #hud .crestwrap { position: relative; flex: none; width: 70px; height: 74px; display: grid; place-items: center; }
-#hud .crestwrap::before { content: ''; position: absolute; inset: -8px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--house) 55%, transparent), transparent 70%); filter: blur(4px); animation: breathe 5s ease-in-out infinite; }
+#hud .crestwrap::before { content: ''; position: absolute; inset: -10px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--house) 50%, transparent), transparent 68%); animation: breathe 5s ease-in-out infinite; will-change: transform, opacity; }
+body.idle #hud .crestwrap::before, body.paused #hud .crestwrap::before, body.covered #hud .crestwrap::before { animation-play-state: paused; }
 #hud .crestwrap svg { position: relative; width: 46px; filter: drop-shadow(0 4px 8px rgba(0,0,0,.6)); }
 #hud .crestwrap .crestimg { position: relative; width: 86px; height: 86px; margin: -6px -8px; object-fit: contain; filter: drop-shadow(0 4px 10px rgba(0,0,0,.65)); }
 @keyframes breathe { 50% { opacity: .55; transform: scale(.92); } }
@@ -81,26 +101,26 @@ body.covered #hud, body.covered #vitals, body.covered #vignette, body.covered #w
 #hud .coin.knut i { width: 18px; height: 18px; justify-self: center; background: radial-gradient(circle at 35% 30%, #f7d2b0, #c27b45 45%, #874a22 80%, #5a2e12); box-shadow: inset 0 -1px 2px rgba(0,0,0,.4); }
 #hud .coin b { font-family: var(--display); font-weight: 600; font-size: 15px; line-height: 1; color: var(--text); font-variant-numeric: lining-nums tabular-nums; }
 #hud .coin small { font-style: italic; color: var(--text-dim); font-size: 13px; line-height: 1.1; }
-#hud .purse.gain .coin { animation: glint .9s var(--ease); }
-#hud .purse.spend .coin { animation: dull .9s var(--ease); }
-@keyframes glint { 30% { border-color: rgba(244,220,138,.6); background: rgba(212,175,55,.16); box-shadow: 0 0 16px rgba(212,175,55,.35); } }
-@keyframes dull { 30% { border-color: rgba(224,103,90,.45); background: rgba(224,103,90,.1); } }
-#hud .delta { position: absolute; right: 2px; top: -6px; font-family: var(--display); font-size: 14px; font-weight: 600; letter-spacing: .06em; pointer-events: none; text-shadow: 0 2px 8px rgba(0,0,0,.8); animation: float-off 2.2s var(--ease) forwards; }
+#hud .delta { position: absolute; right: 0; top: -4px; padding: 1px 8px; border-radius: 10px; background: rgba(6,7,16,.75); font-family: var(--display); font-size: 14px; font-weight: 600; letter-spacing: .06em; pointer-events: none; text-shadow: 0 2px 8px rgba(0,0,0,.8); animation: float-off 2.2s var(--ease) forwards; }
 #hud .delta.up { color: #ffe9a3; }
 #hud .delta.down { color: #ff9d8f; }
 @keyframes float-off { 0% { opacity: 0; transform: translateY(8px); } 15% { opacity: 1; transform: none; } 70% { opacity: 1; } 100% { opacity: 0; transform: translateY(-22px); } }
 #hud .vault { display: flex; justify-content: space-between; align-items: baseline; margin-top: 9px; color: var(--text-dim); font-style: italic; font-size: 15px; }
 #hud .vault b { font-family: var(--display); font-style: normal; font-weight: 400; color: var(--gold-hi); font-size: 13.5px; letter-spacing: .06em; font-variant-numeric: lining-nums tabular-nums; }
-#hud .bump { animation: bump .5s var(--ease); }
 
 /* what's on: the current lesson, a shift, a countdown */
 #hud .tracks { display: grid; gap: 6px; }
 #hud .track {
   position: relative; display: flex; gap: 12px; padding: 10px 14px 12px 12px; border-radius: 3px;
-  background: linear-gradient(90deg, rgba(8,9,20,.88), rgba(14,15,31,.74)); border: 1px solid rgba(212,175,55,.18);
-  box-shadow: 0 10px 28px rgba(0,0,0,.4); backdrop-filter: blur(6px); animation: track-in .45s var(--ease) both;
+  background: linear-gradient(90deg, rgba(8,9,20,.92), rgba(14,15,31,.84)); border: 1px solid rgba(212,175,55,.18);
+  box-shadow: 0 10px 28px rgba(0,0,0,.4); animation: track-in .45s var(--ease) both;
 }
 @keyframes track-in { from { opacity: 0; transform: translateY(-6px); } }
+#hud .track.leaving { animation: track-out .3s var(--ease) forwards; }
+@keyframes track-out { to { opacity: 0; transform: translateX(16px); } }
+#hud .track.ending { border-color: rgba(240,160,112,.4); }
+#hud .track.ending .when { color: #f0b080; }
+#hud .track.ending .tbar i { background: linear-gradient(90deg, #a0522d, #f0b080); box-shadow: 0 0 6px rgba(240,160,112,.6); }
 #hud .tico { flex: none; width: 30px; height: 30px; padding: 6px; border-radius: 50%; color: var(--gold-hi); border: 1px solid rgba(212,175,55,.45); background: radial-gradient(circle, rgba(212,175,55,.14), transparent 70%); }
 #hud .track.soon .tico { animation: ring 2.4s ease-in-out infinite; }
 @keyframes ring { 0%, 70%, 100% { transform: none; } 75% { transform: rotate(-12deg); } 85% { transform: rotate(10deg); } 95% { transform: rotate(-4deg); } }
@@ -118,8 +138,11 @@ body.covered #hud, body.covered #vitals, body.covered #vignette, body.covered #w
 
 #vitals {
   position: fixed; left: 30px; bottom: 30px; z-index: 3; width: 360px; zoom: var(--hud-scale);
-  display: grid; gap: 9px; animation: vitals-in .7s .1s var(--ease) both;
+  display: grid; gap: 9px; animation: vitals-in .7s .1s var(--ease) backwards;
 }
+/* A soft shade behind the meters, so they read over snow and sunlit stone as well as at night. */
+#vitals::before { content: ''; position: absolute; inset: -26px -60px -18px; z-index: -1; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(4,5,12,.3), rgba(4,5,12,.12) 60%, transparent); }
 @keyframes vitals-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
 
 .vital { display: flex; align-items: center; gap: 12px; transition: opacity .6s var(--ease), transform .6s var(--ease); }
@@ -142,9 +165,9 @@ body.covered #hud, body.covered #vitals, body.covered #vignette, body.covered #w
 .vital .cap { position: absolute; top: 50%; width: 8px; height: 8px; background: linear-gradient(135deg, var(--gold-hi), var(--gold-lo)); transform: translateY(-50%) rotate(45deg); box-shadow: 0 0 6px rgba(212,175,55,.6); }
 .vital .cap.l { left: -5px; } .vital .cap.r { right: -5px; }
 .vital .num { flex: none; min-width: 68px; font-family: var(--display); font-weight: 600; font-size: 15px; color: #fff3dd; text-shadow: 0 2px 6px rgba(0,0,0,.8); font-variant-numeric: lining-nums tabular-nums; }
-.vital .num small { font-weight: 400; font-size: 12px; color: var(--text-dim); }
+.vital .num small { font-weight: 400; font-size: 12px; color: rgba(243,234,214,.72); }
 .vital .vlabel { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; }
-.vital .vlabel span { font-family: var(--display); font-size: 10.5px; letter-spacing: .2em; text-transform: uppercase; color: var(--text-dim); text-shadow: 0 1px 4px #000; }
+.vital .vlabel span { font-family: var(--display); font-size: 10.5px; letter-spacing: .2em; text-transform: uppercase; color: rgba(243,234,214,.8); text-shadow: 0 1px 3px #000, 0 0 8px rgba(0,0,0,.8); }
 .vital .vlabel .num { min-width: 0; font-size: 12px; font-weight: 400; color: var(--text); }
 
 /* health: heart's blood */
@@ -152,12 +175,13 @@ body.covered #hud, body.covered #vitals, body.covered #vignette, body.covered #w
 .vital.hp .bar { height: 14px; }
 .vital.hp .fill { background: linear-gradient(90deg, var(--hp-b), #d8323d 55%, var(--hp-a)); box-shadow: 0 0 14px rgba(255,80,70,.45); }
 .vital.hp.hit .vico { animation: thump .45s var(--ease); }
-.vital.hp.heal .fill { box-shadow: 0 0 22px rgba(150,255,170,.75); filter: brightness(1.25); }
+.vital.hp.heal .fill { box-shadow: 0 0 22px rgba(150,255,170,.75); }
 .vital.hp.low .vico { animation: heartbeat 1s ease-in-out infinite; }
 .vital.hp.low .fill { animation: low-flicker 1s ease-in-out infinite; }
 @keyframes thump { 30% { transform: scale(1.18); box-shadow: 0 0 0 3px rgba(0,0,0,.35), 0 0 22px rgba(255,90,80,.9); } }
 @keyframes heartbeat { 0%, 40%, 100% { transform: scale(1); } 15% { transform: scale(1.15); } 30% { transform: scale(1.06); } }
-@keyframes low-flicker { 50% { filter: brightness(1.45); } }
+/* opacity only: a filter here would repaint the bar every frame for as long as health stays low */
+@keyframes low-flicker { 50% { opacity: .62; } }
 
 /* breath (stamina) */
 .vital.st .vico { width: 28px; height: 28px; padding: 6px; margin-left: 3px; margin-right: 3px; color: #d8ecb0; border-color: rgba(190,220,140,.45); }
@@ -193,16 +217,40 @@ body.covered #hud, body.covered #vitals, body.covered #vignette, body.covered #w
    Low health and down
    ========================================================================================= */
 
-#vignette { position: fixed; inset: 0; z-index: 2; pointer-events: none; opacity: 0; transition: opacity 1s var(--ease);
+#vignette { position: fixed; inset: 0; z-index: 2; pointer-events: none; opacity: 0; transition: opacity 1s var(--ease); will-change: opacity;
   background: radial-gradient(ellipse at center, transparent 55%, rgba(120,0,10,.38) 85%, rgba(60,0,6,.7)); }
 body.low #vignette { opacity: 1; animation: vignette-beat 1s ease-in-out infinite; }
 body.downed #vignette { opacity: 1; animation: none; background: radial-gradient(ellipse at center, rgba(20,0,4,.25) 30%, rgba(60,0,8,.75) 80%, rgba(10,0,2,.9)); }
 @keyframes vignette-beat { 0%, 40%, 100% { opacity: .75; } 15% { opacity: 1; } }
 
-#wounded { position: fixed; left: 50%; top: 38%; z-index: 4; transform: translate(-50%, -50%); zoom: var(--hud-scale); width: 520px; text-align: center; pointer-events: none; animation: wounded-in 1.2s var(--ease) both; }
+#wounded { position: fixed; left: 50%; top: 38%; z-index: 4; transform: translate(-50%, -50%); zoom: var(--hud-scale); width: 520px; text-align: center; pointer-events: none; animation: wounded-in 1.2s var(--ease) backwards; }
 #wounded .wtitle { font-family: var(--display); font-size: 34px; font-weight: 600; letter-spacing: .24em; text-transform: uppercase; color: #ffd8cf; text-shadow: 0 0 24px rgba(200,20,30,.8), 0 4px 12px #000; }
 #wounded .ornament { margin: 10px 60px; color: #e0675a; }
 #wounded .ornament::before { background: linear-gradient(90deg, transparent, #e0675a); }
 #wounded .ornament::after { background: linear-gradient(270deg, transparent, #e0675a); }
 #wounded .wsub { font-style: italic; font-size: 21px; color: #f3ead6; text-shadow: 0 2px 8px #000; }
 @keyframes wounded-in { from { opacity: 0; letter-spacing: .5em; filter: blur(6px); } to { opacity: 1; filter: none; } }
+#wounded .wtitle { animation: wounded-breathe 3.2s 1.2s ease-in-out infinite; }
+@keyframes wounded-breathe { 50% { opacity: .72; } }
+#wounded.leaving { animation: wounded-out .6s var(--ease) forwards; }
+@keyframes wounded-out { to { opacity: 0; transform: translate(-50%, -60%); } }
+
+/* =========================================================================================
+   Toasts and the progress bar (on top of the ui-kit theme)
+   ========================================================================================= */
+
+/* The same message again while it's up: counted on the one toast. */
+.toast .tcount { position: relative; flex: none; margin-left: auto; padding: 1px 8px; border-radius: 10px; font-family: var(--display); font-size: 12px; letter-spacing: .06em; color: #1a1206; background: linear-gradient(180deg, var(--gold-hi), var(--gold)); box-shadow: 0 0 10px rgba(212,175,55,.45); }
+
+/* Sits above the meters, and moves up with them when they grow (riding). Fills by transform. */
+#progress { bottom: max(13%, calc(var(--vitals-clear, 0px) + 34px)); transition: bottom .35s var(--ease), opacity .25s var(--ease), visibility .25s; }
+#progress .bar { overflow: visible; }
+#progress .fill { position: absolute; inset: 0; width: auto; transform-origin: left; transform: scaleX(0); }
+#progress .rail { position: absolute; inset: 0; pointer-events: none; transform: translateX(-100%); }
+#progress .rail .spark { right: -6px; }
+#progress.done .fill { box-shadow: 0 0 20px rgba(244,220,138,.9); }
+#progress.done { animation: progress-out .26s var(--ease) forwards; }
+#progress.cancelled .fill { background: linear-gradient(90deg, #7a2a22, #e0675a); box-shadow: 0 0 14px rgba(224,103,90,.6); }
+#progress.cancelled .spark { opacity: 0; }
+#progress.cancelled { animation: progress-out .42s .12s var(--ease) forwards; }
+@keyframes progress-out { to { opacity: 0; transform: translate(-50%, 6px); } }

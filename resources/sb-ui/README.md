@@ -17,7 +17,15 @@ The UI you see while playing: the HUD, the notifications, the side menu, the tex
 - Broom boost while you're on a broom, and your mount's health while you're riding one.
 - A little Spell-Box mark, or your server's name.
 
-When you go down, the screen darkens and "Gravely wounded" comes up until you're back on your feet. Everything fades out while the game's pause menu is open, and the HUD steps aside while another resource's screen is up (the satchel, a shop): any view that claims the screen through `createManagedView` counts.
+When you go down, the screen darkens and "Gravely wounded" comes up until you're back on your feet; the card steps back and only your health stays. Everything fades out while the game's pause menu is open, and the HUD steps aside while another resource's screen is up (the satchel, a shop): any view that claims the screen through `createManagedView` counts. A side menu slides the card out of its way, and a text box dims the HUD behind it. Breath tucks itself away while you ride.
+
+When nothing is happening (full health, full breath, not riding, nothing new in your purse or on the tracker) the meters and the card fade back after a while (`fadeWhenIdle`), and come straight back the moment anything changes.
+
+The progress bar sits above the meters and moves up with them while you ride, so the two never overlap. The same message arriving again while its toast is still up is counted on that toast (×3) instead of stacking copies.
+
+### Keeping it light
+
+The game is read ten times a second only while something is moving (sprinting, catching your breath, riding, just hit); otherwise five times a second, and less while the pause menu is up. Breath is worked out from the real time between reads, so it drains and refills at the same speed whatever the frame rate. Nothing is sent to the page unless it changed, and the page updates what's already drawn instead of rebuilding it: a purse change counts the coins up without touching the crest. Every animation moves only transform and opacity, and there's no background blur behind the card (the game behind it changes every frame, so a blur would be redrawn every frame). If the page ever has to be rebuilt, it gets the meters, settings and tracker straight back.
 
 ## Config
 
@@ -36,7 +44,8 @@ When you go down, the screen darkens and "Gravely wounded" comes up until you're
   "scale": 1,
   "vitals": "bottom-centre",
   "crests": "crests/{house}.webp",
-  "hideGameHud": []
+  "hideGameHud": [],
+  "fadeWhenIdle": 12
 }
 ```
 
@@ -46,10 +55,11 @@ When you go down, the screen darkens and "Gravely wounded" comes up until you're
 | `stamina.enabled` | `false` drops the breath meter and leaves sprinting to the game. |
 | `stamina.windedBelow` | After running out, the percentage you need back before you can sprint again. |
 | `brand.text` | Put your server's name here. Empty shows Spell-Box. |
-| `scale` | Bigger or smaller than the default, 0.6 to 1.6. The HUD already scales with screen height. |
+| `scale` | Bigger or smaller than the default, 0.6 to 1.6. The HUD already scales with screen height (and with width on narrow screens). |
 | `vitals` | `"bottom-centre"` (default) or `"bottom-left"`. The game's minimap sits bottom left. |
 | `crests` | Where the house crest pictures come from. The default is the crests that ship in `dist/ui/crests/` (the same art character select uses). Swap in your own files there, or point it at an address; `{house}` becomes Gryffindor, Hufflepuff, Ravenclaw or Slytherin (`{house_lower}` for lowercase). If a picture doesn't load (or it's `""`), a drawn shield shows instead. |
 | `hideGameHud` | The game's own HUD groups to hide while playing. The names are written to the client console when a character loads. |
+| `fadeWhenIdle` | Seconds of calm before the meters and the card fade back (0 to 600). `0` keeps them at full strength. |
 
 ## Putting things on the tracker
 

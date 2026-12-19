@@ -47,6 +47,11 @@ export interface HudConfig {
   crests: string;
   /** The game's own HUD groups to hide while playing (names from Hud.groups(), logged in the client console). */
   hideGameHud: string[];
+  /**
+   * Seconds of nothing happening (full health, full breath, purse untouched) before the meters and
+   * the name card fade back to let the game breathe. Anything that changes brings them straight back. 0: never.
+   */
+  fadeWhenIdle: number;
 }
 
 export const DEFAULTS: HudConfig = {
@@ -62,6 +67,7 @@ export const DEFAULTS: HudConfig = {
   vitals: 'bottom-centre',
   crests: 'crests/{house}.webp',
   hideGameHud: [],
+  fadeWhenIdle: 12,
 };
 
 type Issue = { path: string[]; message: string };
@@ -94,6 +100,7 @@ export const hudSchema: ConfigSchema<HudConfig> = {
     num(['scale'], c.scale, 0.6, 1.6);
     if (typeof c.crests !== 'string' || (c.crests !== '' && !c.crests.includes('{house'))) issues.push({ path: ['crests'], message: 'should be "" or an address with {house} in it' });
     if (c.vitals !== 'bottom-left' && c.vitals !== 'bottom-centre') issues.push({ path: ['vitals'], message: 'should be "bottom-left" or "bottom-centre"' });
+    num(['fadeWhenIdle'], c.fadeWhenIdle, 0, 600);
     if (!Array.isArray(c.hideGameHud) || c.hideGameHud.some((g) => typeof g !== 'string')) issues.push({ path: ['hideGameHud'], message: 'should be a list of HUD group names' });
     if (issues.length) return { success: false, error: { issues } };
     return { success: true, data: c };
