@@ -176,7 +176,10 @@ export function createClasses(deps: {
   };
 
   /** The session this student should be at right now, if any. */
-  const sessionFor = (p: SpellBoxPlayer) => [...sessions.values()].find((s) => belongs(s, p));
+  const sessionFor = (p: SpellBoxPlayer) => {
+    for (const s of sessions.values()) if (belongs(s, p)) return s;
+    return undefined;
+  };
 
   /** The next lesson this student hasn't studied or passed in a subject (within their year). */
   const nextLesson = (p: SpellBoxPlayer, subject: string) => {
@@ -205,6 +208,7 @@ export function createClasses(deps: {
     p.notify(late
       ? (s.kind === 'live' ? tr(p, 'class.lateLive', { subject: subj(p, s.subject), teacher: teacherOf(p, s) }) : tr(p, 'class.late', { subject: subj(p, s.subject) }))
       : (topic ? tr(p, 'class.seatedTopic', { subject: subj(p, s.subject), topic }) : tr(p, 'class.seated', { subject: subj(p, s.subject) })), late ? 'error' : 'info');
+    hudLine(p, day.at(at)); // "head to..." becomes "in your seat"
     return true;
   };
 
@@ -214,7 +218,10 @@ export function createClasses(deps: {
     if (s.kind === 'live') refreshHud(s);
   };
   /** A professor's class started or ended: the students it's for see it on their HUD. */
-  const refreshHud = (s: ClassSession) => { for (const p of students()) if (belongs(s, p)) hudLine(p, day.at(time())); };
+  const refreshHud = (s: ClassSession) => {
+    const slot = day.at(time());
+    for (const p of students()) if (belongs(s, p)) hudLine(p, slot);
+  };
 
   /** Dismisses a class: credit for everyone who stayed, then theory studied and practice offered. */
   const finish = (s: ClassSession, pass: boolean) => {
@@ -353,26 +360,45 @@ export function createClasses(deps: {
   let tableUp: boolean | null = null;
   const outOfBed = new Set<string>();
   const curfewFined = new Set<string>();
+  /** Students let out of a night class: time to walk back before they count as out of bed. */
+  const walkingHome = new Map<string, number>();
 
   /** Names the class for a route and a toast: "Charms", or "Charms with Professor Fig". */
   const why = (p: SpellBoxPlayer, s: ClassSession) => (s.kind === 'live' ? tr(p, 'class.withTeacher', { subject: subj(p, s.subject), teacher: teacherOf(p, s) }) : subj(p, s.subject));
 
   /* ---- the HUD: what's on for each student, and the castle clock for everyone ---- */
 
-  /** The HUD line for a student this slot: their lesson, lunch, a free period or curfew. */
+  /** "Next: Potions at 10:15" (castle time) for a student between lessons, or null when nothing is coming. */
+  const nextUp = (p: SpellBoxPlayer) => {
+    const n = nextClass(p);
+    if (!n || n.now) return null;
+    return tr(p, 'hud.nextUp', { subject: n.label, time: clockText(day.at(n.start).gameMinute) });
+  };
+
+  /**
+   * The HUD line for a student this slot: their lesson, lunch, a free period or curfew. In a lesson
+   * it says where to go until they're seated, then what's being taught; between lessons it says
+   * what's next, so the card always answers "where should I be?".
+   */
   const hudLine = (p: SpellBoxPlayer, slot: Slot) => {
     if (!config.day.enabled) return;
     const at = time();
     const s = sessionFor(p);
     const left = (end: number) => Math.max(0, end - at);
     if (s) {
-      p.push('hud:track', { key: 'sb-school:day', title: subj(p, s.subject), detail: `${cap(room(p, s.subject))}${s.kind === 'live' ? ` · ${teacherOf(p, s)}` : ''}`, icon: 'book', startsInMs: Math.max(0, s.lessonStart - at), ...(s.endsAt !== undefined ? { endsInMs: left(s.endsAt) } : {}) });
+      const seated = s.seats.get(p.citizenId);
+      const teacher = s.kind === 'live' ? ` · ${teacherOf(p, s)}` : '';
+      const detail = seated
+        ? tr(p, 'hud.inSeat', { lesson: lessonName(p, s.subject, seated.lesson) ?? cap(room(p, s.subject)) })
+        : tr(p, 'hud.goTo', { place: cap(room(p, s.subject)) });
+      p.push('hud:track', { key: 'sb-school:day', title: subj(p, s.subject), detail: `${detail}${teacher}`, icon: seated ? 'book' : 'pin', startsInMs: Math.max(0, s.lessonStart - at), ...(s.endsAt !== undefined ? { endsInMs: left(s.endsAt) } : {}) });
       return;
     }
+    const next = slot.kind === 'class' || slot.kind === 'free' ? nextUp(p) : null;
     const line = {
-      class: { title: tr(p, 'hud.free'), detail: tr(p, 'hud.freeDetail'), icon: 'bell' },
+      class: { title: tr(p, 'hud.free'), detail: next ?? tr(p, 'hud.freeDetail'), icon: 'bell' },
       lunch: { title: tr(p, 'hud.lunch'), detail: cap(room(p, 'great_hall')), icon: 'goblet' },
-      free: { title: tr(p, 'hud.freeTime'), detail: tr(p, 'hud.freeTimeDetail'), icon: 'star' },
+      free: { title: tr(p, 'hud.freeTime'), detail: next ?? tr(p, 'hud.freeTimeDetail'), icon: 'star' },
       curfew: { title: tr(p, 'hud.curfew'), detail: tr(p, 'hud.curfewDetail'), icon: 'moon' },
     }[slot.kind];
     p.push('hud:track', { key: 'sb-school:day', ...line, endsInMs: left(slot.end) });
@@ -392,6 +418,7 @@ export function createClasses(deps: {
     // A new slot: whatever was on is over.
     for (const s of [...sessions.values()]) if (s.kind === 'auto') finish(s, false);
     outOfBed.clear();
+    walkingHome.clear();
     if (slot.kind !== 'curfew') curfewFined.clear();
 
     if (slot.kind === 'class' && config.day.autoLessons) {
@@ -441,6 +468,28 @@ export function createClasses(deps: {
     } catch (e) { log.warn(`couldn't set the game clock: ${(e as Error).message}`); }
   };
 
+  /**
+   * A self-run class that ends before the bell. Its students see the new state on their HUD, and
+   * after the night class they get a few minutes (the curfew grace) to walk back to bed, with the
+   * route home, rather than being out of bed the moment the professor stops talking.
+   */
+  const dismissEarly = (s: ClassSession, slot: Slot, at: number) => {
+    const theirs = students().filter((p) => belongs(s, p));
+    finish(s, false);
+    const night = config.day.enabled && slot.kind === 'curfew' && s.year !== undefined;
+    for (const p of theirs) {
+      if (night) {
+        const common = commonRoomOf(p.data.school.house);
+        walkingHome.set(p.citizenId, at + Math.max(1, config.curfew.graceMinutes) * 60_000);
+        if (places.known(common)) {
+          p.notify(`🌙 ${tr(p, 'curfew.afterNightClass', { place: room(p, common) })}`, 'info');
+          guide.auto(p, common, tr(p, 'hud.curfew'));
+        }
+      }
+      hudLine(p, slot);
+    }
+  };
+
   const tick = () => {
     const at = time();
     const slot = day.at(at);
@@ -451,29 +500,31 @@ export function createClasses(deps: {
       syncWorld(slot, first);
     } else if (config.day.enabled) syncWorld(slot, false);
 
-    // Self-run classes that have run their time (a weekly-only setup can still have them).
-    for (const s of [...sessions.values()]) if (s.endsAt !== undefined && at >= s.endsAt) finish(s, false);
+    // Self-run classes that have run their time (the night class, or a weekly-only setup).
+    for (const s of sessions.values()) if (s.endsAt !== undefined && at >= s.endsAt) dismissEarly(s, slot, at);
 
+    const curfewOn = config.day.enabled && slot.kind === 'curfew' && at >= slot.start + config.curfew.graceMinutes * 60_000;
     for (const p of students()) {
+      const r = routes.get(p.citizenId);
+      const s = sessionFor(p);
+      // Nowhere to be and nobody checking: no need to ask the game where they are.
+      if (!r && !s && !curfewOn) continue;
       const pos = where(p);
       // Arrived where the route was going.
-      const r = routes.get(p.citizenId);
       if (r && places.inside(r.place, pos)) {
         guide.clear(p);
         p.notify(tr(p, 'guide.arrived', { place: room(p, r.place) }), 'success');
       }
-      const s = sessionFor(p);
       if (s) {
         const seated = s.seats.get(p.citizenId);
-        const inside = places.inside(s.subject, pos);
-        if (!seated && inside) seat(s, p);
-        else if (seated && at >= s.lessonStart) { seated.total++; if (inside || !places.known(s.subject)) seated.inside++; }
+        if (!seated) { if (places.inside(s.subject, pos)) seat(s, p); }
+        else if (at >= s.lessonStart) { seated.total++; if (!places.known(s.subject) || places.inside(s.subject, pos)) seated.inside++; }
       }
       // Curfew: out of bed is anywhere but your common room (or the night class you're in).
-      if (config.day.enabled && slot.kind === 'curfew' && at >= slot.start + config.curfew.graceMinutes * 60_000) {
-        const room = commonRoomOf(p.data.school.house);
-        const excused = !!s; // on their way to (or in) the night class
-        if (places.known(room) && pos && !excused && !places.inside(room, pos)) {
+      if (curfewOn) {
+        const common = commonRoomOf(p.data.school.house);
+        const excused = !!s || (walkingHome.get(p.citizenId) ?? 0) > at; // at (or just out of) the night class
+        if (places.known(common) && pos && !excused && !places.inside(common, pos)) {
           if (!outOfBed.has(p.citizenId)) p.notify(tr(p, 'curfew.outOfBed'), 'error');
           outOfBed.add(p.citizenId);
           if (config.curfew.autoPoints > 0 && !curfewFined.has(p.citizenId)) {
@@ -481,6 +532,16 @@ export function createClasses(deps: {
             school.awardPoints(p, -config.curfew.autoPoints, tr(p, 'points.outOfBed'));
           }
         } else outOfBed.delete(p.citizenId);
+      }
+    }
+
+    // Anyone else being shown the way (a graduate sent to the library by another resource).
+    for (const [citizenId, r] of routes) {
+      const p = sb.getPlayerByCitizenId(citizenId);
+      if (!p || p.data.stage === 'student') continue;
+      if (places.inside(r.place, where(p))) {
+        guide.clear(p);
+        p.notify(tr(p, 'guide.arrived', { place: room(p, r.place) }), 'success');
       }
     }
 
@@ -505,7 +566,12 @@ export function createClasses(deps: {
 
     // The duelling table comes up for Defence lessons that teach a spell.
     if (world && config.day.duelingTable) {
-      const up = [...sessions.values()].some((s) => s.subject === 'defence' && [...s.seats.values()].some((x) => lessonOf('defence', x.lesson)?.grantsSpell));
+      let up = false;
+      for (const s of sessions.values()) {
+        if (s.subject !== 'defence') continue;
+        for (const x of s.seats.values()) if (lessonOf('defence', x.lesson)?.grantsSpell) { up = true; break; }
+        if (up) break;
+      }
       if (up !== tableUp) { tableUp = up; try { world.setDuelingTable(up); } catch { /* not in this build */ } }
     }
   };
@@ -549,8 +615,10 @@ export function createClasses(deps: {
     const out: { at: number; text: string }[] = [];
     if (!config.day.enabled) return out;
     const section = sectionOf(p);
-    for (const slot of day.upcoming(time(), 64)) {
+    const at = time();
+    for (const slot of day.upcoming(at, 64)) {
       if (out.length >= count) break;
+      const here = out.length;
       if (slot.kind === 'class') {
         const subject = day.plan(slot.classId!).get(section.key);
         const mine = subject && d.enrolled.includes(subject);
@@ -560,6 +628,8 @@ export function createClasses(deps: {
         const mine = night && night.year === d.year && d.enrolled.includes(night.subject);
         out.push({ at: slot.start, text: `${clockText(day.at(slot.start).gameMinute)} ${mine ? tr(p, 'timetable.curfewNight', { subject: subj(p, night.subject), place: room(p, night.subject) }) : tr(p, 'hud.curfew')}` });
       } else out.push({ at: slot.start, text: `${clockText(day.at(slot.start).gameMinute)} ${tr(p, slot.kind === 'lunch' ? 'hud.lunch' : 'hud.freeTime')}` });
+      // The slot that's on now stands out from the rest of the list.
+      if (out[here] && slot.start <= at) out[here]!.text = `» ${out[here]!.text}`;
     }
     return out;
   };
@@ -676,7 +746,15 @@ export function createClasses(deps: {
   sb.on('account:disconnected', (source) => {
     for (const s of [...sessions.values()]) if (s.kind === 'live' && s.teacherSource === source) finish(s, false);
   });
-  sb.on('player:unloaded', (citizenId) => { routes.delete(citizenId); pending.delete(citizenId); });
+  sb.on('player:unloaded', (citizenId) => {
+    routes.delete(citizenId);
+    pending.delete(citizenId);
+    walkingHome.delete(citizenId);
+    // Cooldowns outlive a relog on purpose; ones that have run out are just clutter.
+    const at = time();
+    if ((cooldowns.get(citizenId) ?? 0) <= at) cooldowns.delete(citizenId);
+    if ((studyCooldowns.get(citizenId) ?? 0) <= at) studyCooldowns.delete(citizenId);
+  });
 
   return api;
 }

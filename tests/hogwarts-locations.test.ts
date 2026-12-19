@@ -32,6 +32,25 @@ describe("the game's Hogwarts rooms", () => {
     assert.equal(inVolume(v, { x: 900, y: 0, z: 0 }), false);
   });
 
+  it('agrees with the plain turned-box check everywhere around a room', () => {
+    const naive = (v: typeof HOGWARTS_LOCATIONS[string]['volume'], at: Spot, slack = 150) => {
+      const dx = at.x - v.center.x, dy = at.y - v.center.y, dz = at.z - v.center.z;
+      const a = (-v.yaw * Math.PI) / 180;
+      const lx = dx * Math.cos(a) - dy * Math.sin(a);
+      const ly = dx * Math.sin(a) + dy * Math.cos(a);
+      return Math.abs(lx) <= v.extent.x + slack && Math.abs(ly) <= v.extent.y + slack && Math.abs(dz) <= v.extent.z + slack;
+    };
+    let seed = 7;
+    const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+    for (const g of Object.values(HOGWARTS_LOCATIONS)) {
+      const v = g.volume;
+      for (let i = 0; i < 400; i++) {
+        const at = { x: v.center.x + rand() * 3 * (v.extent.x + v.extent.y + 300), y: v.center.y + rand() * 3 * (v.extent.x + v.extent.y + 300), z: v.center.z + rand() * 3 * (v.extent.z + 150) };
+        assert.equal(inVolume(v, at), naive(v, at));
+      }
+    }
+  });
+
   it('ships every classroom and common room already placed, but not the hall or library', () => {
     for (const id of ['charms', 'defence', 'potions', 'herbology', 'astronomy', 'common_gryffindor', 'common_slytherin']) {
       assert.ok(shipped[id]!.position && shipped[id]!.volume, `${id} is placed`);
