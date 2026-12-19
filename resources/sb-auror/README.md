@@ -16,7 +16,7 @@ By default two jobs from `jobs.json` are law enforcement. Each power unlocks at 
 | Issue warrants | Senior Auror (2) | Patrol Captain (2) |
 | Pardon a case | Head of the Auror Office (3) | never |
 
-Officers have to be on duty (`/duty`) unless you turn `dutyRequired` off. The top grade of each force is its boss, so they hire, fire and promote from the usual jobs boss menu.
+Officers have to be on duty (`/duty`) unless you turn `dutyRequired` off. The top grade of each force is its boss: they hire, fire and promote from the usual jobs boss menu (`/boss`), or from the **Personnel** page of the Auror Office.
 
 ## On the street
 
@@ -35,16 +35,17 @@ There are commands too, for when the eye isn't handy: `/incarcerous <id>`, `/rel
 
 ## The Auror Office
 
-**F5** (or `/auror`) opens it for officers. Players can move the key under the game's Controls.
+**F5** (or `/auror`) opens it for officers. Players can move the key under the game's Controls. Inside, **1** to **5** switch pages, **/** jumps to the search box and **Esc** closes it.
 
-- **Case file**: pick the suspect (anyone in town, or a citizen id for someone who isn't), tick the charges, add notes, and choose: caution, fine, holding cell or Azkaban. The fine and the time add up from the charges. Fines come out of the purse first and then the vault. Anything they can't pay is noted on the case.
+- **Case file**: pick the suspect (anyone in town, or a citizen id or case reference for someone who isn't), tick the charges, add notes, and choose: caution, fine, holding cell or Azkaban. The fine, the cell time and the Azkaban time add up as you tick, and nothing is filed until you've checked the sentence sheet. Fines come out of the purse first and then the vault, even for someone who isn't in town (split across both if neither covers it alone). Anything they can't pay is noted on the case. Someone who isn't in town can be cautioned or fined, but not locked up: the Office offers to issue a warrant instead.
 - **Wanted**: open warrants as parchment posters. Issue a new one with a reason and an optional reward, or withdraw one. Filing a case against someone serves their warrants.
-- **Records**: every case and warrant for a person, with the total fines and Azkaban sentences. Heads of the Office can pardon a case here: it stays on file, marked as pardoned, and lets them out if they're still inside.
+- **Records**: search everyone on file by name, citizen id or case / warrant reference, in town or not. A record shows every case and warrant, with totals over the whole record (fines, what's still owed, Azkaban sentences). Heads of the Office can pardon a case here: it stays on file, marked as pardoned, and lets them out if they're still inside.
 - **Custody**: everyone in a cell or Azkaban, how long they've got left, and a button to let them out early.
+- **Personnel** (the head of a force only): who's in town from the force, with their rank and duty. Set anyone below you to another rank, dismiss them, or offer someone in town a post at the lowest rank (they answer on their own screen, and the usual job requirements apply).
 
 ## Cells and Azkaban
 
-Time only counts down while the prisoner is in town, so nobody waits out their sentence by logging off. Anyone who wanders too far gets pulled back. When the time's up they're let out at the release point.
+Time only counts down while the prisoner is in town, so nobody waits out their sentence by logging off. Anyone who wanders too far gets pulled back, and told so. When the time's up they're let out at the release point. Someone let out early while they're away (a pardon, the Custody page) is walked to the release point, with their wand back, the next time they arrive.
 
 Staff set the places up in game. Stand where you want it and type:
 

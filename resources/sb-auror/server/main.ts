@@ -45,6 +45,8 @@ waitForSpellBox()
   .then((auror) => {
     Exports.register('auror', auror.api);
     // sb-3rdeye restarting forgets everyone's options: put ours back when it's up again.
+    // A restart mid-sentence keeps the time served so far (it's otherwise written every 30 seconds).
+    Events.on('resourceStop', (name: unknown) => { if (name === 'sb-auror') void auror.flush(); });
     Events.on('resourceStart', (name: unknown) => { if (name === 'sb-3rdeye') setTimeout(() => auror.attachEye(), 1000); if (name === 'sb-billboards') setTimeout(() => void auror.paintBoards(), 2000); });
   })
   .catch((e: Error) => { console.error(`[sb-auror] failed to start: ${e.message}`); reportServerError('sb-auror', e, { context: 'starting up' }); });
