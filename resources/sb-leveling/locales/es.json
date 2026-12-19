@@ -56,5 +56,11 @@
   "leveling.ui.consulting": "Consultando los registros…",
   "leveling.ui.close": "Cerrar",
   "leveling.ui.toClose": "para cerrar",
-  "leveling.ui.nobody": "Aún no hay nadie en el tablón."
+  "leveling.ui.nobody": "Aún no hay nadie en el tablón.",
+  "leveling.ui.welcomeBack": "Bienvenido de nuevo · tu tiempo vuelve a contar",
+  "leveling.ui.yourPlace": "Tu puesto",
+  "leveling.ui.fameFailed": "Ahora mismo no se pueden consultar los registros. Inténtalo de nuevo en un momento.",
+  "leveling.ui.justNow": "ahora mismo",
+  "leveling.ui.ago": "hace {time}",
+  "leveling.ui.toSwitch": "para cambiar de pestaña"
 }

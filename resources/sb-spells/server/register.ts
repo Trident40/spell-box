@@ -53,7 +53,25 @@ export function register(sb: SpellBoxServerApi, options: SpellsOptions): SpellBo
 
   /** Tell the client which spells to unlock, and which to lock again after a revoke. */
   const policy = (p: SpellBoxPlayer, relock: string[] = []) => {
-    p.push('spellPolicy', { lock: config.lockSpells, known: list(p), relock });
+    const known = list(p);
+    p.push('spellPolicy', { lock: config.lockSpells, known, relock: relock.filter((s) => !known.includes(s)) });
+  };
+
+  /*
+   * Spell names as people type them ("accio") matched to the way they're written everywhere
+   * else ("Accio"): the spells lessons teach, the starter spells, and what this character knows.
+   */
+  const spellNames = () => {
+    const names = new Set<string>(config.starterSpells);
+    try {
+      for (const subject of Object.values(sb.subjects.all())) for (const l of subject.lessons ?? []) if (l.grantsSpell) names.add(l.grantsSpell);
+    } catch { /* no sb-school */ }
+    return names;
+  };
+  const canonical = (typed: string, among: Iterable<string> = spellNames()) => {
+    const lower = typed.trim().toLowerCase();
+    for (const s of among) if (s.toLowerCase() === lower) return s;
+    return null;
   };
 
   sb.characters.onCreate((draft) => {
@@ -66,7 +84,8 @@ export function register(sb: SpellBoxServerApi, options: SpellsOptions): SpellBo
     has: (p, spell) => list(p).includes(spell),
     grant(p, spell, options = {}) {
       const known = list(p);
-      if (known.includes(spell)) return false;
+      // "accio" and "Accio" are the same spell: never learn it twice.
+      if (canonical(spell, known)) return false;
       p.metadata.set(SPELLS_KEY, [...known, spell]);
       policy(p);
       if (options.lesson !== false) p.push('learnSpell', { spell });
@@ -80,6 +99,7 @@ export function register(sb: SpellBoxServerApi, options: SpellsOptions): SpellBo
       const left = known.filter((s) => s !== spell);
       p.metadata.set(SPELLS_KEY, left);
       policy(p, [spell]);
+      p.notify(p.t('spells.forgotten', { spell }), 'info');
       sb.emit('player:spellForgotten', p, spell);
       return true;
     },
@@ -98,7 +118,7 @@ export function register(sb: SpellBoxServerApi, options: SpellsOptions): SpellBo
   const say = (source: number, msg: string) => sb.sendChat(source, msg);
 
   sb.commands.register('spells', { help: 'spells.help.spells' }, (p, _a, source) => {
-    const known = list(p!);
+    const known = list(p!).sort((a, b) => a.localeCompare(b));
     say(source, known.length ? p!.t('spells.known', { spells: known.join(', ') }) : p!.t('spells.none'));
   });
 
@@ -106,14 +126,17 @@ export function register(sb: SpellBoxServerApi, options: SpellsOptions): SpellBo
     if (!args[0] || !args[1]) return say(source, 'Usage: /teachspell <id> <spell>, where <id> is their session number from /id');
     const t = sb.findPlayer(args[0]);
     if (!t) return say(source, `Nobody with a character in play matches ${args[0] ?? '?'}. Use their session number from /id.`);
-    say(source, api.grant(t, args[1]) ? `Taught ${args[1]}.` : 'They already know that one.');
+    // "accio" teaches Accio, the same spell the lesson teaches, not a second one the game has never heard of.
+    const spell = canonical(args[1]) ?? args[1];
+    say(source, api.grant(t, spell) ? `Taught ${spell}.` : `They already know ${spell}.`);
   });
 
   sb.commands.register('forgetspell', { help: '/forgetspell <id> <spell>', permission: 'school.teach' }, (_p, args, source) => {
     if (!args[0] || !args[1]) return say(source, 'Usage: /forgetspell <id> <spell>, where <id> is their session number from /id');
     const t = sb.findPlayer(args[0]);
     if (!t) return say(source, `Nobody with a character in play matches ${args[0] ?? '?'}. Use their session number from /id.`);
-    say(source, api.revoke(t, args[1]) ? `${args[1]} is gone. Obliviate!` : "They don't know that one.");
+    const spell = canonical(args[1], list(t)) ?? args[1];
+    say(source, api.revoke(t, spell) ? `${spell} is gone. Obliviate!` : `They don't know ${spell}. They know: ${list(t).join(', ') || 'nothing yet'}.`);
   });
 
   return api;

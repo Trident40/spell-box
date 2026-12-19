@@ -56,5 +56,11 @@
   "leveling.ui.consulting": "Slår opp i arkivene…",
   "leveling.ui.close": "Lukk",
   "leveling.ui.toClose": "for å lukke",
-  "leveling.ui.nobody": "Ingen på tavlen ennå."
+  "leveling.ui.nobody": "Ingen på tavlen ennå.",
+  "leveling.ui.welcomeBack": "Velkommen tilbake · tiden din teller igjen",
+  "leveling.ui.yourPlace": "Din plass",
+  "leveling.ui.fameFailed": "Arkivet kan ikke nås akkurat nå. Prøv igjen om litt.",
+  "leveling.ui.justNow": "akkurat nå",
+  "leveling.ui.ago": "for {time} siden",
+  "leveling.ui.toSwitch": "for å bytte fane"
 }

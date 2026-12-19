@@ -2,5 +2,6 @@
   "spells.learned": "Du lærte {spell}!",
   "spells.known": "Du kan: {spells}",
   "spells.none": "Du kan ingen formler ennå. Gå i timen!",
-  "spells.help.spells": "Formler du kan"
+  "spells.help.spells": "Formler du kan",
+  "spells.forgotten": "{spell} har gått i glemmeboka."
 }

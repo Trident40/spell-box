@@ -33,6 +33,10 @@ interface Saved { level: number; xp: number; minutes: number }
 const KEY = 'leveling';
 const TIME_REASON = 'Time in the world';
 const ADMIN = 'admin.leveling';
+/** Time XP goes onto the character this often (minutes). Level changes and other XP go on at once. */
+const SAVE_EVERY_MINUTES = 5;
+/** How long the Hall of Fame's database read is reused before asking again. */
+const FAME_CACHE_MS = 30_000;
 
 /** Words that make a catalog effect a good level-up burst, best first. */
 const AUTO_EFFECT_HINTS = ['levelup', 'level_up', 'reward', 'unlock', 'revelio', 'sparkle', 'burst', 'ancient', 'glow', 'magic'];
@@ -108,13 +112,53 @@ export async function register(sb: SpellBoxServerApi, options: LevelingOptions):
 
   /* ---------------- state ---------------- */
 
-  const read = (p: SpellBoxPlayer): Saved => {
-    const raw = p.metadata.get<Partial<Saved>>(KEY);
-    const xp = typeof raw?.xp === 'number' && raw.xp >= 0 ? Math.floor(raw.xp) : 0;
-    const minutes = typeof raw?.minutes === 'number' && raw.minutes >= 0 ? Math.floor(raw.minutes) : 0;
+  /*
+   * The numbers live here while a character is in play, and go onto the character (metadata) in
+   * batches. Writing metadata sends the whole character to their client and queues a save of it,
+   * which is a lot to do every minute for every player just to add 10 XP. So time XP is put on
+   * the character every few minutes, and everything else (a level change, XP from a quest, staff
+   * changes) straight away. The leaderboard row is always written on the way out, and the next
+   * load takes whichever is further along, so logging out between saves loses nothing.
+   */
+  interface Live { s: Saved; stored: Saved | null; unsaved: number }
+  const live = new Map<string, Live>();
+  /** The numbers of characters who left during this run of the server, in case they come straight back. */
+  const parked = new Map<string, Saved>();
+
+  const parse = (raw: Partial<Saved> | undefined): Saved => {
+    const xp = typeof raw?.xp === 'number' && Number.isFinite(raw.xp) && raw.xp >= 0 ? Math.floor(raw.xp) : 0;
+    const minutes = typeof raw?.minutes === 'number' && Number.isFinite(raw.minutes) && raw.minutes >= 0 ? Math.floor(raw.minutes) : 0;
     return { level: curve.levelFor(xp), xp, minutes };
   };
-  const write = (p: SpellBoxPlayer, s: Saved) => p.metadata.set(KEY, { level: s.level, xp: s.xp, minutes: s.minutes });
+
+  const read = (p: SpellBoxPlayer): Saved => {
+    const raw = p.metadata.get<Partial<Saved>>(KEY);
+    const l = live.get(p.citizenId);
+    // Our own last write is still what's on the character: the live numbers are newer. (Compared
+    // by value: the character's metadata reaches us as a copy.)
+    if (l && l.stored && raw && raw.xp === l.stored.xp && raw.minutes === l.stored.minutes && raw.level === l.stored.level) return { ...l.s };
+    const s = parse(raw);
+    live.set(p.citizenId, { s: { ...s }, stored: raw ? { level: Number(raw.level), xp: Number(raw.xp), minutes: Number(raw.minutes) } : null, unsaved: 0 });
+    return s;
+  };
+
+  /** Puts it on the character now. */
+  const store = (p: SpellBoxPlayer, l: Live) => {
+    const value = { level: l.s.level, xp: l.s.xp, minutes: l.s.minutes };
+    p.metadata.set(KEY, value);
+    l.stored = value;
+    l.unsaved = 0;
+  };
+
+  /** `later` is for time XP: it waits for the next batch unless the level changed. */
+  const write = (p: SpellBoxPlayer, s: Saved, later = false) => {
+    const l = live.get(p.citizenId) ?? { s, stored: null, unsaved: 0 };
+    const storedLevel = l.stored?.level;
+    l.s = { ...s };
+    live.set(p.citizenId, l);
+    if (later && storedLevel === s.level && l.unsaved + 1 < SAVE_EVERY_MINUTES) { l.unsaved++; return; }
+    store(p, l);
+  };
 
   const info = (p: SpellBoxPlayer, s = read(p)): LevelInfo => {
     const pr = curve.progress(s.xp);
@@ -136,28 +180,43 @@ export async function register(sb: SpellBoxServerApi, options: LevelingOptions):
   };
 
   const name = (p: SpellBoxPlayer) => `${p.data.charinfo.firstName} ${p.data.charinfo.lastName}`;
-  const push = (p: SpellBoxPlayer) => p.push('sb-leveling:state', {
-    info: info(p),
-    settings: { bar: config.bar, chime: config.celebration.chime, glow: config.celebration.glow, mirror: config.native.mirror },
-  });
+  // The settings never change while running, so they ride along with the first state only.
+  const told = new Set<number>();
+  const push = (p: SpellBoxPlayer) => {
+    const first = !told.has(p.source);
+    told.add(p.source);
+    p.push('sb-leveling:state', first
+      ? { info: info(p), settings: { bar: config.bar, chime: config.celebration.chime, glow: config.celebration.glow, mirror: config.native.mirror } }
+      : { info: info(p) });
+  };
 
   /* ---------------- leaderboard rows ---------------- */
 
   const dirty = new Map<string, { name: string; level: number; xp: number; minutes: number }>();
   const mark = (p: SpellBoxPlayer, s: Saved) => dirty.set(p.citizenId, { name: name(p), level: s.level, xp: s.xp, minutes: s.minutes });
+  /** One statement per row: insert, or update the row that's there. */
+  const upsert = async (citizenId: string, values: Record<string, unknown>) => {
+    const insert = db.insertInto('sb_leveling').values({ citizen_id: citizenId, ...values });
+    if (sb.database.dialect === 'mysql') await insert.onDuplicateKeyUpdate(values).execute();
+    else await insert.onConflict((oc: any) => oc.column('citizen_id').doUpdateSet(values)).execute();
+  };
+  let fameCache: { at: number; limit: number; rows: { citizenId: string; name: string; xp: number }[] } | null = null;
   const flush = async (only?: string) => {
     const rows = only ? (dirty.has(only) ? [[only, dirty.get(only)!] as const] : []) : [...dirty.entries()];
-    for (const [citizenId, r] of rows) {
-      dirty.delete(citizenId);
-      try {
-        const values = { name: r.name.slice(0, 80), level: r.level, xp: r.xp, minutes: r.minutes, updated_at: new Date(now()).toISOString() };
-        const there = await db.selectFrom('sb_leveling').select('citizen_id').where('citizen_id', '=', citizenId).executeTakeFirst();
-        if (there) await db.updateTable('sb_leveling').set(values).where('citizen_id', '=', citizenId).execute();
-        else await db.insertInto('sb_leveling').values({ citizen_id: citizenId, ...values }).execute();
-      } catch (e) {
-        log.error(`couldn't save the leaderboard row for ${citizenId}`, e);
-      }
+    for (const [citizenId] of rows) dirty.delete(citizenId);
+    // A few at a time, so a full server's batch doesn't take every connection in the pool.
+    for (let i = 0; i < rows.length; i += 8) {
+      await Promise.all(rows.slice(i, i + 8).map(async ([citizenId, r]) => {
+        try {
+          await upsert(citizenId, { name: r.name.slice(0, 80), level: r.level, xp: r.xp, minutes: r.minutes, updated_at: new Date(now()).toISOString() });
+        } catch (e) {
+          // Put it back for the next round, unless something newer is already waiting.
+          if (!dirty.has(citizenId)) dirty.set(citizenId, r);
+          log.error(`couldn't save the leaderboard row for ${citizenId}`, e);
+        }
+      }));
     }
+    if (rows.length) fameCache = null;
   };
 
   /* ---------------- hooks ---------------- */
@@ -247,32 +306,56 @@ export async function register(sb: SpellBoxServerApi, options: LevelingOptions):
 
   /* ---------------- the API ---------------- */
 
+  /**
+   * XP in. `minutes` is for the once-a-minute time XP, which also adds to their time played and
+   * goes onto the character in batches.
+   */
+  const give = (p: SpellBoxPlayer, amount: number, reason: string, opts: { silent?: boolean; skipModifiers?: boolean } = {}, minutes = 0) => {
+    const s = read(p);
+    s.minutes += minutes;
+    let gained = Number.isFinite(amount) ? amount : 0;
+    if (!opts.skipModifiers) {
+      for (const m of modifiers) {
+        try { const v = m(p, gained, reason); if (typeof v === 'number' && Number.isFinite(v)) gained = v; }
+        catch (e) { sb.errors.report(e, { resource: 'sb-leveling', context: 'an XP modifier' }); }
+      }
+    }
+    gained = Math.max(0, Math.round(gained));
+    if (!gained) {
+      if (minutes) { write(p, s, true); mark(p, s); }
+      return { gained: 0, level: s.level, levelsGained: 0 };
+    }
+    const from = s.level;
+    s.xp += gained;
+    s.level = curve.levelFor(s.xp);
+    write(p, s, minutes > 0);
+    mark(p, s);
+    remember(p.citizenId, gained, reason);
+    sb.emit('player:xpGained', p, gained, reason, s.xp);
+    if (!opts.silent) p.push('sb-leveling:xp', { amount: gained, reason });
+    push(p);
+    if (s.level > from) levelUp(p, from, s.level);
+    return { gained, level: s.level, levelsGained: s.level - from };
+  };
+
+  /** The Hall of Fame from the table, reused for a few seconds (everyone opening /level at once is one read). */
+  const fameRows = async (limit: number) => {
+    if (fameCache && fameCache.limit >= limit && now() - fameCache.at < FAME_CACHE_MS) return fameCache.rows;
+    const rows = await db.selectFrom('sb_leveling as l')
+      .innerJoin('sb_characters as c', 'c.citizen_id', 'l.citizen_id')
+      .select(['l.citizen_id', 'l.name', 'l.xp'])
+      .where('c.deleted_at', 'is', null)
+      .orderBy('l.xp', 'desc')
+      .limit(limit)
+      .execute();
+    fameCache = { at: now(), limit, rows: rows.map((r: any) => ({ citizenId: String(r.citizen_id), name: String(r.name), xp: Number(r.xp) })) };
+    return fameCache.rows;
+  };
+
   const api: SpellBoxLevelingApi = {
     get: (p) => info(p),
     level: (p) => read(p).level,
-    addXp(p, amount, reason, opts = {}) {
-      const s = read(p);
-      let gained = Number.isFinite(amount) ? amount : 0;
-      if (!opts.skipModifiers) {
-        for (const m of modifiers) {
-          try { const v = m(p, gained, reason); if (typeof v === 'number' && Number.isFinite(v)) gained = v; }
-          catch (e) { sb.errors.report(e, { resource: 'sb-leveling', context: 'an XP modifier' }); }
-        }
-      }
-      gained = Math.max(0, Math.round(gained));
-      if (!gained) return { gained: 0, level: s.level, levelsGained: 0 };
-      const from = s.level;
-      s.xp += gained;
-      s.level = curve.levelFor(s.xp);
-      write(p, s);
-      mark(p, s);
-      remember(p.citizenId, gained, reason);
-      sb.emit('player:xpGained', p, gained, reason, s.xp);
-      if (!opts.silent) p.push('sb-leveling:xp', { amount: gained, reason });
-      push(p);
-      if (s.level > from) levelUp(p, from, s.level);
-      return { gained, level: s.level, levelsGained: s.level - from };
-    },
+    addXp: (p, amount, reason, opts = {}) => give(p, amount, reason, opts),
     removeXp(p, amount, reason) {
       const s = read(p);
       const from = s.level;
@@ -316,15 +399,17 @@ export async function register(sb: SpellBoxServerApi, options: LevelingOptions):
       return (await sb.characters.lookup(citizenId)) ? { level: 1, xp: 0, activeMinutes: 0 } : null;
     },
     async top(limit = 10) {
-      await flush();
-      const rows = await db.selectFrom('sb_leveling as l')
-        .innerJoin('sb_characters as c', 'c.citizen_id', 'l.citizen_id')
-        .select(['l.citizen_id', 'l.name', 'l.xp'])
-        .where('c.deleted_at', 'is', null)
-        .orderBy('l.xp', 'desc')
-        .limit(Math.max(1, Math.min(100, Math.floor(limit))))
-        .execute();
-      return rows.map((r: any) => ({ citizenId: String(r.citizen_id), name: String(r.name), level: curve.levelFor(Number(r.xp)), xp: Number(r.xp) }));
+      // The table can be a few minutes behind for people in play, so their live numbers are laid
+      // over it, rather than writing everyone's row out first every time someone asks.
+      const n = Math.max(1, Math.min(100, Math.floor(Number.isFinite(limit) ? limit : 10)));
+      const byId = new Map((await fameRows(n)).map((r) => [r.citizenId, { ...r }]));
+      for (const p of sb.getPlayers()) {
+        const s = read(p);
+        const there = byId.get(p.citizenId);
+        if (!there || s.xp >= there.xp) byId.set(p.citizenId, { citizenId: p.citizenId, name: name(p), xp: s.xp });
+      }
+      return [...byId.values()].sort((a, b) => b.xp - a.xp).slice(0, n)
+        .map((r) => ({ citizenId: r.citizenId, name: r.name, level: curve.levelFor(r.xp), xp: r.xp }));
     },
     celebrate: (p, from, to, lines) => celebrate(p, from, to, lines),
   };
@@ -339,12 +424,7 @@ export async function register(sb: SpellBoxServerApi, options: LevelingOptions):
   const tick = async () => {
     for (const p of sb.getPlayers()) {
       const verdict = activity.minute(p.source, (() => { try { return world?.where(p.source) ?? null; } catch { return null; } })());
-      if (verdict.counted) {
-        const s = read(p);
-        s.minutes += 1;
-        write(p, s);
-        api.addXp(p, config.xpPerMinute, TIME_REASON, { silent: true });
-      }
+      if (verdict.counted) give(p, config.xpPerMinute, TIME_REASON, { silent: true }, 1);
       if (verdict.changed) setAway(p, verdict.away);
     }
     minuteCount++;
@@ -374,22 +454,70 @@ export async function register(sb: SpellBoxServerApi, options: LevelingOptions):
     info: info(p), name: name(p), house: p.data.school.house, stage: p.data.stage,
     recent: (recent.get(p.citizenId) ?? []).map((r) => (r.reason === TIME_REASON ? { ...r, reason: p.t('leveling.reason.time') } : r)),
     ladder: titleSteps.filter(([at]) => at <= config.maxLevel).map(([level]) => ({ level, title: titleFor(p.source, level) })),
-    xpPerMinute: config.xpPerMinute,
+    xpPerMinute: config.xpPerMinute, now: now(),
   }));
   sb.callbacks.register('sb-leveling:top', async () => api.top(10));
+  /** The Hall of Fame tab: the top ten, with titles, and where the asker stands. */
+  sb.callbacks.register('sb-leveling:fame', async (p) => {
+    const rows = await api.top(10);
+    const mine = read(p);
+    let place: number | null = rows.findIndex((r) => r.citizenId === p.citizenId) + 1 || null;
+    if (!place) {
+      try {
+        const ahead = await db.selectFrom('sb_leveling as l')
+          .innerJoin('sb_characters as c', 'c.citizen_id', 'l.citizen_id')
+          .select((eb: any) => eb.fn.countAll().as('n'))
+          .where('c.deleted_at', 'is', null)
+          .where('l.xp', '>', mine.xp)
+          .where('l.citizen_id', '!=', p.citizenId)
+          .executeTakeFirst();
+        place = Number(ahead?.n ?? 0) + 1;
+      } catch { place = null; }
+    }
+    return {
+      rows: rows.map((r) => ({ name: r.name, level: r.level, xp: r.xp, title: titleFor(p.source, r.level), me: r.citizenId === p.citizenId })),
+      me: { place, level: mine.level, xp: mine.xp, title: titleFor(p.source, mine.level) },
+    };
+  }, { perSecond: 1 });
 
-  sb.on('player:loaded', (p: SpellBoxPlayer) => {
+  sb.on('player:loaded', async (p: SpellBoxPlayer) => {
     activity.start(p.source);
+    told.delete(p.source);
     const raw = p.metadata.get<Partial<Saved>>(KEY);
-    const s = read(p);
-    // First visit, or the curve changed since they last played: put the stored level right quietly.
-    if (!raw || raw.level !== s.level) write(p, s);
-    mark(p, s);
+    const fromCharacter = parse(raw);
+    // They may have left between two batches: what we still hold from their last visit (this
+    // run of the server), or else their leaderboard row, can be further along than the character.
+    let best = fromCharacter;
+    const left = parked.get(p.citizenId);
+    parked.delete(p.citizenId);
+    live.delete(p.citizenId);
+    if (left) {
+      if (left.xp > best.xp) best = { ...left };
+    } else {
+      try {
+        const row = await db.selectFrom('sb_leveling').select(['xp', 'minutes']).where('citizen_id', '=', p.citizenId).executeTakeFirst();
+        if (row && Number(row.xp) > best.xp) best = parse({ xp: Number(row.xp), minutes: Math.max(Number(row.minutes), best.minutes) });
+      } catch (e) { log.warn(`couldn't read the leaderboard row for ${p.citizenId}: ${(e as Error).message}`); }
+      if (sb.getPlayerByCitizenId(p.citizenId)?.source !== p.source) return; // gone again while we looked
+      // Anything earned while we looked is added on top.
+      const meanwhile = read(p);
+      if (best !== fromCharacter) best = parse({ xp: best.xp + Math.max(0, meanwhile.xp - fromCharacter.xp), minutes: best.minutes + Math.max(0, meanwhile.minutes - fromCharacter.minutes) });
+      else best = meanwhile;
+    }
+    read(p);
+    // First visit, catching up, or the curve changed since they last played: put it right quietly.
+    if (!raw || raw.level !== best.level || best.xp !== fromCharacter.xp || best.minutes !== fromCharacter.minutes) write(p, best);
+    mark(p, best);
     push(p);
   });
   sb.on('player:unloaded', (citizenId: string, source: number) => {
     activity.stop(source);
+    told.delete(source);
     recent.delete(citizenId);
+    // Kept (it's three numbers) so coming straight back picks up exactly where they left off.
+    const l = live.get(citizenId);
+    if (l) parked.set(citizenId, { ...l.s });
+    live.delete(citizenId);
     void flush(citizenId);
   });
 

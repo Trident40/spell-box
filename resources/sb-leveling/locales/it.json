@@ -56,5 +56,11 @@
   "leveling.ui.consulting": "Consulto gli archivi…",
   "leveling.ui.close": "Chiudi",
   "leveling.ui.toClose": "per chiudere",
-  "leveling.ui.nobody": "Ancora nessuno in classifica."
+  "leveling.ui.nobody": "Ancora nessuno in classifica.",
+  "leveling.ui.welcomeBack": "Bentornato · il tuo tempo conta di nuovo",
+  "leveling.ui.yourPlace": "La tua posizione",
+  "leveling.ui.fameFailed": "Al momento i registri non sono consultabili. Riprova tra poco.",
+  "leveling.ui.justNow": "proprio ora",
+  "leveling.ui.ago": "{time} fa",
+  "leveling.ui.toSwitch": "per cambiare scheda"
 }

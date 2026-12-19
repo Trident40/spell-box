@@ -2,5 +2,6 @@
   "spells.learned": "You learned {spell}!",
   "spells.known": "You know: {spells}",
   "spells.none": "You don't know any spells yet. Go to class!",
-  "spells.help.spells": "Spells you know"
+  "spells.help.spells": "Spells you know",
+  "spells.forgotten": "{spell} has slipped from your memory."
 }

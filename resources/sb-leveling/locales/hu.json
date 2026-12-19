@@ -56,5 +56,11 @@
   "leveling.ui.consulting": "Az irattárat böngésszük…",
   "leveling.ui.close": "Bezárás",
   "leveling.ui.toClose": "a bezáráshoz",
-  "leveling.ui.nobody": "Még senki sincs a táblán."
+  "leveling.ui.nobody": "Még senki sincs a táblán.",
+  "leveling.ui.welcomeBack": "Üdv újra · az időd ismét számít",
+  "leveling.ui.yourPlace": "A helyezésed",
+  "leveling.ui.fameFailed": "A feljegyzések most nem érhetők el. Próbáld újra egy kicsit később.",
+  "leveling.ui.justNow": "épp most",
+  "leveling.ui.ago": "{time} ezelőtt",
+  "leveling.ui.toSwitch": "a fülek váltásához"
 }
