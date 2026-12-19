@@ -802,6 +802,12 @@ export interface EyeOption {
   args?: unknown;
   /** Hide the option unless this says yes. Runs when they look, and again when they pick. Keep it quick. */
   canInteract?: (ctx: EyeContext) => boolean | Promise<boolean>;
+  /**
+   * Keep the option on the menu but greyed out. `true` greys it with a generic reason, a string is the
+   * reason shown under it, and a function decides each look (return a falsy value to leave it usable).
+   * The server refuses a greyed-out pick and tells the player why.
+   */
+  disabled?: boolean | string | ((ctx: EyeContext) => boolean | string | null | undefined | Promise<boolean | string | null | undefined>);
   /** Runs on the server when they pick it. */
   onSelect?: (ctx: EyeContext) => void | Promise<void>;
   /** Fired on the Spell-Box bus with the context: `sb.on(serverEvent, (ctx) => ...)`. */

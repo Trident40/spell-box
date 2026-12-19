@@ -24,7 +24,7 @@ function asking(what: 'menu' | 'dialog' | null) {
 
 /* ---------------- toasts ---------------- */
 
-const GLYPH: Record<string, string> = { info: 'sparkle', success: 'check', error: 'close' };
+const GLYPH: Record<string, string> = { info: 'sparkle', success: 'check', error: 'close', warning: 'alert', warn: 'alert' };
 const MAX_TOASTS = 4;
 interface Toast { node: HTMLElement; key: string; count: number; badge: HTMLElement; timer: ReturnType<typeof setTimeout> }
 const toasts: Toast[] = [];

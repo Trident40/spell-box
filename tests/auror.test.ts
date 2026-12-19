@@ -515,15 +515,17 @@ describe('sb-auror: the head of the force runs personnel from the office', () =>
     assert.equal(trainee.data.job.grade, 1);
     assert.equal(up.state.personnel.staff[0].grade, 1);
 
-    const recruit = async () => {
+    const recruit = async (offered = true) => {
+      const before = w.host.getPlayer(3)!.pushed('ui').length;
       const offer = await call(1, 'sb-auror:recruit', { citizenId: civvy.citizenId });
       assert.ok(offer.ok);
       await flush();
-      const menu = w.host.getPlayer(3)!.pushed('ui').at(-1);
-      await w.host.callClient(3, 'spellbox:uiResult', { id: menu.id, value: 'yes' });
+      const menus = w.host.getPlayer(3)!.pushed('ui');
+      if (!offered) { assert.equal(menus.length, before, 'no offer goes out to someone who does not qualify'); return; }
+      await w.host.callClient(3, 'spellbox:uiResult', { id: menus.at(-1).id, value: 'yes' });
       await flush();
     };
-    await recruit();
+    await recruit(false);
     assert.notEqual(civvy.data.job.name, 'auror', 'the Office still wants its N.E.W.T.s');
     assert.match(w.host.getPlayer(1)!.pushed('notify').at(-1)?.message ?? '', /N\.E\.W\.T/, 'and the boss hears why');
     civvy.updateSchool((x) => ({ ...x, newts: { ...x.newts, defence: 'O', charms: 'O', potions: 'O', transfiguration: 'O' } }));

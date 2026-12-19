@@ -132,7 +132,7 @@ Every call returns an id. `remove(id)`, `removeOption(id, name)` and `removeReso
 
 `canInteract` runs when they look (to decide what to show) and again when they pick (in case things changed). If it throws or takes longer than `canInteractTimeoutMs`, the option stays hidden.
 
-`disabled` runs after `canInteract` says yes. Use it when the player should know the option exists but can't use it right now: the row stays, greyed out, with your reason under it, and can't be picked (if a client tries anyway, the server tells them the reason). It can be a function (sync or async), a string, or `true`. If it is too slow to answer, the option is greyed out rather than let through. The SDK's `EyeOption` type doesn't list `disabled` yet, so add it with a cast (`as EyeOption`) until it does.
+`disabled` runs after `canInteract` says yes. Use it when the player should know the option exists but can't use it right now: the row stays, greyed out, with your reason under it, and can't be picked (if a client tries anyway, the server tells them the reason). It can be a function (sync or async), a string, or `true`. If it is too slow to answer, the option is greyed out rather than let through.
 
 Options keep the order you registered them in between looks, however long each `canInteract` takes; the menu then sorts by `order` and label.
 

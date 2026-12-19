@@ -131,7 +131,9 @@ export function createManagement(sb: SpellBoxServerApi, roster: Roster) {
       if (target.data.job.name === job.name) return no(boss, 'alreadyWorksFor', { name: name(target), job: jobName(boss, job.name, job.label) });
       if (offers.has(target.citizenId)) return no(boss, 'offerWaiting', { name: name(target) });
       // No point asking someone who can't take the post: say so now, not after they've said yes.
-      if (missing(target, def?.requires).length) return no(boss, 'doesNotQualify', { name: name(target), job: jobName(boss, job.name, job.label) });
+      // Read the target's record but word it in the boss's language, so they know what to tell them.
+      const lacks = missing({ data: target.data, t: (k: string, v?: Record<string, unknown>) => boss.t(k, v as never) } as unknown as SpellBoxPlayer, def?.requires);
+      if (lacks.length) return fail(`${boss.t('jobs.doesNotQualify', { name: name(target), job: jobName(boss, job.name, job.label) })} ${lacks.join(', ')}`);
       const grade = def?.grades['0'];
       const theirJob = jobName(target, job.name, job.label);
       offers.set(target.citizenId, { job: job.name, from: boss.citizenId });
