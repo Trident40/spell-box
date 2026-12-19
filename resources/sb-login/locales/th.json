@@ -1,6 +1,7 @@
 {
   "login.opening": "กำลังเปิดประตู…",
   "login.showPassword": "แสดงรหัสผ่าน",
+  "login.hidePassword": "ซ่อนรหัสผ่าน",
   "login.capsLock": "Caps Lock เปิดอยู่",
   "login.strength.1": "อ่อนแอ",
   "login.strength.2": "แข็งแรง",
@@ -9,6 +10,7 @@
   "login.back": "ย้อนกลับ",
   "login.backToPin": "กลับไปที่ PIN",
   "login.didNotWork": "ไม่สำเร็จ",
+  "login.retryIn": "ลองอีกครั้งใน {time}",
   "login.step1": "ขั้นที่ I จาก II",
   "login.step2": "ขั้นที่ II จาก II",
   "login.field.accountName": "ชื่อบัญชี",
@@ -40,6 +42,7 @@
   "login.credentials.badName": "ชื่อบัญชีต้องมี 3 ถึง 20 ตัว ประกอบด้วยตัวอักษร ตัวเลข จุด ขีด หรือขีดล่าง",
   "login.credentials.shortPassword": "รหัสผ่านต้องมีอย่างน้อย {count} ตัวอักษร",
   "login.credentials.mismatch": "รหัสผ่านไม่ตรงกัน",
+  "login.credentials.matches": "รหัสผ่านตรงกัน",
   "login.pin.title": "PIN ของคุณ",
   "login.pin.newTitle": "PIN ใหม่",
   "login.pin.ledeExact": "{count} หลัก คุณจะต้องใส่ทุกครั้งที่เข้าจากคอมพิวเตอร์เครื่องนี้ ห้ามใช้อย่าง 1234 หรือ 0000",

@@ -1,6 +1,7 @@
 {
   "login.opening": "Abriendo las puertas…",
   "login.showPassword": "Mostrar contraseña",
+  "login.hidePassword": "Ocultar contraseña",
   "login.capsLock": "Bloq Mayús está activado",
   "login.strength.1": "Endeble",
   "login.strength.2": "Robusta",
@@ -9,6 +10,7 @@
   "login.back": "Atrás",
   "login.backToPin": "Volver al PIN",
   "login.didNotWork": "Eso no funcionó.",
+  "login.retryIn": "Inténtalo de nuevo en {time}",
   "login.step1": "Paso I de II",
   "login.step2": "Paso II de II",
   "login.field.accountName": "Nombre de la cuenta",
@@ -40,6 +42,7 @@
   "login.credentials.badName": "Los nombres de cuenta tienen de 3 a 20 letras, números, puntos, guiones o guiones bajos.",
   "login.credentials.shortPassword": "Las contraseñas necesitan al menos {count} caracteres.",
   "login.credentials.mismatch": "Esas contraseñas no coinciden.",
+  "login.credentials.matches": "Las contraseñas coinciden",
   "login.pin.title": "Tu PIN",
   "login.pin.newTitle": "Un PIN nuevo",
   "login.pin.ledeExact": "{count} cifras. Lo darás cada vez que entres desde este ordenador. Nada como 1234 o 0000.",

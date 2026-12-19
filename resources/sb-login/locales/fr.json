@@ -1,6 +1,7 @@
 {
   "login.opening": "Ouverture des portes…",
   "login.showPassword": "Afficher le mot de passe",
+  "login.hidePassword": "Masquer le mot de passe",
   "login.capsLock": "Verr. Maj est activé",
   "login.strength.1": "Fragile",
   "login.strength.2": "Solide",
@@ -9,6 +10,7 @@
   "login.back": "Retour",
   "login.backToPin": "Retour au code PIN",
   "login.didNotWork": "Ça n'a pas marché.",
+  "login.retryIn": "Réessayez dans {time}",
   "login.step1": "Étape I sur II",
   "login.step2": "Étape II sur II",
   "login.field.accountName": "Nom de compte",
@@ -40,6 +42,7 @@
   "login.credentials.badName": "Les noms de compte font de 3 à 20 caractères : lettres, chiffres, points, tirets ou tirets bas.",
   "login.credentials.shortPassword": "Les mots de passe doivent faire au moins {count} caractères.",
   "login.credentials.mismatch": "Ces mots de passe ne correspondent pas.",
+  "login.credentials.matches": "Les mots de passe correspondent",
   "login.pin.title": "Ton code PIN",
   "login.pin.newTitle": "Un nouveau code PIN",
   "login.pin.ledeExact": "{count} chiffres. Tu le donneras à chaque connexion depuis cet ordinateur. Rien comme 1234 ou 0000.",

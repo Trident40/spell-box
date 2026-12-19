@@ -1,6 +1,7 @@
 {
   "login.opening": "Kapılar açılıyor…",
   "login.showPassword": "Şifreyi göster",
+  "login.hidePassword": "Şifreyi gizle",
   "login.capsLock": "Caps Lock açık",
   "login.strength.1": "Zayıf",
   "login.strength.2": "Sağlam",
@@ -9,6 +10,7 @@
   "login.back": "Geri",
   "login.backToPin": "PIN'e dön",
   "login.didNotWork": "Olmadı.",
+  "login.retryIn": "{time} sonra yeniden dene",
   "login.step1": "Adım I / II",
   "login.step2": "Adım II / II",
   "login.field.accountName": "Hesap adı",
@@ -40,6 +42,7 @@
   "login.credentials.badName": "Hesap adları 3 ile 20 arasında harf, rakam, nokta, tire veya alt çizgiden oluşur.",
   "login.credentials.shortPassword": "Şifreler en az {count} karakter olmalı.",
   "login.credentials.mismatch": "Şifreler eşleşmiyor.",
+  "login.credentials.matches": "Şifreler eşleşiyor",
   "login.pin.title": "PIN'in",
   "login.pin.newTitle": "Yeni bir PIN",
   "login.pin.ledeExact": "{count} hane. Bu bilgisayardan her bağlandığında gireceksin. 1234 veya 0000 gibi şeyler olmaz.",

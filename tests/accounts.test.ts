@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { coins } from '@spellbox/sdk';
 import { boot, flush, playable, type World } from './harness.js';
+import { connect, startClient, type FakeGame, type FakeView } from './fake-client.js';
 import type { FakePlayer } from './fake-host.js';
 
 let w: World;
@@ -271,5 +272,68 @@ describe('staff tools', () => {
     await registered(2, 'acc-2', 'ada');
     await w.host.consoleCommand('sbadmin role add ada admin');
     assert.ok(w.sb.permissions.has(2, 'admin.money'));
+  });
+});
+
+describe("the login page's client script", () => {
+  /** A player on the login screen with the real sb-login client script in front of them. */
+  async function onGate() {
+    await start();
+    const game = await startClient();
+    const player = w.host.join(1, 'acc-1');
+    connect(game, w.host, player);
+    await game.advance(200);
+    return { game, view: game.view('sb-login') };
+  }
+  const results = (v: FakeView) => v.received.filter((r) => r.event === 'authResult').map((r) => r.payload);
+  /** Waits (the server hashes for real) until the page has heard `count` answers. */
+  async function answers(game: FakeGame, v: FakeView, count: number) {
+    for (let i = 0; i < 200 && results(v).length < count; i++) { await new Promise((r) => setTimeout(r, 15)); await game.advance(5); }
+    return results(v);
+  }
+  const sent = (game: FakeGame) => game.sentToServer.filter((m) => m.name === 'spellbox:auth');
+
+  it('hands each answer back with the number the page gave its request', async () => {
+    const { game, view } = await onGate();
+    game.page(view, 'auth', { action: 'pin', pin: '2580', rid: 41 });
+    const [r] = await answers(game, view, 1);
+    assert.equal(r.rid, 41);
+    assert.equal(r.ok, false);
+    assert.match(r.error, /\S/, 'the reason is spelled out');
+  });
+
+  it('turns away a request it does not know without bothering the server', async () => {
+    const { game, view } = await onGate();
+    game.page(view, 'auth', { action: 'deleteEverything', rid: 2 });
+    const [r] = await answers(game, view, 1);
+    assert.deepEqual([r.rid, r.ok], [2, false]);
+    assert.ok(r.error);
+    assert.equal(sent(game).length, 0);
+  });
+
+  it('sends one request at a time: a double press is answered quietly and the first one still counts', async () => {
+    const { game, view } = await onGate();
+    const body = { action: 'register', username: 'ada_p', password: 'a-long-password', pin: '4826' };
+    game.page(view, 'auth', { ...body, rid: 1 });
+    game.page(view, 'auth', { ...body, rid: 2 });
+    const all = await answers(game, view, 2);
+    assert.equal(sent(game).length, 1, 'only the first went to the server');
+    assert.deepEqual(all.find((r) => r.rid === 2), { ok: false, error: '', rid: 2 });
+    assert.equal(all.find((r) => r.rid === 1)?.ok, true);
+    assert.ok(view.received.some((r) => r.event === 'unlocked'), 'the gates open');
+  });
+
+  it('passes on only what the page uses, and nothing more after the gates open', async () => {
+    const { game, view } = await onGate();
+    game.page(view, 'auth', { action: 'register', username: 'ada_p', password: 'a-long-password', pin: '4826', rid: 5 });
+    const [r] = await answers(game, view, 1);
+    assert.deepEqual(Object.keys(r).sort(), ['ok', 'rid']);
+    game.page(view, 'finished');
+    await game.advance(50);
+    assert.equal(game.has('sb-login'), false);
+    const before = view.received.length;
+    game.fromServer('spellbox:authr', { id: 1, ok: false, error: 'late' });
+    await game.advance(20_000);
+    assert.equal(view.received.length, before, 'a closed gate hears nothing');
   });
 });
