@@ -8,6 +8,7 @@ import { createGround, createStashes, stashId, stashMigrations, type Pile, type 
 import { createWardrobe } from './wardrobe.js';
 import { bareGearId, sameGear } from './gear-names.js';
 import { locales } from '../locales/index.js';
+import { diffView, snapshot, type Snapshot, type ViewDelta } from './delta.js';
 
 export type { InventoryConfig } from './config.js';
 export type { InventoryGame } from './game.js';
@@ -54,7 +55,11 @@ export interface InventoryView {
   /** Turns the game's own inventory and gear pages off while set. */
   blockGameMenus: boolean;
   mirrorLight: number;
+  /** Counts up with every view sent to a screen that takes changes only (see `delta`). */
+  rev?: number;
 }
+
+export type { ViewDelta } from './delta.js';
 
 /** Where an item sits: a satchel slot, an equipment slot, or a slot of whatever the side panel shows. */
 type Loc = { in: 'satchel'; slot: number } | { in: 'gear'; slot: GearSlot } | { in: 'side'; slot: number };
@@ -132,16 +137,30 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
   const itemLabel = (p: SpellBoxPlayer, name: string) => sb.i18n.label(p.source, `core.item.${name}`, def(name)?.label ?? name);
   const nameOf = (p: SpellBoxPlayer) => `${p.data.charinfo.firstName} ${p.data.charinfo.lastName}`;
 
-  /** Where an item's picture can come from: the server's own images folder, the item's image, the icon CDN. */
+  /**
+   * Where an item's picture can come from: the server's own images folder, the item's image, the
+   * icon CDN. The same item looks the same for everyone of the same gender and house, so each list
+   * is worked out once and kept (clothing has a dozen addresses to try).
+   */
+  const iconCache = new Map<string, string[]>();
   const iconsFor = (name: string, d: ItemDefinition | undefined, who?: SpellBoxPlayer): string[] => {
+    const g = (who?.data.appearance?.gender ?? who?.data.charinfo.gender) === 'male' ? 'M' : 'F';
+    const house = who?.data.school.house && who.data.school.house !== 'Unaffiliated' ? who.data.school.house : 'Gryffindor';
+    const k = `${name}|${d?.image ?? ''}|${d?.gear ? `${d.gear.slot}:${d.gear.id}|${g}|${house}` : ''}`;
+    const hit = iconCache.get(k);
+    if (hit) return hit;
+    const out = buildIcons(name, d, g, house);
+    if (iconCache.size > 5000) iconCache.clear();
+    iconCache.set(k, out);
+    return out;
+  };
+  function buildIcons(name: string, d: ItemDefinition | undefined, g: 'M' | 'F', house: string): string[] {
     const out = [`images/${name}.png`];
     const cdn = config.icons.cdn;
     if (d?.image) {
       if (d.image.startsWith('cdn:')) { if (cdn) out.push(cdn + d.image.slice(4)); } else out.push(d.image);
     }
     if (cdn && d?.gear && d.gear.slot !== 'wand') {
-      const g = (who?.data.appearance?.gender ?? who?.data.charinfo.gender) === 'male' ? 'M' : 'F';
-      const house = who?.data.school.house && who.data.school.house !== 'Unaffiliated' ? who.data.school.house : 'Gryffindor';
       const long = g === 'F' ? 'Female' : 'Male';
       // The game's ids can carry a variant on the end (Outfit_002_Basic) that the pictures don't
       // (UI_T_GA_Outfit_002_F), so the bare "Slot_NNN" is tried as well.
@@ -151,7 +170,7 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
       }
     }
     return [...new Set(out)];
-  };
+  }
 
   const itemView = (s: ItemSlot, viewer?: SpellBoxPlayer): ItemView => {
     const d = def(s.name);
@@ -185,8 +204,7 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
   interface Side { key: string; kind: 'ground' | 'stash'; label: string; sub: string; box: Box; pile?: Pile; stash?: StashDef }
 
   /** Resolves a side key to an open box, checking the player may use it. Creates a new pile for "ground:new". */
-  const openSide = async (p: SpellBoxPlayer, key: string, create = false): Promise<Side | string> => {
-    const spot = where(p);
+  const openSide = async (p: SpellBoxPlayer, key: string, create = false, spot = where(p)): Promise<Side | string> => {
     if (key.startsWith('stash:')) {
       const d = stashes.defs.get(key.slice(6));
       if (!d) return p.t('inventory.stash.gone');
@@ -208,8 +226,7 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
   };
 
   /** Everything this player could open on the side right now, nearest first. */
-  const nearbySides = (p: SpellBoxPlayer): { key: string; label: string }[] => {
-    const spot = where(p);
+  const nearbySides = (p: SpellBoxPlayer, spot = where(p)): { key: string; label: string }[] => {
     const out: { key: string; label: string; d: number }[] = [];
     for (const d of stashes.defs.values()) {
       if (granted.get(p.source)?.has(d.id)) { out.push({ key: `stash:${d.id}`, label: d.label, d: -1 }); continue; }
@@ -225,13 +242,12 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     return out.sort((a, b) => a.d - b.d).map(({ key, label }) => ({ key, label }));
   };
 
-  const sideView = async (p: SpellBoxPlayer): Promise<SideView | null> => {
-    const nearby = nearbySides(p);
+  const sideView = async (p: SpellBoxPlayer, spot = where(p), nearby = nearbySides(p, spot)): Promise<SideView | null> => {
     let key = sides.get(p.source);
     if (!key || !nearby.some((n) => n.key === key)) key = nearby[0]?.key;
     if (!key) { sides.delete(p.source); return null; }
     sides.set(p.source, key);
-    const s = await openSide(p, key);
+    const s = await openSide(p, key, false, spot);
     if (s === 'ground:new') {
       return { key: 'ground:new', kind: 'ground', label: p.t('inventory.ground.label'), sub: p.t('inventory.ground.empty'), size: config.ground.slots, items: [], weight: 0, maxWeight: 0 };
     }
@@ -242,8 +258,7 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
 
   /* ---------------- the view ---------------- */
 
-  const people = (p: SpellBoxPlayer) => {
-    const spot = where(p);
+  const people = (p: SpellBoxPlayer, spot = where(p)) => {
     if (!spot && game) return [];
     return sb.getPlayers().filter((o) => o.source !== p.source).flatMap((o) => {
       if (game) {
@@ -256,6 +271,9 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
   };
 
   const view = async (p: SpellBoxPlayer): Promise<InventoryView> => {
+    // Where they stand is asked of the game once per view, not once per part of it.
+    const spot = where(p);
+    const nearby = nearbySides(p, spot);
     const items = p.items.list();
     const eq = equipmentOf(p);
     const equipment = {} as Record<GearSlot, ItemView | null>;
@@ -265,9 +283,9 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
       equipment,
       hotbar: config.hotbar,
       purse: p.money.get('purse'),
-      side: await sideView(p),
-      nearby: nearbySides(p),
-      people: people(p),
+      side: await sideView(p, spot, nearby),
+      nearby,
+      people: people(p, spot),
       blockGameMenus: config.blockGameMenus,
       mirrorLight: config.mirrorLight,
     };
@@ -332,7 +350,11 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
   };
 
   sb.on('player:loaded', (p) => settle(p));
-  sb.on('player:unloaded', (_cid, source) => { sides.delete(source); granted.delete(source); waitingForGear.delete(source); dressing.delete(source); });
+  sb.on('player:unloaded', (cid, source) => {
+    sides.delete(source); granted.delete(source); waitingForGear.delete(source); dressing.delete(source); redressAt.delete(source);
+    sent.delete(source); watching.delete(source); pending.delete(source);
+    void stashes.release(cid).catch((e) => log.error('saving trunks on logout failed', e));
+  });
 
   const redressAt = new Map<number, number>();
   game?.onGearChanged((source) => {
@@ -464,7 +486,11 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
       dst = await boxFor(p, { in: 'side', slot: 1 }, key, true);
     } else dst = { box: satchelOf(p), satchel: true };
     if (typeof dst === 'string') return fail(dst);
-    if (!fits(dst.box, (def(it.name)?.weight ?? 0) * it.count)) return fail(tooHeavy(p, dst.box, dst.satchel));
+    // Opening the other side can wait on the database, and the slot may have changed meanwhile
+    // (someone else took from the same chest), so weigh what's there now, not what was there.
+    const still = src.box.at(from.slot);
+    if (!still || still.name !== it.name) return fail(p.t('inventory.gone'));
+    if (!fits(dst.box, (def(still.name)?.weight ?? 0) * still.count)) return fail(tooHeavy(p, dst.box, dst.satchel));
     const taken = src.box.take(from.slot);
     if (!taken) return fail(p.t('inventory.gone'));
     if (dst.box.put(taken) === null) { src.box.put(taken, from.slot); return fail(dst.satchel ? p.t('inventory.satchelFull') : p.t('inventory.noRoom')); }
@@ -518,6 +544,113 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     return OK;
   };
 
+  /* ---------------- tidying up ---------------- */
+
+  const CATEGORY_ORDER = ['clothing', 'wand', 'potion', 'ingredient', 'food', 'book', 'document', 'tool', 'valuable', 'misc'];
+  const stackKey = (s: ItemSlot) => `${s.name}|${JSON.stringify(s.metadata)}`;
+
+  /**
+   * Merges matching stacks and puts everything in order (by kind, then name) from `first` on.
+   * Only ever moves things slot to slot inside the same box, so nothing can be lost or doubled
+   * whatever happens halfway; if the box refuses a move it simply stops there.
+   */
+  const tidy = (p: SpellBoxPlayer, box: Box, first: number): number => {
+    let moves = 0;
+    const heads = new Map<string, number>();
+    for (const s of box.list()) {
+      if (s.slot < first || !def(s.name)?.stack) continue;
+      const head = heads.get(stackKey(s));
+      if (head === undefined) heads.set(stackKey(s), s.slot);
+      else if (box.move(s.slot, head)) moves++;
+    }
+    const items = box.list().filter((s) => s.slot >= first);
+    const rank = (s: ItemSlot) => {
+      const c = def(s.name)?.category ?? (def(s.name)?.gear ? (def(s.name)!.gear!.slot === 'wand' ? 'wand' : 'clothing') : 'misc');
+      const i = CATEGORY_ORDER.indexOf(c);
+      return i < 0 ? CATEGORY_ORDER.length : i;
+    };
+    const order = items.map((s) => ({ s, rank: rank(s), label: itemLabel(p, s.name) }))
+      .sort((a, b) => a.rank - b.rank || a.label.localeCompare(b.label) || b.s.count - a.s.count || a.s.slot - b.s.slot)
+      .map((x) => x.s);
+    const pos = new Map<ItemSlot, number>(items.map((s) => [s, s.slot]));
+    const occ = new Map<number, ItemSlot>(items.map((s) => [s.slot, s]));
+    for (let i = 0; i < order.length; i++) {
+      const it = order[i]!;
+      const target = first + i;
+      const from = pos.get(it)!;
+      if (from === target) continue;
+      const there = occ.get(target);
+      if (!box.move(from, target)) break;
+      moves++;
+      pos.set(it, target);
+      occ.set(target, it);
+      if (there) { pos.set(there, from); occ.set(from, there); } else occ.delete(from);
+    }
+    return moves;
+  };
+
+  /** Puts the satchel (past the hotbar, which stays as the player set it) or the open side in order. */
+  const sort = async (p: SpellBoxPlayer, where: 'satchel' | 'side', side: string | undefined): Promise<Result> => {
+    if (where === 'satchel') { tidy(p, satchelOf(p), config.hotbar + 1); return OK; }
+    const box = await boxFor(p, { in: 'side', slot: 1 }, side, false);
+    if (typeof box === 'string') return fail(box);
+    tidy(p, box.box, 1);
+    return OK;
+  };
+
+  /** Everything from the side panel into the satchel, as much as fits. Stacks join stacks already there. */
+  const takeAll = async (p: SpellBoxPlayer, side: string | undefined): Promise<Result & { moved?: number }> => {
+    const src = await boxFor(p, { in: 'side', slot: 1 }, side, false);
+    if (typeof src === 'string') return fail(src);
+    const bag = satchelOf(p);
+    let moved = 0;
+    let stopped: string | null = null;
+    // Whole stacks first, then part of whatever's left, so one heavy stack doesn't crowd out the
+    // light things behind it.
+    for (const partial of [false, true]) {
+      for (const it of src.box.list()) {
+        const each = def(it.name)?.weight ?? 0;
+        let n = it.count;
+        if (!fits(bag, each * n)) {
+          stopped ??= p.t('inventory.tooHeavy');
+          if (!partial || !def(it.name)?.stack || !each || !bag.maxWeight) continue;
+          n = Math.floor((bag.maxWeight - weightOfList(bag.list())) / each);
+          if (n < 1) continue;
+        }
+        const taken = src.box.take(it.slot, n);
+        if (!taken) continue;
+        if (bag.put(taken) === null) { src.box.put(taken, it.slot); stopped ??= p.t('inventory.satchelFull'); continue; }
+        moved++;
+      }
+    }
+    if (!moved && stopped) return fail(stopped);
+    if (!moved) return fail(p.t('inventory.ground.nothing'));
+    return stopped ? { ok: false, reason: p.t('inventory.someLeft', { reason: stopped }), moved } : { ok: true, moved };
+  };
+
+  /**
+   * Puts whatever the open trunk or chest already has a stack of onto that stack. The hotbar is
+   * left alone: what's on it is there to be used.
+   */
+  const stow = async (p: SpellBoxPlayer, side: string | undefined): Promise<Result & { moved?: number }> => {
+    const dst = await boxFor(p, { in: 'side', slot: 1 }, side, true);
+    if (typeof dst === 'string') return fail(dst);
+    const there = new Set(dst.box.list().filter((s) => def(s.name)?.stack).map(stackKey));
+    const bag = satchelOf(p);
+    let moved = 0;
+    let stopped: string | null = null;
+    for (const it of bag.list()) {
+      if (it.slot <= config.hotbar || !there.has(stackKey(it))) continue;
+      if (!fits(dst.box, (def(it.name)?.weight ?? 0) * it.count)) { stopped ??= p.t('inventory.tooHeavyBox'); continue; }
+      const taken = bag.take(it.slot);
+      if (!taken) continue;
+      if (dst.box.put(taken) === null) { bag.put(taken, it.slot); stopped ??= p.t('inventory.noRoom'); continue; }
+      moved++;
+    }
+    if (!moved) return fail(stopped ?? p.t('inventory.nothingToStow'));
+    return stopped ? { ok: false, reason: p.t('inventory.someLeft', { reason: stopped }), moved } : { ok: true, moved };
+  };
+
   const destroy = (p: SpellBoxPlayer, slot: number, count: number): Result => {
     const s = p.items.at(slot);
     if (!s || s.count < count) return fail(p.t('inventory.notThatMany'));
@@ -526,11 +659,91 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
 
   /* ---------------- what the screen calls; every reply carries the fresh view ---------------- */
 
-  const answer = async (p: SpellBoxPlayer, r: Result) => ({ ...r, view: await view(p) });
+  /*
+   * A screen that opened with { diff: true } gets changes only: each reply carries a `delta`
+   * against the last thing it was sent instead of the whole `view`. Anything else (older screens,
+   * other resources, tests) keeps getting whole views, as before.
+   */
+  const sent = new Map<number, Snapshot>();
+  let revs = 0;
+  /** Players with the satchel open right now (as far as their screen has told us). */
+  const watching = new Set<number>();
+
+  /** A whole view for the screen, remembered so the next reply can be a delta. */
+  const fullView = async (p: SpellBoxPlayer): Promise<InventoryView> => {
+    const v = await view(p);
+    if (!sent.has(p.source)) return v;
+    const rev = ++revs;
+    sent.set(p.source, snapshot(v as never, rev));
+    return { ...v, rev };
+  };
+  const delta = async (p: SpellBoxPlayer): Promise<ViewDelta | null> => {
+    const prev = sent.get(p.source);
+    if (!prev) return null;
+    const { delta: d, next } = diffView(prev, (await view(p)) as never, ++revs);
+    sent.set(p.source, next);
+    return d;
+  };
+  const answer = async <R extends Result>(p: SpellBoxPlayer, r: R) => {
+    const d = await delta(p);
+    nudgeOthers(p);
+    return d ? { ...r, delta: d } : { ...r, view: await view(p) };
+  };
+
+  /*
+   * Keeping everyone's screen honest: when someone changes a shared chest or a pile on the ground,
+   * whoever else has that open sees it change, and someone handed something sees it arrive. Pushes
+   * are gathered for a moment so a burst of moves sends one update each, not one per move.
+   */
+  const pending = new Set<number>();
+  let pushTimer: ReturnType<typeof setTimeout> | null = null;
+  const refresh = (source: number) => {
+    if (!watching.has(source) || !sent.has(source)) return;
+    pending.add(source);
+    if (pushTimer) return;
+    pushTimer = setTimeout(() => {
+      pushTimer = null;
+      const who = [...pending];
+      pending.clear();
+      for (const s of who) {
+        const p = sb.getPlayer(s);
+        if (!p || !watching.has(s)) continue;
+        void delta(p).then((d) => { if (d && (d.items || d.equipment || d.side !== undefined || d.sideItems || d.rest || d.satchel)) p.push('inventory:delta', d); })
+          .catch((e) => log.error('pushing a satchel update failed', e));
+      }
+    }, 60);
+    (pushTimer as { unref?: () => void }).unref?.();
+  };
+  /** Everyone else looking at the same shared chest or the same patch of ground as `p`. */
+  const nudgeOthers = (p: SpellBoxPlayer) => {
+    if (watching.size - (watching.has(p.source) ? 1 : 0) === 0) return;
+    const mine = sides.get(p.source);
+    if (!mine) return;
+    const shared = mine.startsWith('ground:') || (mine.startsWith('stash:') && !stashes.defs.get(mine.slice(6))?.personal);
+    if (!shared) return;
+    const spot = mine.startsWith('ground:') ? where(p) : null;
+    for (const s of watching) {
+      if (s === p.source) continue;
+      const theirs = sides.get(s);
+      if (theirs === mine) { refresh(s); continue; }
+      // Ground they could see: a pile appearing, or the one they're looking at going.
+      if (spot && (!theirs || theirs.startsWith('ground:'))) {
+        const o = sb.getPlayer(s);
+        const at = o ? where(o) : null;
+        if (at && ground.dist(at, spot) <= config.ground.reach * 2) refresh(s);
+      }
+    }
+  };
+
   /** Tied up by an Auror (sb-auror sets `restrained`): they can look in the satchel but not touch it. */
   const tied = (p: SpellBoxPlayer): Result | null => (p.metadata.get('restrained') === true ? fail(p.t('inventory.restrained')) : null);
 
-  sb.callbacks.register('sb-inventory:open', (p) => view(p), { perSecond: 3 });
+  sb.callbacks.register('sb-inventory:open', async (p, o: { diff: boolean }) => {
+    if (o.diff) { if (!sent.has(p.source)) sent.set(p.source, snapshot({ satchel: { size: 0, items: [], weight: 0, maxWeight: 0 }, equipment: {}, side: null }, 0)); watching.add(p.source); }
+    return fullView(p);
+  }, { validate: (v) => ({ diff: (v as { diff?: unknown } | null | undefined)?.diff === true }), perSecond: 3 });
+  /** The screen closed: stop pushing updates to it. */
+  sb.callbacks.register('sb-inventory:close', async (p) => { watching.delete(p.source); return true; }, { perSecond: 4 });
   sb.callbacks.register('sb-inventory:side', async (p, key: string | undefined) => {
     if (key) sides.set(p.source, key);
     return answer(p, OK);
@@ -555,7 +768,9 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
   }, { validate: (v) => int(v, 1, config.hotbar, 'hotbar slot'), perSecond: 4 });
   sb.callbacks.register('sb-inventory:give', async (p, input: { slot: number; count: number; to: number }) => {
     const to = sb.findPlayer(input.to);
-    return answer(p, tied(p) ?? (to ? give(p, input.slot, input.count, to) : fail(p.t('inventory.nobody'))));
+    const r = tied(p) ?? (to ? give(p, input.slot, input.count, to) : fail(p.t('inventory.nobody')));
+    if (r.ok && to) refresh(to.source);
+    return answer(p, r);
   }, {
     validate: (i) => { const o = i as Record<string, unknown> | null; return { slot: int(o?.slot, 1, 200, 'slot'), count: countOf(o?.count), to: countOf(o?.to) }; },
     perSecond: 2,
@@ -568,19 +783,42 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     validate: (i) => { const o = i as Record<string, unknown> | null; return { slot: int(o?.slot, 1, 200, 'slot'), count: countOf(o?.count) }; },
     perSecond: 2,
   });
+  sb.callbacks.register('sb-inventory:sort', async (p, i: { where: 'satchel' | 'side'; side?: string }) => answer(p, tied(p) ?? await sort(p, i.where, i.side)), {
+    validate: (v) => {
+      const o = v as Record<string, unknown> | null;
+      if (o?.where !== 'satchel' && o?.where !== 'side') throw new Error('bad place');
+      return { where: o.where as 'satchel' | 'side', side: sideKey(o?.side) };
+    },
+    perSecond: 2,
+  });
+  sb.callbacks.register('sb-inventory:takeAll', async (p, i: { side?: string }) => answer(p, tied(p) ?? await takeAll(p, i.side)), {
+    validate: (v) => ({ side: sideKey((v as Record<string, unknown> | null)?.side) }),
+    perSecond: 2,
+  });
+  sb.callbacks.register('sb-inventory:stow', async (p, i: { side?: string }) => answer(p, tied(p) ?? await stow(p, i.side)), {
+    validate: (v) => ({ side: sideKey((v as Record<string, unknown> | null)?.side) }),
+    perSecond: 2,
+  });
+
+  // Money moving while the satchel is open shows in the purse straight away.
+  sb.on('player:moneyChanged', (p) => refresh(p.source));
 
   /* ---------------- commands ---------------- */
 
   const open = async (p: SpellBoxPlayer, side?: string) => {
     if (side) sides.set(p.source, side);
-    p.push('inventory', await view(p));
+    if (sent.has(p.source)) watching.add(p.source);
+    p.push('inventory', await fullView(p));
   };
 
   sb.commands.register('inventory', { help: 'inventory.help.inventory' }, (p) => open(p!));
   sb.commands.register('give', { help: 'inventory.help.give' }, (p, args, source) => {
     const to = sb.findPlayer(args[0]);
     if (!to) return sb.sendChat(source, sb.i18n.t(source, 'inventory.nobodyHint'));
-    const r = give(p!, Number(args[1]), Number(args[2] ?? 1), to);
+    const slot = Number(args[1]), count = Number(args[2] ?? 1);
+    if (!Number.isInteger(slot) || slot < 1 || !Number.isInteger(count) || count < 1) return sb.sendChat(source, sb.i18n.t(source, 'inventory.help.give'));
+    const r = give(p!, slot, count, to);
+    if (r.ok) refresh(to.source);
     sb.sendChat(source, r.ok ? sb.i18n.t(source, 'inventory.handedOver') : r.reason);
   });
 
@@ -701,6 +939,13 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     },
     /** Stops a resource-opened stash being reachable for this player again (they walked away from the counter). */
     closeStash: (p: SpellBoxPlayer, id: string) => { granted.get(p.source)?.delete(id); },
+    /**
+     * Shows a player's open satchel any change made from outside it (another resource added or
+     * took something). Does nothing when it isn't open. Cheap: only what changed is sent.
+     */
+    refresh: (p: SpellBoxPlayer) => { refresh(p.source); },
+    /** Writes every trunk and chest that's waiting to be saved (the server is stopping). */
+    flush: () => stashes.flush(),
   };
   return api;
 }

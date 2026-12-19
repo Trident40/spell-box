@@ -1,14 +1,19 @@
 /* sb-inventory: the satchel screen.
-   The client script sends 'open' / 'update' with the view, 'error' with a message and 'close'.
-   Everything the player does goes back as an event (move, quick, use, unequip, give, drop,
-   destroy, side) and the server answers with a fresh view. Nothing here decides anything. */
+   The client script sends 'open' / 'update' with the whole view, 'error' with a message, 'moved'
+   after a take-all or stow, and 'close'. Everything the player does goes back as an event (move,
+   quick, use, unequip, give, drop, destroy, side, sort, takeAll, stow) and the server answers.
+   Nothing here decides anything.
+
+   The page is built once when it opens. Updates after that only touch the slots, numbers and
+   labels that changed, so a picture that's already showing never reloads, the search box keeps
+   its text and focus, and the cell under the mouse stays the same element. */
 
 import { $, el, glyph, language, on, onLanguage, send, t, useLocales } from '@spellbox/ui-kit';
 import { formatCoins } from '@spellbox/sdk';
 import { locales } from '../locales/index.js';
+import { iconFor } from './icons.js';
 
 useLocales(locales);
-import { iconFor } from './icons.js';
 
 type GearSlot = 'head' | 'face' | 'neck' | 'hands' | 'back' | 'outfit' | 'wand';
 interface Item { slot: number; name: string; label: string; count: number; weight: number; category: string; usable: boolean; gear?: GearSlot; description?: string; icons: string[] }
@@ -46,135 +51,198 @@ const FILTERS: { id: string; cats: string[] }[] = [
   { id: 'misc', cats: ['misc'] },
 ];
 const FILTER_ICON: Record<string, string> = { all: 'misc', wear: 'back', eat: 'food', potion: 'potion', paper: 'book', tool: 'tool', misc: 'valuable' };
+const CATS = ['clothing', 'wand', 'food', 'potion', 'ingredient', 'book', 'document', 'tool', 'valuable', 'misc'];
 
 const root = $('#inventory');
 let v: View | null = null;
 let filter = 'all';
 let search = '';
-let message = '';
-let messageTimer = 0;
 let menu: { x: number; y: number; at: Loc } | null = null;
 let dialog: null | { kind: 'split' | 'drop' | 'destroy' | 'give' | 'take'; at: Loc; item: Item; n: number; to?: number } = null;
 let tip: { item: Item; x: number; y: number; at: Loc } | null = null;
 let mirrorOff = false;
+let framing: 'full' | 'body' | 'head' = 'full';
 
+/* ---------------- small helpers ---------------- */
+
+let numberLang = '';
+let kgFormat: Intl.NumberFormat[] = [];
 const grams = (g: number) => {
-  let lang = language() === 'no' ? 'nb' : language();
-  try { new Intl.NumberFormat(lang); } catch { lang = 'en'; }
-  return g >= 1000 ? `${new Intl.NumberFormat(lang, { maximumFractionDigits: g >= 10_000 ? 0 : 1, minimumFractionDigits: g >= 10_000 ? 0 : 1 }).format(g / 1000)} kg` : `${g} g`;
+  if (numberLang !== language()) {
+    numberLang = language();
+    let lang = numberLang === 'no' ? 'nb' : numberLang;
+    try { new Intl.NumberFormat(lang); } catch { lang = 'en'; }
+    kgFormat = [new Intl.NumberFormat(lang, { maximumFractionDigits: 1, minimumFractionDigits: 1 }), new Intl.NumberFormat(lang, { maximumFractionDigits: 0 })];
+  }
+  return g >= 1000 ? `${kgFormat[g >= 10_000 ? 1 : 0]!.format(g / 1000)} kg` : `${g} g`;
 };
 const sideKey = () => v?.side?.key;
 const sameLoc = (a: Loc, b: Loc) => a.in === b.in && a.slot === b.slot;
+const locId = (at: Loc) => `${at.in}:${at.slot}`;
+const cat = (c: string) => t(`inventory.ui.cat.${CATS.includes(c) ? c : 'misc'}`);
+const slotName = (s: GearSlot) => t(`inventory.slot.${s}`);
+const shortCount = (n: number) => (n >= 1000 ? `${Math.floor(n / 1000)}k` : String(n));
 
-function itemAt(at: Loc): Item | null {
-  if (!v) return null;
-  if (at.in === 'gear') return v.equipment[at.slot];
-  const list = at.in === 'satchel' ? v.satchel.items : v.side?.items ?? [];
-  return list.find((i) => i.slot === at.slot) ?? null;
+/** Every item by where it is, rebuilt once per update so hovering and dragging never search lists. */
+let index = new Map<string, Item>();
+function reindex() {
+  index = new Map();
+  if (!v) return;
+  for (const i of v.satchel.items) index.set(`satchel:${i.slot}`, i);
+  for (const g of GEAR) { const i = v.equipment[g.slot]; if (i) index.set(`gear:${g.slot}`, i); }
+  for (const i of v.side?.items ?? []) index.set(`side:${i.slot}`, i);
 }
+const itemAt = (at: Loc): Item | null => index.get(locId(at)) ?? null;
+
+const locs = new WeakMap<Element, Loc>();
+const locOf = (target: EventTarget | null): Loc | null => {
+  const c = (target as HTMLElement | null)?.closest?.('[data-loc]') as HTMLElement | null;
+  if (!c) return null;
+  return locs.get(c) ?? (c.dataset.loc ? JSON.parse(c.dataset.loc) as Loc : null);
+};
+const tagLoc = <E extends HTMLElement>(e: E, at: Loc): E => { e.dataset.loc = JSON.stringify(at); locs.set(e, at); return e; };
+
+const matches = (it: Item) => {
+  const cats = FILTERS.find((f) => f.id === filter)?.cats ?? [];
+  if (cats.length && !cats.includes(it.category)) return false;
+  const q = search.trim().toLowerCase();
+  if (!q) return true;
+  return it.label.toLowerCase().includes(q) || it.name.toLowerCase().includes(q) || cat(it.category).toLowerCase().includes(q) || (it.description ?? '').toLowerCase().includes(q);
+};
 
 /* ---------------- icons: the first picture that loads, else our own drawing ---------------- */
 
 const resolved = new Map<string, string | null>();
+/** Boxes waiting on a picture that's still being looked for, by item name. */
+const waiting = new Map<string, Set<HTMLElement>>();
+const setPicture = (box: HTMLElement, src: string, fresh: boolean) => {
+  const img = new Image();
+  img.alt = '';
+  img.draggable = false;
+  img.src = src;
+  if (fresh) img.className = 'fresh';
+  box.classList.remove('drawn');
+  box.replaceChildren(img);
+};
 function picture(item: Item, cls = 'pic'): HTMLElement {
   const box = el('div', { class: cls });
-  const kind = item.gear ?? item.category;
-  const fallback = () => { box.innerHTML = iconFor(kind); box.classList.add('drawn'); };
   const known = resolved.get(item.name);
-  if (known === null || !item.icons.length) { fallback(); return box; }
-  if (known) {
-    // Already loaded once: straight from the browser's memory cache, no placeholder, no fade.
-    const img = new Image();
-    img.alt = '';
-    img.src = known;
-    box.append(img);
-    return box;
-  }
+  // Already loaded once: straight from the browser's memory cache, no placeholder, no fade.
+  if (known) { setPicture(box, known, false); return box; }
+  // Our own drawing shows straight away; the picture swaps in if one arrives.
+  box.innerHTML = iconFor(item.gear ?? item.category);
+  box.classList.add('drawn');
+  if (known === null || !item.icons.length) return box;
+  // One search per item, however many cells show it at once.
+  const boxes = waiting.get(item.name);
+  if (boxes) { boxes.add(box); return box; }
+  const mine = new Set([box]);
+  waiting.set(item.name, mine);
   const tryAt = (i: number) => {
     const src = item.icons[i];
-    if (!src) { resolved.set(item.name, null); fallback(); return; }
+    if (!src) { resolved.set(item.name, null); waiting.delete(item.name); return; }
     const img = new Image();
-    img.alt = '';
     img.decoding = 'async';
-    img.onload = () => { resolved.set(item.name, src); img.className = 'fresh'; box.replaceChildren(img); box.classList.remove('drawn'); };
+    img.onload = () => {
+      resolved.set(item.name, src);
+      waiting.delete(item.name);
+      for (const b of mine) if (b.isConnected) setPicture(b, src, true);
+    };
     img.onerror = () => tryAt(i + 1);
     img.src = src;
   };
-  fallback(); // shows straight away; the picture swaps in when it arrives
   tryAt(0);
   return box;
 }
 
-/* ---------------- cells ---------------- */
+/* ---------------- cells: built once, repainted when what's in them changes ---------------- */
 
-function cell(at: Loc, item: Item | null, extra: { key?: string | null; hot?: number; dim?: boolean; socket?: string } = {}): HTMLElement {
-  const c = el('div', { class: `cell${item ? ' full' : ''}${extra.dim ? ' dim' : ''}${at.in === 'gear' ? ' socket' : ''}` });
-  c.dataset.loc = JSON.stringify(at);
-  if (item) {
-    c.append(picture(item));
-    if (item.count > 1) c.append(el('span', { class: 'count' }, item.count >= 1000 ? `${Math.floor(item.count / 1000)}k` : String(item.count)));
-    if (at.in !== 'gear') c.append(el('span', { class: 'wt' }, grams(item.weight * item.count)));
-  } else if (extra.socket) {
-    const ghost = el('div', { class: 'pic drawn ghost' });
-    ghost.innerHTML = iconFor(extra.socket);
-    c.append(ghost);
-  }
-  if (extra.hot) c.append(el('span', { class: 'hot' }, extra.key ? extra.key.toUpperCase() : String(extra.hot)));
+interface CellExtra { key?: string | null; hot?: number; socket?: string }
+function cell(at: Loc, extra: CellExtra = {}): HTMLElement {
+  const c = tagLoc(el('div', { class: `cell${at.in === 'gear' ? ' socket' : ''}` }), at);
+  paint(c, null, extra);
   return c;
 }
 
-function grid(where: 'satchel' | 'side', size: number, items: Item[], hotbar = 0, keys: (string | null)[] = []): HTMLElement {
-  const g = el('div', { class: 'grid' });
-  const by = new Map(items.map((i) => [i.slot, i]));
-  const q = search.trim().toLowerCase();
-  const cats = FILTERS.find((f) => f.id === filter)?.cats ?? [];
-  for (let s = 1; s <= size; s++) {
-    const it = by.get(s) ?? null;
-    const dim = !!it && where === 'satchel' && ((cats.length > 0 && !cats.includes(it.category)) || (q !== '' && !it.label.toLowerCase().includes(q)));
-    g.append(cell({ in: where, slot: s }, it, { dim, ...(where === 'satchel' && s <= hotbar ? { hot: s, key: keys[s - 1] ?? null } : {}) }));
+/** Fills a cell for an item (or none). Does nothing when it already shows exactly that. */
+function paint(c: HTMLElement, item: Item | null, extra: CellExtra = {}) {
+  const at = locs.get(c)!;
+  const sig = item ? `${item.name}|${item.count}|${item.label}|${item.icons[0] ?? ''}|${item.weight}` : '';
+  const full = `${sig}#${extra.hot ?? ''}${extra.key ?? ''}`;
+  if (c.dataset.sig === full) return;
+  const before = c.dataset.sig?.split('#')[0] ?? '';
+  c.dataset.sig = full;
+  c.classList.toggle('full', !!item);
+  const kids: HTMLElement[] = [];
+  if (item) {
+    kids.push(picture(item));
+    if (item.count > 1) kids.push(el('span', { class: 'count' }, shortCount(item.count)));
+    if (at.in !== 'gear') kids.push(el('span', { class: 'wt' }, grams(item.weight * item.count)));
+  } else if (extra.socket) {
+    const ghost = el('div', { class: 'pic drawn ghost' });
+    ghost.innerHTML = iconFor(extra.socket);
+    kids.push(ghost);
   }
-  return g;
+  if (extra.hot) kids.push(el('span', { class: 'hot' }, extra.key ? extra.key.toUpperCase() : String(extra.hot)));
+  c.replaceChildren(...kids);
+  // Something new landed here, or the stack grew: a little glow so the eye finds it.
+  const [wasName, wasCount] = before.split('|');
+  if (item && glow && (wasName !== item.name || Number(wasCount) < item.count)) {
+    c.classList.remove('landed');
+    void c.offsetWidth;
+    c.classList.add('landed');
+  }
 }
 
 /* ---------------- the screen ---------------- */
 
 const overlay = el('div', { class: 'overlay' });
+let built = false;
+/** Off while the page is first filled, so opening doesn't make every slot glow. */
+let glow = false;
 
-/** Menus, dialogs and the tooltip live on their own layer, so hovering never rebuilds the screen. */
-function renderOverlay() {
-  const kids: HTMLElement[] = [];
-  if (v && menu) kids.push(menuBox(menu));
-  if (v && dialog) kids.push(dialogBox());
-  if (v && tip && !menu && !dialog && !drag) kids.push(tipBox(tip));
-  overlay.replaceChildren(...kids);
+/** References into the page, so updates go straight to what changed. */
+const ui = {
+  slotsUsed: el('div', { class: 'sub' }),
+  purse: el('b', {}),
+  weight: null as unknown as HTMLElement,
+  wNow: el('b', {}),
+  wMax: el('span', {}),
+  wPct: el('em', {}),
+  wFree: el('div', { class: 'wfree' }),
+  bar: el('div', { class: 'bar' }),
+  barFill: el('i', {}),
+  barAdd: el('i', { class: 'add' }),
+  search: null as unknown as HTMLInputElement,
+  satchelGrid: el('div', { class: 'grid' }),
+  satchelCells: [] as HTMLElement[],
+  sockets: new Map<GearSlot, { wrap: HTMLElement; cell: HTMLElement; label: HTMLElement }>(),
+  hotbar: el('div', { class: 'hotbar' }),
+  hotCells: [] as HTMLElement[],
+  sidePanel: el('section', { class: 'panel side frame' }),
+  sideShape: '',
+  sideCells: [] as HTMLElement[],
+  sideWeight: null as null | { now: HTMLElement; fill: HTMLElement; add: HTMLElement; bar: HTMLElement },
+  msg: el('div', { class: 'msg' }),
+};
+
+function setMessage(m: string, kind: 'err' | 'ok' = 'err') {
+  ui.msg.textContent = m;
+  ui.msg.className = `msg ${kind}${m ? ' on' : ''}`;
+  if (m) { ui.msg.classList.remove('shake'); void ui.msg.offsetWidth; if (kind === 'err') ui.msg.classList.add('shake'); }
 }
 
-/** Search and the tabs only dim cells; no need to rebuild anything for that. */
-function applyFilter() {
-  if (!v) return;
-  const q = search.trim().toLowerCase();
-  const cats = FILTERS.find((f) => f.id === filter)?.cats ?? [];
-  for (const c of Array.from(root.querySelectorAll<HTMLElement>('.satchel .grid .cell'))) {
-    const it = itemAt(JSON.parse(c.dataset.loc!) as Loc);
-    c.classList.toggle('dim', !!it && ((cats.length > 0 && !cats.includes(it.category)) || (q !== '' && !it.label.toLowerCase().includes(q))));
-  }
-  for (const b of Array.from(root.querySelectorAll<HTMLElement>('.tab'))) b.classList.toggle('on', b.dataset.f === filter);
-}
-
-function setMessage(m: string) {
-  message = m;
-  const box = root.querySelector('footer .msg');
-  if (box) { box.textContent = m; box.classList.toggle('on', !!m); }
-}
-
-function render() {
+/** Builds the whole page. Only on open, on a language change, or when the satchel's size changes. */
+function build() {
   if (!v) return;
   const view = v;
-  const pct = view.satchel.maxWeight ? Math.min(100, (view.satchel.weight / view.satchel.maxWeight) * 100) : 0;
 
   // Left: the satchel
-  const searchBox = el('input', { class: 'search', type: 'text', placeholder: t('inventory.ui.search'), value: search, spellcheck: 'false' });
+  const searchBox = el('input', { class: 'search', type: 'text', placeholder: t('inventory.ui.search'), spellcheck: 'false' });
+  searchBox.value = search;
   searchBox.oninput = () => { search = searchBox.value; applyFilter(); };
+  searchBox.onkeydown = (e) => { if (e.key === 'Escape' && searchBox.value) { e.stopPropagation(); e.preventDefault(); search = searchBox.value = ''; applyFilter(); searchBox.blur(); } };
+  ui.search = searchBox;
   const tabs = el('div', { class: 'tabs' }, ...FILTERS.map((f) => {
     const b = el('button', { class: `tab${filter === f.id ? ' on' : ''}`, type: 'button', title: t(`inventory.ui.filter.${f.id}`) });
     b.dataset.f = f.id;
@@ -182,34 +250,42 @@ function render() {
     b.onclick = () => { filter = f.id; applyFilter(); };
     return b;
   }));
-  const used = view.satchel.items.length;
+  const sortBtn = el('button', { class: 'tool-btn', type: 'button', title: t('inventory.ui.sortHint') }, glyph('refresh'), el('span', {}, t('inventory.ui.sort')));
+  sortBtn.onclick = () => send('sort', { where: 'satchel' });
+
+  ui.satchelCells = [];
+  for (let s = 1; s <= view.satchel.size; s++) {
+    ui.satchelCells.push(cell({ in: 'satchel', slot: s }, s <= view.hotbar ? { hot: s } : {}));
+  }
+  ui.satchelGrid.replaceChildren(...ui.satchelCells);
+  ui.bar.replaceChildren(ui.barFill, ui.barAdd);
+  ui.weight = el('div', { class: 'weight' },
+    el('div', { class: 'wline' }, ui.wNow, ui.wMax, ui.wPct),
+    ui.bar,
+    ui.wFree,
+  );
   const satchel = el('section', { class: 'panel satchel frame' },
     el('header', {},
       el('div', { class: 'crest' }, el('span', { class: 'glyph' })),
-      el('div', { class: 'titles' }, el('h2', {}, t('inventory.ui.satchel')), el('div', { class: 'sub' }, t('inventory.ui.slotsUsed', { used, size: view.satchel.size }))),
-      el('div', { class: 'purse' }, el('span', {}, t('inventory.ui.purse')), el('b', {}, formatCoins(view.purse, 'short', language()))),
+      el('div', { class: 'titles' }, el('h2', {}, t('inventory.ui.satchel')), ui.slotsUsed),
+      el('div', { class: 'purse' }, el('span', {}, t('inventory.ui.purse')), ui.purse),
     ),
-    el('div', { class: 'weight' },
-      el('div', { class: 'wline' }, el('b', {}, grams(view.satchel.weight)), el('span', {}, view.satchel.maxWeight ? ` ${t('inventory.ui.of', { max: grams(view.satchel.maxWeight) })}` : ''), el('em', {}, view.satchel.maxWeight ? `${Math.round(pct)}%` : '')),
-      view.satchel.maxWeight ? el('div', { class: `bar${pct > 90 ? ' heavy' : ''}` }, el('i', { style: `width:${pct}%` })) : null,
-    ),
-    el('div', { class: 'tools' }, searchBox, tabs),
-    grid('satchel', view.satchel.size, view.satchel.items, view.hotbar, view.keys ?? []),
+    ui.weight,
+    el('div', { class: 'tools' }, el('div', { class: 'searchrow' }, searchBox, sortBtn), tabs),
+    ui.satchelGrid,
   );
-  satchel.querySelector('.crest .glyph')!.innerHTML = iconFor('misc');
+  satchel.querySelector('.crest .glyph')!.innerHTML = iconFor('satchel');
 
   // Middle: the looking glass, with gear sockets either side and the hotbar below
+  ui.sockets.clear();
   const sockets = (s: 'l' | 'r') => el('div', { class: `sockets ${s}` }, ...GEAR.filter((g) => g.side === s).map((g) => {
-    const it = view.equipment[g.slot];
-    return el('div', { class: `gear ${s}${it ? ' worn' : ''}` },
-      cell({ in: 'gear', slot: g.slot }, it, { socket: g.slot }),
-      el('div', { class: 'gl' }, el('span', {}, t(`inventory.ui.gear.${g.slot}`)), el('b', {}, it ? it.label : t('inventory.ui.nothing'))),
-    );
+    const c = cell({ in: 'gear', slot: g.slot }, { socket: g.slot });
+    const label = el('b', {});
+    const wrap = el('div', { class: `gear ${s}` }, c, el('div', { class: 'gl' }, el('span', {}, t(`inventory.ui.gear.${g.slot}`)), label));
+    ui.sockets.set(g.slot, { wrap, cell: c, label });
+    return wrap;
   }));
-  const mirror = el('div', { class: `mirror${mirrorOff ? ' off' : ''}`, id: 'mirror' },
-    el('div', { class: 'glass' }),
-    el('div', { class: 'arch' }),
-  );
+  const mirror = el('div', { class: `mirror${mirrorOff ? ' off' : ''}`, id: 'mirror' }, el('div', { class: 'glass' }), el('div', { class: 'arch' }));
   const turn = (by: number) => { const b = el('button', { class: 'rot', type: 'button', title: t(by < 0 ? 'inventory.ui.turnLeft' : 'inventory.ui.turnRight') }, glyph('turn', by < 0 ? 'flip' : '')); b.onclick = () => send('rotate', { by }); return b; };
   const frames = el('div', { class: 'framing' }, ...(['full', 'body', 'head'] as const).map((f) => {
     const b = el('button', { class: `fr${framing === f ? ' on' : ''}`, type: 'button' }, t(`inventory.ui.frame.${f}`));
@@ -220,67 +296,201 @@ function render() {
     };
     return b;
   }));
-  const hotbar = el('div', { class: 'hotbar' }, ...Array.from({ length: view.hotbar }, (_, i) => {
-    const it = view.satchel.items.find((x) => x.slot === i + 1) ?? null;
-    return cell({ in: 'satchel', slot: i + 1 }, it, { hot: i + 1, key: view.keys?.[i] ?? null });
-  }));
+  ui.hotCells = Array.from({ length: view.hotbar }, (_, i) => cell({ in: 'satchel', slot: i + 1 }, { hot: i + 1 }));
+  ui.hotbar.replaceChildren(...ui.hotCells);
   const stage = el('section', { class: 'stage' },
     el('div', { class: 'stage-title' }, el('span', { class: 'ornament' }, t('inventory.ui.lookingGlass'))),
     el('div', { class: 'dressing' }, sockets('l'), mirror, sockets('r')),
     el('div', { class: 'turn' }, turn(-30), el('span', {}, t('inventory.ui.dragToTurn')), turn(30), frames),
-    hotbar,
+    view.hotbar ? ui.hotbar : null,
   );
 
-  // Right: whatever's nearby
-  const side = view.side;
-  const sideTabs = view.nearby.length > 1 ? el('div', { class: 'places' }, ...view.nearby.map((n) => {
-    const b = el('button', { class: `place${side?.key === n.key ? ' on' : ''}`, type: 'button' }, n.label);
-    b.onclick = () => send('side', { key: n.key });
-    return b;
-  })) : null;
-  let sideBody: HTMLElement;
-  if (!side) {
-    sideBody = el('div', { class: 'empty' }, el('div', { class: 'glyph' }), el('h3', {}, t('inventory.ui.nothingNearby')), el('p', {}, t('inventory.ui.nothingNearbyHint')));
-  } else if (side.kind === 'ground' && side.items.length === 0) {
-    sideBody = el('div', { class: 'empty drop', 'data-loc': JSON.stringify({ in: 'side', slot: 1 }) }, el('div', { class: 'glyph' }), el('h3', {}, t('inventory.ui.leaveHere')), el('p', {}, t('inventory.ui.leaveHereHint')));
-  } else {
-    const sw = side.maxWeight ? Math.min(100, (side.weight / side.maxWeight) * 100) : 0;
-    sideBody = el('div', { class: 'sidebody' },
-      side.maxWeight ? el('div', { class: 'weight small' }, el('div', { class: 'wline' }, el('b', {}, grams(side.weight)), el('span', {}, ` ${t('inventory.ui.of', { max: grams(side.maxWeight) })}`)), el('div', { class: 'bar' }, el('i', { style: `width:${sw}%` }))) : null,
-      grid('side', side.size, side.items),
-    );
-  }
-  const sidePanel = el('section', { class: `panel side frame${side?.kind === 'stash' ? ' stash' : ''}` },
-    el('header', {},
-      el('div', { class: 'crest' }, el('span', { class: 'glyph' })),
-      el('div', { class: 'titles' }, el('h2', {}, side?.label ?? t('inventory.ui.nearby')), el('div', { class: 'sub' }, side?.sub ?? t('inventory.ui.nearbySub'))),
-    ),
-    sideTabs,
-    sideBody,
-  );
-  sidePanel.querySelector('.crest .glyph')!.innerHTML = iconFor(side?.kind === 'stash' ? 'valuable' : 'ingredient');
-  sidePanel.querySelector('.empty .glyph')?.insertAdjacentHTML('beforeend', iconFor(side ? 'ingredient' : 'valuable'));
+  // Right: whatever's nearby (filled by refresh)
+  ui.sideShape = '';
 
   const footer = el('footer', {},
     el('div', { class: 'hints' },
       el('span', {}, el('kbd', {}, t('inventory.ui.key.drag')), ` ${t('inventory.ui.hint.move')}`), el('span', {}, el('kbd', {}, 'Shift'), ` ${t('inventory.ui.hint.half')}`),
       el('span', {}, el('kbd', {}, 'Ctrl'), ` ${t('inventory.ui.hint.quick')}`), el('span', {}, el('kbd', {}, t('inventory.ui.key.rightClick')), ` ${t('inventory.ui.hint.options')}`),
-      el('span', {}, el('kbd', {}, t('inventory.ui.key.dblClick')), ` ${t('inventory.ui.hint.use')}`), el('span', {}, el('kbd', {}, 'Esc'), ` ${t('inventory.ui.hint.close')}`),
+      el('span', {}, el('kbd', {}, t('inventory.ui.key.dblClick')), ` ${t('inventory.ui.hint.use')}`), el('span', {}, el('kbd', {}, '/'), ` ${t('inventory.ui.hint.search')}`),
+      el('span', {}, el('kbd', {}, 'Esc'), ` ${t('inventory.ui.hint.close')}`),
     ),
-    el('div', { class: `msg${message ? ' on' : ''}` }, message),
+    ui.msg,
     el('div', { class: 'credit' }, t('inventory.ui.credit')),
   );
   const close = el('button', { class: 'close', type: 'button', title: t('inventory.ui.closeEsc') }, glyph('close'));
   close.onclick = closeScreen;
 
-  root.replaceChildren(el('div', { class: 'veil' }), el('div', { class: 'layout' }, satchel, stage, sidePanel), footer, close, overlay);
-  renderOverlay();
+  root.replaceChildren(el('div', { class: 'veil' }), el('div', { class: 'layout' }, satchel, stage, ui.sidePanel), footer, close, overlay);
+  built = true;
+  glow = false;
+  refresh();
+  glow = true;
   requestAnimationFrame(reportMirror);
+}
+
+/** Brings the page up to date with `v`, touching only what changed. */
+function refresh() {
+  if (!v || !built) return;
+  const view = v;
+  reindex();
+  if (ui.satchelCells.length !== view.satchel.size || ui.hotCells.length !== view.hotbar) { build(); return; }
+
+  // Header and weight
+  ui.slotsUsed.textContent = t('inventory.ui.slotsUsed', { used: view.satchel.items.length, size: view.satchel.size });
+  ui.purse.textContent = formatCoins(view.purse, 'short', language());
+  paintWeight();
+
+  // Slots
+  const keys = view.keys ?? [];
+  for (let s = 1; s <= view.satchel.size; s++) {
+    paint(ui.satchelCells[s - 1]!, itemAt({ in: 'satchel', slot: s }), s <= view.hotbar ? { hot: s, key: keys[s - 1] ?? null } : {});
+  }
+  for (let i = 0; i < ui.hotCells.length; i++) paint(ui.hotCells[i]!, itemAt({ in: 'satchel', slot: i + 1 }), { hot: i + 1, key: keys[i] ?? null });
+  for (const g of GEAR) {
+    const s = ui.sockets.get(g.slot)!;
+    const it = view.equipment[g.slot];
+    paint(s.cell, it, { socket: g.slot });
+    s.wrap.classList.toggle('worn', !!it);
+    s.label.textContent = it ? it.label : t('inventory.ui.nothing');
+  }
+  refreshSide();
+  applyFilter();
+  if (menu && !itemAt(menu.at)) menu = null;
+  if (tip) { const now = itemAt(tip.at); tip = now ? { ...tip, item: now } : null; }
+  renderOverlay();
+}
+
+/** The satchel's weight line and bar, with a preview of what's being dragged in. */
+function paintWeight(adding = 0) {
+  if (!v) return;
+  const { weight, maxWeight } = v.satchel;
+  ui.wNow.textContent = grams(weight + adding);
+  ui.wMax.textContent = maxWeight ? ` ${t('inventory.ui.of', { max: grams(maxWeight) })}` : '';
+  const pct = maxWeight ? Math.min(100, (weight / maxWeight) * 100) : 0;
+  const after = maxWeight ? ((weight + adding) / maxWeight) * 100 : 0;
+  ui.wPct.textContent = maxWeight ? `${Math.round(adding ? after : pct)}%` : '';
+  ui.bar.hidden = !maxWeight;
+  ui.barFill.style.width = `${pct}%`;
+  ui.barAdd.style.left = `${pct}%`;
+  ui.barAdd.style.width = `${Math.max(0, Math.min(100, after) - pct)}%`;
+  const over = !!maxWeight && weight + adding > maxWeight;
+  ui.bar.classList.toggle('heavy', pct > 90 && !adding);
+  ui.bar.classList.toggle('over', over);
+  ui.weight.classList.toggle('previewing', adding > 0);
+  ui.wFree.textContent = maxWeight
+    ? over ? t('inventory.ui.overBy', { w: grams(weight + adding - maxWeight) }) : t('inventory.ui.room', { w: grams(Math.max(0, maxWeight - weight - adding)) })
+    : t('inventory.ui.noLimit');
+  ui.wFree.classList.toggle('bad', over);
+}
+
+/** The side panel: rebuilt when it's a different place, otherwise only its slots and weight change. */
+function refreshSide() {
+  if (!v) return;
+  const side = v.side;
+  const panel = ui.sidePanel;
+  const empty = !side || (side.kind === 'ground' && side.items.length === 0);
+  const shape = JSON.stringify([side?.key, side?.kind, side?.label, side?.sub, side?.size, side?.maxWeight, empty, v.nearby, language()]);
+  if (shape !== ui.sideShape) {
+    ui.sideShape = shape;
+    ui.sideCells = [];
+    ui.sideWeight = null;
+    panel.className = `panel side frame${side?.kind === 'stash' ? ' stash' : ''}`;
+    const sideTabs = v.nearby.length > 1 ? el('div', { class: 'places' }, ...v.nearby.map((n) => {
+      const b = el('button', { class: `place${side?.key === n.key ? ' on' : ''}`, type: 'button' }, n.label);
+      b.onclick = () => send('side', { key: n.key });
+      return b;
+    })) : null;
+    let body: HTMLElement;
+    let actions: HTMLElement | null = null;
+    if (!side) {
+      body = el('div', { class: 'empty' }, el('div', { class: 'glyph' }), el('h3', {}, t('inventory.ui.nothingNearby')), el('p', {}, t('inventory.ui.nothingNearbyHint')));
+    } else if (empty) {
+      body = tagLoc(el('div', { class: 'empty drop' }, el('div', { class: 'glyph' }), el('h3', {}, t('inventory.ui.leaveHere')), el('p', {}, t('inventory.ui.leaveHereHint'))), { in: 'side', slot: 1 });
+    } else {
+      const g = el('div', { class: 'grid' });
+      for (let s = 1; s <= side.size; s++) { const c = cell({ in: 'side', slot: s }); ui.sideCells.push(c); g.append(c); }
+      let weight: HTMLElement | null = null;
+      if (side.maxWeight) {
+        const now = el('b', {}), fill = el('i', {}), add = el('i', { class: 'add' }), bar = el('div', { class: 'bar' }, fill, add);
+        ui.sideWeight = { now, fill, add, bar };
+        weight = el('div', { class: 'weight small' }, el('div', { class: 'wline' }, now, el('span', {}, ` ${t('inventory.ui.of', { max: grams(side.maxWeight) })}`)), bar);
+      }
+      const take = el('button', { class: 'tool-btn gold', type: 'button', title: t('inventory.ui.takeAllHint') }, glyph('bring'), el('span', {}, t('inventory.ui.takeAll')));
+      take.onclick = () => send('takeAll', { side: sideKey() });
+      const tidy = el('button', { class: 'tool-btn', type: 'button', title: t('inventory.ui.sortHint') }, glyph('refresh'), el('span', {}, t('inventory.ui.sort')));
+      tidy.onclick = () => send('sort', { where: 'side', side: sideKey() });
+      const stow = side.kind === 'stash' ? el('button', { class: 'tool-btn', type: 'button', title: t('inventory.ui.stowHint') }, glyph('box'), el('span', {}, t('inventory.ui.stow'))) : null;
+      if (stow) stow.onclick = () => send('stow', { side: sideKey() });
+      actions = el('div', { class: 'side-actions' }, take, stow, tidy);
+      body = el('div', { class: 'sidebody' }, weight, g);
+    }
+    panel.replaceChildren(
+      el('header', {},
+        el('div', { class: 'crest' }, el('span', { class: 'glyph' })),
+        el('div', { class: 'titles' }, el('h2', {}, side?.label ?? t('inventory.ui.nearby')), el('div', { class: 'sub' }, side?.sub ?? t('inventory.ui.nearbySub'))),
+      ),
+      ...[sideTabs, body, actions].filter((x): x is HTMLElement => !!x),
+    );
+    panel.querySelector('.crest .glyph')!.innerHTML = iconFor(side?.kind === 'stash' ? 'valuable' : 'ingredient');
+    panel.querySelector('.empty .glyph')?.insertAdjacentHTML('beforeend', iconFor(side ? 'ingredient' : 'valuable'));
+  }
+  if (!side || empty) return;
+  for (let s = 1; s <= ui.sideCells.length; s++) paint(ui.sideCells[s - 1]!, itemAt({ in: 'side', slot: s }));
+  paintSideWeight();
+}
+
+function paintSideWeight(adding = 0) {
+  const w = ui.sideWeight;
+  const side = v?.side;
+  if (!w || !side?.maxWeight) return;
+  const pct = Math.min(100, (side.weight / side.maxWeight) * 100);
+  const after = Math.min(100, ((side.weight + adding) / side.maxWeight) * 100);
+  w.now.textContent = grams(side.weight + adding);
+  w.fill.style.width = `${pct}%`;
+  w.add.style.left = `${pct}%`;
+  w.add.style.width = `${Math.max(0, after - pct)}%`;
+  w.bar.classList.toggle('over', side.weight + adding > side.maxWeight);
+}
+
+/** Menus, dialogs and the tooltip live on their own layer, so hovering never rebuilds the screen. */
+function renderOverlay() {
+  const kids: HTMLElement[] = [];
+  if (v && menu) kids.push(menuBox(menu));
+  if (v && dialog) kids.push(dialogBox());
+  if (v && tip && !menu && !dialog && !drag) kids.push(tipBox(tip));
+  overlay.replaceChildren(...kids);
+  // Keep the menu on screen: measured once it exists, nudged in if it spills over an edge.
+  const ctx = overlay.querySelector<HTMLElement>('.ctx');
+  if (ctx) {
+    const r = ctx.getBoundingClientRect();
+    if (r.right > innerWidth - 8) ctx.style.left = `${Math.max(8, innerWidth - r.width - 8)}px`;
+    if (r.bottom > innerHeight - 8) ctx.style.top = `${Math.max(8, innerHeight - r.height - 8)}px`;
+  }
+  dialogFocus?.();
+  dialogFocus = null;
+}
+let dialogFocus: (() => void) | null = null;
+
+/** Search and the tabs only dim cells; no need to rebuild anything for that. */
+function applyFilter() {
+  if (!v) return;
+  const q = search.trim() !== '' || filter !== 'all';
+  let shown = 0;
+  for (const c of ui.satchelCells) {
+    const it = itemAt(locs.get(c)!);
+    const hit = !!it && matches(it);
+    if (hit) shown++;
+    c.classList.toggle('dim', q && !!it && !hit);
+    c.classList.toggle('hit', q && hit && search.trim() !== '');
+  }
+  ui.satchelGrid.classList.toggle('filtered', q);
+  ui.satchelGrid.dataset.none = q && !shown ? t('inventory.ui.noMatch') : '';
+  for (const b of Array.from(root.querySelectorAll<HTMLElement>('.tab'))) b.classList.toggle('on', b.dataset.f === filter);
 }
 
 /* ---------------- the live figure ---------------- */
 
-let framing: 'full' | 'body' | 'head' = 'full';
 let lastRect = '';
 function reportMirror() {
   const m = document.getElementById('mirror')?.querySelector('.glass');
@@ -292,30 +502,40 @@ function reportMirror() {
   lastRect = key;
   send('preview', { rect });
 }
-window.addEventListener('resize', () => { lastRect = ''; reportMirror(); });
+let resizeQueued = false;
+window.addEventListener('resize', () => {
+  if (resizeQueued) return;
+  resizeQueued = true;
+  requestAnimationFrame(() => { resizeQueued = false; lastRect = ''; reportMirror(); });
+});
 
 /* ---------------- right-click menu ---------------- */
 
 function menuBox(m: { x: number; y: number; at: Loc }): HTMLElement {
   const it = itemAt(m.at);
-  const box = el('div', { class: 'ctx', style: `left:${Math.min(m.x, innerWidth - 230)}px;top:${Math.min(m.y, innerHeight - 320)}px` });
+  const box = el('div', { class: 'ctx', style: `left:${m.x}px;top:${m.y}px` });
   if (!it || !v) return box;
-  const row = (label: string, fn: () => void, cls = '') => { const b = el('button', { class: `row ${cls}`, type: 'button' }, label); b.onclick = (e) => { e.stopPropagation(); menu = null; fn(); renderOverlay(); }; box.append(b); };
+  const row = (label: string, fn: () => void, cls = '', hint = '') => {
+    const b = el('button', { class: `row ${cls}`, type: 'button' }, el('span', {}, label), hint ? el('kbd', {}, hint) : null);
+    b.onclick = (e) => { e.stopPropagation(); menu = null; fn(); renderOverlay(); };
+    box.append(b);
+  };
   box.append(el('div', { class: 'head' }, el('b', {}, it.label), el('span', {}, it.count > 1 ? `× ${it.count}` : '')));
   if (m.at.in === 'satchel') {
     const slot = m.at.slot;
-    if (it.gear) row(t('inventory.ui.menu.wear'), () => send('use', { slot }), 'gold');
-    else if (it.usable) row(t('inventory.ui.menu.use'), () => send('use', { slot }), 'gold');
-    if (v.side) row(t('inventory.ui.menu.putIn', { place: v.side.label }), () => send('quick', { from: m.at, side: sideKey() }));
+    if (it.gear) row(t('inventory.ui.menu.wear'), () => send('use', { slot }), 'gold', t('inventory.ui.key.dblClick'));
+    else if (it.usable) row(t('inventory.ui.menu.use'), () => send('use', { slot }), 'gold', t('inventory.ui.key.dblClick'));
+    if (v.side) row(t('inventory.ui.menu.putIn', { place: v.side.label }), () => send('quick', { from: m.at, side: sideKey() }), '', 'Ctrl');
     if (it.count > 1) row(t('inventory.ui.menu.split'), () => { dialog = { kind: 'split', at: m.at, item: it, n: Math.floor(it.count / 2) }; });
-    if (v.people.length) row(t('inventory.ui.menu.giveTo'), () => { dialog = { kind: 'give', at: m.at, item: it, n: it.count > 1 ? 1 : 1, to: v!.people[0]!.id }; });
+    if (v.people.length) row(t('inventory.ui.menu.giveTo'), () => { dialog = { kind: 'give', at: m.at, item: it, n: 1, to: v!.people[0]!.id }; });
     row(t(it.count > 1 ? 'inventory.ui.menu.dropSome' : 'inventory.ui.menu.drop'), () => { if (it.count > 1) dialog = { kind: 'drop', at: m.at, item: it, n: it.count }; else send('drop', { from: m.at }); });
+    box.append(el('div', { class: 'sep' }));
     row(t('inventory.ui.menu.vanish'), () => { dialog = { kind: 'destroy', at: m.at, item: it, n: 1 }; }, 'danger');
   } else if (m.at.in === 'gear') {
-    row(t('inventory.ui.menu.takeOff'), () => send('unequip', { slot: m.at.slot }), 'gold');
+    row(t('inventory.ui.menu.takeOff'), () => send('unequip', { slot: m.at.slot }), 'gold', t('inventory.ui.key.dblClick'));
     row(t('inventory.ui.menu.drop'), () => send('drop', { from: m.at }));
   } else {
-    row(t('inventory.ui.menu.take'), () => send('quick', { from: m.at, side: sideKey() }), 'gold');
+    row(t('inventory.ui.menu.take'), () => send('quick', { from: m.at, side: sideKey() }), 'gold', t('inventory.ui.key.dblClick'));
     if (it.count > 1) row(t('inventory.ui.menu.takeSome'), () => { dialog = { kind: 'take', at: m.at, item: it, n: Math.ceil(it.count / 2) }; });
   }
   return box;
@@ -323,17 +543,27 @@ function menuBox(m: { x: number; y: number; at: Loc }): HTMLElement {
 
 /* ---------------- how many / who to ---------------- */
 
-function freeSatchelSlot(): number | null {
-  if (!v) return null;
-  const used = new Set(v.satchel.items.map((i) => i.slot));
-  for (let s = 1; s <= v.satchel.size; s++) if (!used.has(s)) return s;
+function freeSlot(items: Item[], size: number, from = 1): number | null {
+  const used = new Set(items.map((i) => i.slot));
+  for (let s = from; s <= size; s++) if (!used.has(s)) return s;
+  for (let s = 1; s < from; s++) if (!used.has(s)) return s;
   return null;
 }
-function freeSideSlot(): number | null {
-  if (!v?.side) return null;
-  const used = new Set(v.side.items.map((i) => i.slot));
-  for (let s = 1; s <= v.side.size; s++) if (!used.has(s)) return s;
-  return null;
+/** A free satchel slot, past the hotbar when there's one, so a split doesn't land on a hotkey. */
+const freeSatchelSlot = () => (v ? freeSlot(v.satchel.items, v.satchel.size, v.hotbar + 1) : null);
+const freeSideSlot = () => (v?.side ? freeSlot(v.side.items, v.side.size) : null);
+
+function confirmDialog() {
+  const d = dialog;
+  if (!d) return;
+  const n = d.n;
+  if (d.kind === 'split') { const to = freeSatchelSlot(); if (to === null) flash(t('inventory.ui.noFreeSlot')); else send('move', { from: d.at, to: { in: 'satchel', slot: to }, count: n }); }
+  if (d.kind === 'drop') send('drop', { from: d.at, count: n });
+  if (d.kind === 'destroy') send('destroy', { slot: d.at.slot, count: n });
+  if (d.kind === 'give' && d.to) send('give', { slot: d.at.slot, count: n, to: d.to });
+  if (d.kind === 'take') { const to = freeSatchelSlot(); if (to !== null) send('move', { from: d.at, to: { in: 'satchel', slot: to }, count: n, side: sideKey() }); else flash(t('inventory.satchelFull')); }
+  dialog = null;
+  renderOverlay();
 }
 
 function dialogBox(): HTMLElement {
@@ -341,63 +571,66 @@ function dialogBox(): HTMLElement {
   const max = d.kind === 'split' ? d.item.count - 1 : d.item.count;
   const range = el('input', { class: 'range', type: 'range', min: '1', max: String(Math.max(1, max)), value: String(Math.min(d.n, max)) });
   const num = el('input', { class: 'num', type: 'number', min: '1', max: String(Math.max(1, max)), value: String(Math.min(d.n, max)) });
-  const set = (n: number) => { d.n = Math.max(1, Math.min(max, Math.floor(n) || 1)); range.value = num.value = String(d.n); };
+  const weight = el('span', { class: 'qweight' });
+  const set = (n: number) => {
+    d.n = Math.max(1, Math.min(max, Math.floor(n) || 1));
+    range.value = num.value = String(d.n);
+    range.style.setProperty('--fill', `${max > 1 ? ((d.n - 1) / (max - 1)) * 100 : 100}%`);
+    weight.textContent = grams(d.item.weight * d.n);
+  };
+  set(d.n);
   range.oninput = () => set(Number(range.value));
   num.oninput = () => set(Number(num.value));
+  num.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); confirmDialog(); } };
+  const quickPick = (label: string, n: number) => { const b = el('button', { class: 'pick', type: 'button' }, label); b.onclick = () => set(n); return b; };
   const go = el('button', { class: `btn btn-gold${d.kind === 'destroy' ? ' danger' : ''}`, type: 'button' }, t(`inventory.ui.verb.${d.kind}`));
   const back = el('button', { class: 'btn btn-ghost', type: 'button' }, t('inventory.ui.cancel'));
   back.onclick = () => { dialog = null; renderOverlay(); };
-  go.onclick = () => {
-    const n = d.n;
-    if (d.kind === 'split') { const to = freeSatchelSlot(); if (to === null) { flash(t('inventory.ui.noFreeSlot')); } else send('move', { from: d.at, to: { in: 'satchel', slot: to }, count: n }); }
-    if (d.kind === 'drop') send('drop', { from: d.at, count: n });
-    if (d.kind === 'destroy') send('destroy', { slot: d.at.slot, count: n });
-    if (d.kind === 'give' && d.to) send('give', { slot: d.at.slot, count: n, to: d.to });
-    if (d.kind === 'take') { const to = freeSatchelSlot(); if (to !== null) send('move', { from: d.at, to: { in: 'satchel', slot: to }, count: n, side: sideKey() }); else flash(t('inventory.satchelFull')); }
-    dialog = null;
-    renderOverlay();
-  };
+  go.onclick = confirmDialog;
   const people = d.kind === 'give' ? el('div', { class: 'people' }, ...v!.people.map((p) => {
     const b = el('button', { class: `who${d.to === p.id ? ' on' : ''}`, type: 'button' }, el('b', {}, p.name), el('span', {}, `#${p.id}`));
-    b.onclick = () => { d.to = p.id; renderOverlay(); };
+    b.onclick = () => { d.to = p.id; for (const x of Array.from(overlay.querySelectorAll('.who'))) x.classList.toggle('on', x === b); };
     return b;
   })) : null;
+  dialogFocus = () => { if (max > 1) { num.focus(); num.select(); } else go.focus(); };
   return el('div', { class: 'modal' }, el('div', { class: 'qcard frame' },
     el('div', { class: 'big' }, picture(d.item, 'pic hero')),
     el('h3', {}, t(`inventory.ui.dialog.${d.kind}`)),
-    el('p', { class: 'what' }, d.item.label),
+    el('p', { class: 'what' }, d.item.label, d.item.count > 1 ? el('span', { class: 'have' }, ` · ${t('inventory.ui.youHave', { n: d.item.count })}`) : null),
     people,
     d.kind === 'destroy' ? el('p', { class: 'warn' }, t('inventory.ui.evanesco')) : null,
     max > 1 ? el('div', { class: 'qty' }, range, num) : null,
+    max > 1 ? el('div', { class: 'picks' }, quickPick('1', 1), quickPick(t('inventory.ui.half'), Math.max(1, Math.floor(max / 2))), quickPick(t('inventory.ui.all'), max), weight) : null,
     el('div', { class: 'actions' }, back, go),
   ));
 }
 
 /* ---------------- tooltip ---------------- */
 
-const CATS = ['clothing', 'wand', 'food', 'potion', 'ingredient', 'book', 'document', 'tool', 'valuable', 'misc'];
-const cat = (c: string) => t(`inventory.ui.cat.${CATS.includes(c) ? c : 'misc'}`);
-const slotName = (s: GearSlot) => t(`inventory.ui.slot.${s}`);
+const TIP_W = 280;
+const tipPos = (x: number, y: number) => ({ left: x + TIP_W + 24 > innerWidth ? x - TIP_W - 14 : x + 18, top: Math.max(8, Math.min(y + 14, innerHeight - 240)) });
 function tipBox(tp: { item: Item; x: number; y: number; at: Loc }): HTMLElement {
   const i = tp.item;
-  const left = tp.x + 300 > innerWidth ? tp.x - 290 : tp.x + 18;
-  const top = Math.min(tp.y + 14, innerHeight - 220);
+  const { left, top } = tipPos(tp.x, tp.y);
+  const hot = tp.at.in === 'satchel' && v && tp.at.slot <= v.hotbar ? (v.keys?.[tp.at.slot - 1] ?? String(tp.at.slot)).toUpperCase() : null;
+  const action = tp.at.in === 'gear' ? t('inventory.ui.dblTakeOff') : tp.at.in === 'side' ? t('inventory.ui.dblTake') : i.gear ? t('inventory.ui.dblWear') : i.usable ? t('inventory.ui.dblUse') : '';
   return el('div', { class: 'tip', style: `left:${left}px;top:${top}px` },
-    el('div', { class: 'tcat' }, i.gear ? `${cat(CATS.includes(i.category) ? i.category : 'clothing')} · ${slotName(i.gear)}` : cat(i.category)),
+    el('div', { class: 'tcat' }, i.gear ? `${cat(CATS.includes(i.category) ? i.category : 'clothing')} · ${slotName(i.gear)}` : cat(i.category), tp.at.in === 'gear' ? el('span', { class: 'tag' }, t('inventory.ui.worn')) : null),
     el('h4', {}, i.label),
     i.description ? el('p', {}, i.description) : null,
-    el('div', { class: 'tmeta' }, el('span', {}, i.count > 1 ? `${i.count} × ${grams(i.weight)}` : grams(i.weight)), el('span', {}, tp.at.in === 'gear' ? t('inventory.ui.worn') : i.gear ? t('inventory.ui.dblWear') : i.usable ? t('inventory.ui.dblUse') : '')),
+    el('div', { class: 'tmeta' },
+      el('span', {}, i.count > 1 ? `${i.count} × ${grams(i.weight)} = ${grams(i.weight * i.count)}` : grams(i.weight)),
+      hot ? el('span', { class: 'hotkey' }, t('inventory.ui.onHotbar', { key: hot })) : null,
+    ),
+    action ? el('div', { class: 'thint' }, action) : null,
   );
 }
 
 /* ---------------- dragging ---------------- */
 
-let drag: null | { from: Loc; item: Item; x0: number; y0: number; half: boolean; ghost?: HTMLElement; started: boolean } = null;
-
-const locOf = (target: EventTarget | null): Loc | null => {
-  const c = (target as HTMLElement | null)?.closest?.('[data-loc]') as HTMLElement | null;
-  return c?.dataset.loc ? JSON.parse(c.dataset.loc) as Loc : null;
-};
+let drag: null | { from: Loc; item: Item; x0: number; y0: number; half: boolean; ghost?: HTMLElement; started: boolean; x: number; y: number; over: HTMLElement | null } = null;
+let dragFrame = 0;
+let hoverAt: Loc | null = null;
 
 root.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
@@ -406,7 +639,8 @@ root.addEventListener('pointerdown', (e) => {
   const it = at ? itemAt(at) : null;
   if (!at || !it || dialog) return;
   if (e.ctrlKey) { send('quick', { from: at, side: sideKey() }); return; }
-  drag = { from: at, item: it, x0: e.clientX, y0: e.clientY, half: e.shiftKey && it.count > 1, started: false };
+  e.preventDefault();
+  drag = { from: at, item: it, x0: e.clientX, y0: e.clientY, half: e.shiftKey && it.count > 1, started: false, x: e.clientX, y: e.clientY, over: null };
 });
 
 const mirrorDrag = { on: false, x: 0, pending: 0, queued: false };
@@ -426,6 +660,46 @@ root.addEventListener('pointerdown', (e) => {
   if (e.button === 0 && (e.target as HTMLElement).closest('#mirror')) { mirrorDrag.on = true; mirrorDrag.x = e.clientX; }
 });
 
+const dragCount = (d: NonNullable<typeof drag>) => (d.half ? Math.ceil(d.item.count / 2) : d.item.count);
+
+/** Grams this drag would add to the satchel (when it comes from elsewhere) or to the open trunk. */
+function dragLoad(d: NonNullable<typeof drag>, to: Loc | null): { satchel: number; side: number } {
+  const w = d.item.weight * dragCount(d);
+  if (!to) return { satchel: 0, side: 0 };
+  if (to.in === 'satchel' && d.from.in !== 'satchel') return { satchel: w, side: 0 };
+  if (to.in === 'side' && d.from.in !== 'side') return { satchel: 0, side: w };
+  return { satchel: 0, side: 0 };
+}
+
+/** Would the server say no to this drop? Only the cases we can tell for sure: wrong socket, too heavy. */
+function badDrop(d: NonNullable<typeof drag>, to: Loc): boolean {
+  if (!v) return false;
+  if (to.in === 'gear') return d.item.gear !== to.slot;
+  const there = itemAt(to);
+  const merges = !!there && there.name === d.item.name;
+  const load = dragLoad(d, to);
+  if (load.satchel && v.satchel.maxWeight && !there) return v.satchel.weight + load.satchel > v.satchel.maxWeight;
+  if (load.side && v.side?.maxWeight && !there) return v.side.weight + load.side > v.side.maxWeight;
+  return false;
+}
+
+/** All the work of a drag move happens once a frame, however many pointer events arrive. */
+function dragTick() {
+  dragFrame = 0;
+  const d = drag;
+  if (!d?.started || !d.ghost) return;
+  d.ghost.style.transform = `translate(${d.x - 36}px, ${d.y - 36}px) rotate(-4deg) scale(1.06)`;
+  const hit = (document.elementFromPoint(d.x, d.y) as HTMLElement | null)?.closest('[data-loc]') as HTMLElement | null;
+  if (hit === d.over) return;
+  d.over?.classList.remove('over', 'bad');
+  d.over = hit;
+  const to = hit ? locOf(hit) : null;
+  if (hit && to) hit.classList.add('over', ...(badDrop(d, to) ? ['bad'] : []));
+  const load = dragLoad(d, to);
+  paintWeight(load.satchel);
+  paintSideWeight(load.side);
+}
+
 window.addEventListener('pointermove', (e) => {
   if (mirrorDrag.on) {
     const dx = e.clientX - mirrorDrag.x;
@@ -433,48 +707,78 @@ window.addEventListener('pointermove', (e) => {
   }
   if (!drag) {
     const at = locOf(e.target);
+    hoverAt = at;
     const it = at ? itemAt(at) : null;
     const was = tip;
     tip = it && at ? { item: it, x: e.clientX, y: e.clientY, at } : null;
     if (!!was !== !!tip || (was && tip && (was.item.name !== tip.item.name || !sameLoc(was.at, tip.at)))) renderOverlay();
-    else if (tip) { const t = root.querySelector('.tip') as HTMLElement | null; if (t) { t.style.left = `${tip.x + 300 > innerWidth ? tip.x - 290 : tip.x + 18}px`; t.style.top = `${Math.min(tip.y + 14, innerHeight - 220)}px`; } }
+    else if (tip) {
+      const box = overlay.querySelector('.tip') as HTMLElement | null;
+      if (box) { const p = tipPos(tip.x, tip.y); box.style.left = `${p.left}px`; box.style.top = `${p.top}px`; }
+    }
     return;
   }
+  drag.x = e.clientX;
+  drag.y = e.clientY;
   if (!drag.started && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 5) return;
   if (!drag.started) {
     drag.started = true;
     tip = null;
     renderOverlay();
-    drag.ghost = el('div', { class: 'dragghost' }, picture(drag.item), drag.half || drag.item.count > 1 ? el('span', { class: 'count' }, String(drag.half ? Math.ceil(drag.item.count / 2) : drag.item.count)) : null);
+    const n = dragCount(drag);
+    drag.ghost = el('div', { class: 'dragghost' }, picture(drag.item), n > 1 ? el('span', { class: 'count' }, shortCount(n)) : null);
     document.body.append(drag.ghost);
     root.classList.add('dragging');
-    for (const c of Array.from(root.querySelectorAll<HTMLElement>('[data-loc]'))) if (sameLoc(JSON.parse(c.dataset.loc!), drag.from)) c.classList.add('lifted');
-    if (drag.item.gear) root.querySelector(`[data-loc='${JSON.stringify({ in: 'gear', slot: drag.item.gear })}']`)?.classList.add('wants');
+    for (const c of Array.from(root.querySelectorAll<HTMLElement>('[data-loc]'))) {
+      const at = locs.get(c);
+      if (at && sameLoc(at, drag.from)) c.classList.add('lifted');
+    }
+    // The socket it belongs in glows; the others go quiet.
+    for (const [slot, s] of ui.sockets) s.cell.classList.add(drag.item.gear === slot ? 'wants' : 'nope');
   }
-  drag.ghost!.style.transform = `translate(${e.clientX - 34}px, ${e.clientY - 34}px)`;
-  for (const c of Array.from(root.querySelectorAll('.over'))) c.classList.remove('over');
-  (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest('[data-loc]')?.classList.add('over');
+  if (!dragFrame) dragFrame = requestAnimationFrame(dragTick);
 });
+
+function endDrag() {
+  for (const c of Array.from(root.querySelectorAll('.lifted, .wants, .nope, .over'))) c.classList.remove('lifted', 'wants', 'nope', 'over', 'bad');
+  root.classList.remove('dragging');
+  paintWeight();
+  paintSideWeight();
+}
 
 window.addEventListener('pointerup', (e) => {
   mirrorDrag.on = false;
   const d = drag;
   drag = null;
+  if (dragFrame) { cancelAnimationFrame(dragFrame); dragFrame = 0; }
   if (!d) return;
-  d.ghost?.remove();
-  root.classList.remove('dragging');
   if (!d.started) return;
-  const target = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null);
+  const target = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
   let to = locOf(target);
   if (to && to.in === 'side' && target?.closest('.empty.drop')) to = { in: 'side', slot: freeSideSlot() ?? 1 };
-  const settle = () => { for (const c of Array.from(root.querySelectorAll('.lifted, .wants, .over'))) c.classList.remove('lifted', 'wants', 'over'); };
-  if (!to || sameLoc(to, d.from)) { settle(); return; }
+  // Let go over nothing: the picture floats back where it came from.
+  if (!to || sameLoc(to, d.from)) { returnGhost(d); endDrag(); refresh(); return; }
   const count = d.half ? Math.ceil(d.item.count / 2) : undefined;
-  if (to.in === 'gear' && d.item.gear && to.slot !== d.item.gear) { settle(); flash(t('inventory.ui.goesIn', { slot: slotName(d.item.gear) })); return; }
+  const refuse = to.in === 'gear' ? (d.item.gear ? (to.slot !== d.item.gear ? t('inventory.ui.goesIn', { slot: slotName(d.item.gear) }) : null) : t('inventory.ui.cantWear')) : null;
+  if (refuse) { returnGhost(d); endDrag(); refresh(); flash(refuse); return; }
+  d.ghost?.remove();
   send('move', { from: d.from, to, ...(count ? { count } : {}), side: sideKey() });
+  endDrag();
   // Show it where it was dropped straight away; the server's answer follows and has the last word.
-  if (guessMove(d.from, to, count)) render(); else settle();
+  guessMove(d.from, to, count);
+  refresh();
 });
+
+/** Floats the dragged picture back to its own slot instead of making it vanish. */
+function returnGhost(d: NonNullable<typeof drag>) {
+  const g = d.ghost;
+  if (!g) return;
+  const home = root.querySelector<HTMLElement>(`[data-loc='${JSON.stringify(d.from)}']`)?.getBoundingClientRect();
+  if (!home) { g.remove(); return; }
+  g.classList.add('home');
+  g.style.transform = `translate(${home.left + home.width / 2 - 36}px, ${home.top + home.height / 2 - 36}px) scale(.9)`;
+  setTimeout(() => g.remove(), 200);
+}
 
 /* ---------------- clicks ---------------- */
 
@@ -498,10 +802,11 @@ root.addEventListener('contextmenu', (e) => {
 
 /* ---------------- open, update, close ---------------- */
 
-function flash(m: string) {
-  setMessage(m);
+let messageTimer = 0;
+function flash(m: string, kind: 'err' | 'ok' = 'err') {
+  setMessage(m, kind);
   clearTimeout(messageTimer);
-  messageTimer = window.setTimeout(() => setMessage(''), 4000);
+  messageTimer = window.setTimeout(() => setMessage(''), kind === 'err' ? 4000 : 2500);
 }
 
 /**
@@ -519,6 +824,7 @@ function guessMove(from: Loc, to: Loc, count?: number): boolean {
   if (!it || (there && there.name === it.name)) return false;
   if (from.in !== to.in && there) return false; // swaps across boxes can fail on weight
   if (from.in !== to.in && to.in === 'satchel' && v.satchel.maxWeight && v.satchel.weight + it.weight * it.count > v.satchel.maxWeight) return false;
+  if (from.in !== to.in && to.in === 'side' && v.side?.maxWeight && v.side.weight + it.weight * it.count > v.side.maxWeight) return false;
   a.splice(a.indexOf(it), 1);
   if (there) { b.splice(b.indexOf(there), 1); a.push({ ...there, slot: from.slot }); }
   b.push({ ...it, slot: to.slot });
@@ -529,34 +835,69 @@ function closeScreen() {
   root.classList.add('leaving');
   setTimeout(() => { root.hidden = true; root.classList.remove('leaving'); }, 220);
   menu = null; dialog = null; tip = null; drag = null; lastRect = '';
+  document.querySelector('.dragghost')?.remove();
   send('close');
 }
 
 on('open', (data: View) => {
-  v = data; message = ''; menu = null; dialog = null; tip = null; lastRect = '';
+  v = data; menu = null; dialog = null; tip = null; lastRect = '';
+  setMessage('');
   const wasHidden = root.hidden;
   root.hidden = false;
   root.classList.remove('leaving');
-  render();
+  built = false;
+  build();
   // The panels rise in once when it opens, not on every refresh.
   if (wasHidden) { root.classList.add('entering'); setTimeout(() => root.classList.remove('entering'), 450); }
 });
-on('update', (data: View) => { if (v?.keys && !data.keys) data.keys = v.keys; if (v && data.satchelKey === undefined) data.satchelKey = v.satchelKey; v = data; render(); });
+on('update', (data: View) => {
+  if (v?.keys && !data.keys) data.keys = v.keys;
+  if (v && data.satchelKey === undefined) data.satchelKey = v.satchelKey;
+  v = data;
+  if (drag) { reindex(); return; } // mid-drag: the next refresh after the drop catches up
+  refresh();
+});
 on('error', ({ message: m, key }: { message?: string; key?: string }) => { flash(m ?? t(key ?? 'inventory.ui.didntWork')); });
-onLanguage(() => { if (v && !root.hidden) render(); });
+on('moved', ({ n, what }: { n: number; what: string }) => { flash(t(what.endsWith('stow') ? 'inventory.ui.stowed' : 'inventory.ui.took', { n }), 'ok'); });
+onLanguage(() => { if (v && !root.hidden) build(); });
 on('close', () => { if (!root.hidden) root.hidden = true; lastRect = ''; });
-on('preview-off', () => { mirrorOff = true; render(); });
+on('preview-off', () => { mirrorOff = true; document.getElementById('mirror')?.classList.add('off'); });
+
+/** Which hotbar slot a key press means, going by the keys the player has bound (5 to 9 by default). */
+function hotbarSlotFor(e: KeyboardEvent): number | null {
+  if (!v?.hotbar) return null;
+  const k = e.key.toLowerCase();
+  for (let i = 0; i < v.hotbar; i++) {
+    const bound = (v.keys?.[i] ?? String(i + 5)).toLowerCase();
+    if (bound === k) return i + 1;
+  }
+  return null;
+}
 
 window.addEventListener('keydown', (e) => {
   if (root.hidden) return;
+  const typing = document.activeElement?.tagName === 'INPUT';
   if (e.key === 'Escape') {
     e.preventDefault();
     if (dialog || menu) { dialog = null; menu = null; renderOverlay(); return; }
     closeScreen();
+    return;
   }
-  // The key that opened it closes it too (I unless the player moved it), but not while typing.
+  if (dialog) { if (e.key === 'Enter' && !typing) { e.preventDefault(); confirmDialog(); } return; }
+  if (typing) return;
+  if ((e.key === '/' || (e.key.toLowerCase() === 'f' && (e.ctrlKey || e.metaKey))) && ui.search) { e.preventDefault(); ui.search.focus(); ui.search.select(); return; }
+  // A hotbar key: over an item it goes onto that hotbar slot, otherwise the slot is used.
+  const hot = !e.repeat ? hotbarSlotFor(e) : null;
+  if (hot) {
+    e.preventDefault();
+    const it = hoverAt ? itemAt(hoverAt) : null;
+    if (hoverAt && it && !(hoverAt.in === 'satchel' && hoverAt.slot === hot)) send('move', { from: hoverAt, to: { in: 'satchel', slot: hot }, side: sideKey() });
+    else if (itemAt({ in: 'satchel', slot: hot })) send('use', { slot: hot });
+    return;
+  }
+  // The key that opened it closes it too (I unless the player moved it).
   const key = (v?.satchelKey ?? 'i').toLowerCase();
-  if (e.key.toLowerCase() === key && !e.repeat && document.activeElement?.tagName !== 'INPUT') { e.preventDefault(); closeScreen(); }
+  if (e.key.toLowerCase() === key && !e.repeat) { e.preventDefault(); closeScreen(); }
 });
 
 send('ready');

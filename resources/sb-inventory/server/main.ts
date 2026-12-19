@@ -129,5 +129,10 @@ const game: InventoryGame = {
 };
 
 waitForSpellBox()
-  .then(async (sb) => Exports.register('inventory', await register(sb, { resourceDir, game })))
+  .then(async (sb) => {
+    const api = await register(sb, { resourceDir, game });
+    Exports.register('inventory', api);
+    // Trunk writes are gathered for a moment; make sure the last ones land before we go.
+    Events.on('resourceStop', (name) => { if (String(name) === 'sb-inventory') void api.flush(); });
+  })
   .catch((e: Error) => { console.error(`[sb-inventory] failed to start: ${e.message}`); reportServerError('sb-inventory', e, { context: 'starting up' }); });
