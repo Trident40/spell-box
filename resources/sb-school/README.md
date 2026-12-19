@@ -18,6 +18,10 @@ Each year is split into sections by house pairing (Gryffindor with Slytherin, Hu
 
 At every bell, students get the game's gold mission route to their classroom on the map, minimap and compass. Walk into the room and you're marked present. `/pointme` casts the Four-Point Spell if you'd rather be told which way to go.
 
+The school-day card on the HUD always answers "where should I be?": "Head to the Charms Classroom" until you're in the room, then "In your seat" with the lesson being taught, and in a free period or free time, what's next and at what time on the castle clock. `/timetable` marks the slot that's on now with ».
+
+After the night class at curfew, students get a few minutes (the curfew grace) and the route back to their common room before they count as out of bed.
+
 Every classroom and all four common rooms come already placed, using the game's own room data: the spot in the room and the room's actual shape, so "in class" and "in bed" mean inside the walls rather than near a dot. Nothing to set up there.
 
 Two places aren't in that data yet: the Great Hall and the Library. Stand in each and type `/place set <id>`. It's saved to `config/places.json`, and `/getloc` output pastes straight into that file too.
@@ -30,7 +34,7 @@ Each spell belongs to one subject and year (Lumos in first-year Charms, Expellia
 
 ## Moving on
 
-Students move up a year after 4 classes. O.W.L.s (year 5) and N.E.W.T.s (year 7) are graded from what they've mastered, then they graduate. From year 5, `/leaveschool` lets them go early.
+Students move up a year after 4 classes, and are told how many they've done after each one ("2 of 4 classes done in year 3"; `/school` shows it too). O.W.L.s (year 5) and N.E.W.T.s (year 7) are graded from what they've mastered, then they graduate. From year 5, `/leaveschool` lets them go early.
 
 Everyone keeps their Hogwarts record for life. Job bosses, Aurors and staff can pull it up with `/transcript <id>`, and players can hand theirs over with `/showrecord <id>`.
 
