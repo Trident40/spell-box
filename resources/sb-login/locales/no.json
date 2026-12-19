@@ -1,6 +1,7 @@
 {
   "login.opening": "Åpner portene…",
   "login.showPassword": "Vis passord",
+  "login.hidePassword": "Skjul passord",
   "login.capsLock": "Caps Lock er på",
   "login.strength.1": "Skjør",
   "login.strength.2": "Solid",
@@ -9,6 +10,7 @@
   "login.back": "Tilbake",
   "login.backToPin": "Tilbake til PIN",
   "login.didNotWork": "Det fungerte ikke.",
+  "login.retryIn": "Prøv igjen om {time}",
   "login.step1": "Steg I av II",
   "login.step2": "Steg II av II",
   "login.field.accountName": "Kontonavn",
@@ -40,6 +42,7 @@
   "login.credentials.badName": "Kontonavn er 3 til 20 bokstaver, tall, punktum, bindestreker eller understreker.",
   "login.credentials.shortPassword": "Passord må ha minst {count} tegn.",
   "login.credentials.mismatch": "Passordene stemmer ikke overens.",
+  "login.credentials.matches": "Passordene stemmer overens",
   "login.pin.title": "PIN-en din",
   "login.pin.newTitle": "En ny PIN",
   "login.pin.ledeExact": "{count} sifre. Du oppgir den hver gang du kobler til fra denne datamaskinen. Ikke noe som 1234 eller 0000.",

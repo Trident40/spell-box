@@ -1,6 +1,7 @@
 {
   "login.opening": "De poorten gaan open…",
   "login.showPassword": "Wachtwoord tonen",
+  "login.hidePassword": "Wachtwoord verbergen",
   "login.capsLock": "Caps Lock staat aan",
   "login.strength.1": "Wankel",
   "login.strength.2": "Stevig",
@@ -9,6 +10,7 @@
   "login.back": "Terug",
   "login.backToPin": "Terug naar pincode",
   "login.didNotWork": "Dat werkte niet.",
+  "login.retryIn": "Probeer het opnieuw over {time}",
   "login.step1": "Stap I van II",
   "login.step2": "Stap II van II",
   "login.field.accountName": "Accountnaam",
@@ -40,6 +42,7 @@
   "login.credentials.badName": "Accountnamen zijn 3 tot 20 letters, cijfers, punten, streepjes of underscores.",
   "login.credentials.shortPassword": "Wachtwoorden moeten minstens {count} tekens hebben.",
   "login.credentials.mismatch": "Die wachtwoorden komen niet overeen.",
+  "login.credentials.matches": "De wachtwoorden komen overeen",
   "login.pin.title": "Je pincode",
   "login.pin.newTitle": "Een nieuwe pincode",
   "login.pin.ledeExact": "{count} cijfers. Je geeft hem elke keer dat je vanaf deze computer binnenkomt. Niets als 1234 of 0000.",

@@ -1,6 +1,7 @@
 {
   "login.opening": "Die Tore öffnen sich…",
   "login.showPassword": "Passwort anzeigen",
+  "login.hidePassword": "Passwort verbergen",
   "login.capsLock": "Feststelltaste ist aktiv",
   "login.strength.1": "Schwach",
   "login.strength.2": "Solide",
@@ -9,6 +10,7 @@
   "login.back": "Zurück",
   "login.backToPin": "Zurück zur PIN",
   "login.didNotWork": "Das hat nicht geklappt.",
+  "login.retryIn": "Erneut versuchen in {time}",
   "login.step1": "Schritt I von II",
   "login.step2": "Schritt II von II",
   "login.field.accountName": "Kontoname",
@@ -40,6 +42,7 @@
   "login.credentials.badName": "Kontonamen haben 3 bis 20 Zeichen: Buchstaben, Zahlen, Punkte, Binde- oder Unterstriche.",
   "login.credentials.shortPassword": "Passwörter brauchen mindestens {count} Zeichen.",
   "login.credentials.mismatch": "Die Passwörter stimmen nicht überein.",
+  "login.credentials.matches": "Die Passwörter stimmen überein",
   "login.pin.title": "Deine PIN",
   "login.pin.newTitle": "Eine neue PIN",
   "login.pin.ledeExact": "{count} Ziffern. Du gibst sie jedes Mal ein, wenn du von diesem Computer aus beitrittst. Nichts wie 1234 oder 0000.",

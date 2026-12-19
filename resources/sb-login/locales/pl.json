@@ -1,6 +1,7 @@
 {
   "login.opening": "Otwieramy bramy…",
   "login.showPassword": "Pokaż hasło",
+  "login.hidePassword": "Ukryj hasło",
   "login.capsLock": "Caps Lock jest włączony",
   "login.strength.1": "Słabe",
   "login.strength.2": "Solidne",
@@ -9,6 +10,7 @@
   "login.back": "Wstecz",
   "login.backToPin": "Wróć do PIN-u",
   "login.didNotWork": "To nie zadziałało.",
+  "login.retryIn": "Spróbuj ponownie za {time}",
   "login.step1": "Krok I z II",
   "login.step2": "Krok II z II",
   "login.field.accountName": "Nazwa konta",
@@ -40,6 +42,7 @@
   "login.credentials.badName": "Nazwy kont mają od 3 do 20 liter, cyfr, kropek, myślników lub podkreśleń.",
   "login.credentials.shortPassword": "Hasło musi mieć co najmniej {count} znaków.",
   "login.credentials.mismatch": "Hasła się nie zgadzają.",
+  "login.credentials.matches": "Hasła są zgodne",
   "login.pin.title": "Twój PIN",
   "login.pin.newTitle": "Nowy PIN",
   "login.pin.ledeExact": "{count} cyfr. Podasz go za każdym razem, gdy połączysz się z tego komputera. Nic w stylu 1234 czy 0000.",
