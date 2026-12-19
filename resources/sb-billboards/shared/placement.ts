@@ -116,9 +116,15 @@ export function ghostShapes(model: BoardModel, scale: number, centre: Vec3, faci
   const w = model.size.width * scale, h = model.size.height * scale, d = Math.max(model.size.depth, 2) * scale;
   const f = { x: Math.cos(rad(facing)), y: Math.sin(rad(facing)) };
   const front = { x: centre.x + f.x * (d / 2), y: centre.y + f.y * (d / 2), z: centre.z };
+  const len = Math.min(80, w / 2 + 20);
+  const tip = { x: front.x + f.x * len, y: front.y + f.y * len, z: front.z };
+  // Two short barbs at the tip, so it reads as an arrow from any side.
+  const barb = Math.min(18, len * 0.35);
+  const side = (deg: number) => ({ x: tip.x + Math.cos(rad(facing + deg)) * barb, y: tip.y + Math.sin(rad(facing + deg)) * barb, z: tip.z });
   return {
     box: { type: 'box' as const, center: centre, size: { x: d, y: w, z: h }, yaw: facing },
-    arrow: { type: 'line' as const, from: front, to: { x: front.x + f.x * Math.min(80, w / 2 + 20), y: front.y + f.y * Math.min(80, w / 2 + 20), z: front.z } },
+    arrow: { type: 'line' as const, from: front, to: tip },
+    head: [{ type: 'line' as const, from: tip, to: side(150) }, { type: 'line' as const, from: tip, to: side(-150) }] as const,
   };
 }
 

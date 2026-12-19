@@ -190,3 +190,48 @@ export function describeContent(content: BoardContent): string {
   const first = f.title ?? f.name ?? f.headline ?? '';
   return `${TEMPLATES[content.template].label}${first ? `: ${first.slice(0, 40)}` : ''}`;
 }
+
+/**
+ * Friendly warnings about a picture link that passes the checks but probably won't last or won't
+ * show: links that expire, links to a page around the picture rather than the picture itself.
+ * Empty when it looks fine. The panel shows these under the link box; nothing is refused for them.
+ */
+export function linkAdvice(raw: string): string[] {
+  const url = directImageLink(raw);
+  const out: string[] = [];
+  if (!/^https:\/\//i.test(url)) return out;
+  if (/^https:\/\/(?:cdn|media)\.discordapp\.(?:com|net)\/attachments\//i.test(url) && /[?&]ex=/i.test(url)) {
+    out.push('Discord links stop working after a day or so. Upload the picture somewhere that keeps it, like Imgur.');
+  }
+  if (/^https:\/\/(?:www\.)?google\.[a-z.]+\/(?:imgres|url)\?/i.test(url)) out.push("That's a Google search link, not the picture. Open the picture and copy its own address.");
+  if (/^https:\/\/(?:www\.)?(?:pinterest\.[a-z.]+\/pin|deviantart\.com\/[^/]+\/art)\//i.test(url)) out.push("That's a page around the picture. Right-click the picture itself and copy its address.");
+  if (/^https:\/\/drive\.google\.com\/file\//i.test(url)) out.push('Google Drive page links don\u2019t show as pictures. Share it publicly and use a direct link instead.');
+  if (/^https:\/\/(?:www\.)?dropbox\.com\//i.test(url) && !/[?&]raw=1/i.test(url)) out.push('Dropbox links need ?raw=1 on the end to give the picture itself.');
+  if (!/\.(png|jpe?g|gif|webp|svg|avif|bmp|mp4|webm)(\?.*)?$/i.test(url) && !out.length) out.push("This link doesn't end in a picture type. If the preview stays empty, copy the picture's own address.");
+  return out;
+}
+
+/** Picture shapes a link board can take, by texture size. */
+export const SHAPES: { name: string; label: string; width: number; height: number }[] = [
+  { name: 'square', label: 'Square', width: 1024, height: 1024 },
+  { name: 'portrait', label: 'Portrait (3:4)', width: 768, height: 1024 },
+  { name: 'tall', label: 'Tall (1:2)', width: 512, height: 1024 },
+  { name: 'landscape', label: 'Landscape (2:1)', width: 1024, height: 512 },
+  { name: 'wide', label: 'Wide (16:9)', width: 1280, height: 720 },
+];
+
+/** The shape closest to a picture's own proportions (compared as ratios, on a log scale). */
+export function shapeFor(width: number, height: number): (typeof SHAPES)[number] {
+  if (!(width > 0) || !(height > 0)) return SHAPES[0]!;
+  const want = Math.log(width / height);
+  return SHAPES.reduce((best, s) => (Math.abs(Math.log(s.width / s.height) - want) < Math.abs(Math.log(best.width / best.height) - want) ? s : best), SHAPES[0]!);
+}
+
+/** A short ratio for a picture's size, like "2:1" or "4:3"; decimals when it's nothing neat. */
+export function ratioLabel(width: number, height: number): string {
+  if (!(width > 0) || !(height > 0)) return '';
+  const r = width / height;
+  const neat: [number, string][] = [[1, '1:1'], [2, '2:1'], [0.5, '1:2'], [4 / 3, '4:3'], [3 / 4, '3:4'], [16 / 9, '16:9'], [9 / 16, '9:16'], [3 / 2, '3:2'], [2 / 3, '2:3']];
+  const hit = neat.find(([v]) => Math.abs(v - r) / v < 0.03);
+  return hit ? hit[1] : `${Math.round(r * 100) / 100}:1`;
+}

@@ -3,48 +3,58 @@
    sends back; the server checks everything again. */
 
 import { $, el, glyph, on, send, type Kid } from '@spellbox/ui-kit';
-import { describeContent, toTexture, type BoardContent, type TemplateName } from '../shared/content.js';
+import { cleanContent, describeContent, directImageLink, linkAdvice, ratioLabel, shapeFor, SHAPES, toTexture, VIDEO_LINK, type BoardContent, type TemplateName } from '../shared/content.js';
 import type { BoardModel } from '../shared/placement.js';
 
 interface Board { id: string; model: string; label: string; area: string; centre: { x: number; y: number; z: number }; facing: number; scale: number; content: BoardContent; distance: number | null; missing: boolean; summary: string }
 interface Model extends BoardModel { name: string; fromConfig: boolean; boards: number }
 interface Template { name: TemplateName; label: string; hint: string; fields: Record<string, string>; size: { width: number; height: number } }
-interface Data { boards: Board[]; models: Model[]; images: string[]; templates: Template[]; allowUrls: boolean; allowImageLinks: boolean; maxBoards: number; ghostMesh: boolean; lookingAt: string | null; area: string | null }
+interface Data { boards: Board[]; models: Model[]; images: string[]; templates: Template[]; allowUrls: boolean; allowImageLinks: boolean; maxBoards: number; ghostMesh: boolean; lookingAt: string | null; area: string | null; undo?: string | null }
 
 const panel = $('#panel');
 const body = panel.querySelector('.tab-body') as HTMLElement;
 const toastLine = panel.querySelector('.toast-line') as HTMLElement;
+const undoBtn = panel.querySelector('.undo') as HTMLButtonElement;
 let data: Data | null = null;
 let tab: 'boards' | 'new' | 'models' = 'boards';
 /** The board being edited, or null for a new one. */
 let editing: Board | null = null;
+/** Search text on the Boards tab; kept while the panel refreshes. */
+let query = '';
+/**
+ * What's typed into the board form but not saved yet. Turning or raising a board from the form
+ * refreshes the panel; this keeps the half-written notice from being lost when it does.
+ */
+let draft: { forId: string | null; content: BoardContent; label: string; scale: string; model: string } | null = null;
 
 const fmt = (n: number) => n.toLocaleString('en-GB', { maximumFractionDigits: 2 });
-const btn = (label: string, cls: string, onClick: () => void, attrs: Record<string, string> = {}) => {
-  const b = el('button', { class: `btn ${cls}`, ...attrs }, label);
+const btn = (label: Kid, cls: string, onClick: () => void, attrs: Record<string, string> = {}) => {
+  const b = el('button', { class: `btn ${cls}`, type: 'button', ...attrs }, label);
   b.addEventListener('click', onClick);
   return b;
 };
-const field = (label: string, input: HTMLElement, hint?: string) => el('label', { class: 'field' }, el('span', {}, label), input, hint ? el('small', { class: 'hint' }, hint) : null);
+const field = (label: string, input: HTMLElement, hint?: Kid) => el('label', { class: 'field' }, el('span', {}, label), input, hint ? el('small', { class: 'hint' }, hint) : null);
 const input = (value: string, attrs: Record<string, string> = {}) => { const i = el('input', { class: 'input', ...attrs }); i.value = value; return i; };
 const select = (options: [string, string][], value: string) => {
   const s = el('select', { class: 'input' });
   for (const [v, l] of options) { const o = el('option', { value: v }, l); if (v === value) o.selected = true; s.append(o); }
   return s;
 };
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
 /* =====================================================================================
  * The panel
  * ===================================================================================== */
 
 on('open', ({ data: d, note }: { data: Data; note: { ok: boolean; message: string } | null }) => {
+  const wasOpen = !panel.hidden;
   data = d;
-  if (d.lookingAt) { editing = d.boards.find((b) => b.id === d.lookingAt) ?? null; tab = editing ? 'new' : tab; }
+  if (d.lookingAt && !wasOpen) { editing = d.boards.find((b) => b.id === d.lookingAt) ?? null; tab = editing ? 'new' : tab; }
   else if (editing) editing = d.boards.find((b) => b.id === editing!.id) ?? null;
   if (!d.models.length && tab === 'new') tab = 'models';
   panel.hidden = false;
   panel.classList.remove('leaving');
-  paint();
+  paint(wasOpen);
   toast(note);
 });
 on('close', () => hide());
@@ -60,9 +70,22 @@ function hide() {
   setTimeout(() => { panel.hidden = true; panel.classList.remove('leaving'); }, 240);
 }
 panel.querySelector('.close')!.addEventListener('click', () => send('close'));
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !panel.hidden) send('close'); });
+undoBtn.addEventListener('click', () => { if (data?.undo) send('undo'); });
+window.addEventListener('keydown', (e) => {
+  if (panel.hidden) return;
+  if (e.key === 'Escape') { send('close'); return; }
+  const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement;
+  // Ctrl+Z undoes your last board change, unless you're undoing typing in a box.
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !typing && data?.undo) { e.preventDefault(); send('undo'); return; }
+  if (e.key === '/' && !typing && tab === 'boards') { e.preventDefault(); (body.querySelector('.search') as HTMLInputElement | null)?.focus(); }
+});
 for (const t of Array.from(panel.querySelectorAll<HTMLButtonElement>('.tab'))) {
-  t.addEventListener('click', () => { tab = t.dataset.tab as typeof tab; if (tab === 'new' && t.dataset.fresh !== 'no') editing = null; paint(); });
+  t.addEventListener('click', () => {
+    const to = t.dataset.tab as typeof tab;
+    if (to === 'new' && tab === 'new' && editing) { editing = null; draft = null; }
+    tab = to;
+    paint();
+  });
 }
 
 let toastTimer = 0;
@@ -75,15 +98,30 @@ function toast(note: { ok: boolean; message: string } | null) {
   toastTimer = window.setTimeout(() => { toastLine.hidden = true; }, 5000);
 }
 
-function paint() {
+let paintedTab: 'boards' | 'new' | 'models' | null = null;
+/** Redraws the open tab. A refresh of the same tab keeps where you'd scrolled to. */
+function paint(keepScroll = false) {
   if (!data) return;
   const d = data;
-  (panel.querySelector('.count') as HTMLElement).textContent = `${d.boards.length} of ${d.maxBoards} boards up${d.area ? ` · you're on ${d.area}` : ''}`;
+  const scroll = keepScroll && paintedTab === tab ? body.scrollTop : 0;
+  const full = d.boards.length / Math.max(1, d.maxBoards);
+  const count = panel.querySelector('.count') as HTMLElement;
+  count.replaceChildren(el('span', {}, `${d.boards.length} of ${d.maxBoards} boards up`));
+  if (d.area) count.append(el('span', { class: 'dim' }, ` · you're on ${d.area}`));
+  const meter = panel.querySelector('.meter i') as HTMLElement;
+  meter.style.width = `${Math.min(100, full * 100)}%`;
+  meter.parentElement!.classList.toggle('high', full >= 0.9);
+  undoBtn.hidden = !d.undo;
+  undoBtn.title = d.undo ? `Undo: ${d.undo} (Ctrl+Z)` : '';
+  (undoBtn.querySelector('.what') as HTMLElement).textContent = d.undo ?? '';
   for (const t of Array.from(panel.querySelectorAll<HTMLButtonElement>('.tab'))) {
     t.classList.toggle('on', t.dataset.tab === tab);
     if (t.dataset.tab === 'new') t.textContent = editing ? 'Edit board' : 'New board';
   }
+  body.classList.toggle('instant', paintedTab === tab && keepScroll);
   body.replaceChildren(tab === 'boards' ? boardsTab(d) : tab === 'new' ? boardForm(d) : modelsTab(d));
+  body.scrollTop = scroll;
+  paintedTab = tab;
 }
 
 /* ---------------- boards ---------------- */
@@ -98,54 +136,80 @@ function boardsTab(d: Data): HTMLElement {
         : el('p', { class: 'dim' }, 'Start in Models: pick a sign or a painting from the world to use as a board.'));
   }
   const list = el('div', { class: 'rows' });
-  for (const b of d.boards) {
-    const confirmBox = el('span', { class: 'confirm' });
-    const row = el('div', { class: `row${b.id === d.lookingAt ? ' looked' : ''}${b.missing ? ' broken' : ''}` },
-      el('div', { class: 'thumb' }, thumb(b.content)),
-      el('div', { class: 'what' },
-        el('div', { class: 'label' }, b.label),
-        el('div', { class: 'sub' }, `${b.summary} · ${b.model}${b.missing ? ' (model missing)' : ''}`)),
-      el('div', { class: 'where' }, b.distance === null ? el('span', { class: 'dim' }, b.area) : `${fmt(b.distance)} m`, el('code', {}, b.id)),
-      el('div', { class: 'acts' },
-        btn('Edit', 'btn-ghost sm', () => { editing = b; tab = 'new'; paint(); }),
-        btn('Move', 'btn-ghost sm', () => send('move', { id: b.id }), b.missing ? { disabled: '' } : {}),
-        btn('Take down', 'btn-ghost sm danger', () => {
-          confirmBox.replaceChildren(el('span', {}, 'Sure? '), btn('Yes', 'btn-ghost sm danger', () => send('remove', { id: b.id })), btn('No', 'btn-ghost sm', () => confirmBox.replaceChildren()));
-        }),
-        confirmBox));
-    list.append(row);
-  }
-  return el('div', {}, list, el('p', { class: 'how' }, 'Tip: look at a board and type /billboard to jump straight to it.'));
+  const shown = el('span', { class: 'dim small' });
+  const search = input(query, { class: 'input search', placeholder: 'Find a board by name, what it shows, model or id  ( / )', spellcheck: 'false' });
+  const fill = () => {
+    const q = query.trim().toLowerCase();
+    const match = q ? d.boards.filter((b) => `${b.label} ${b.summary} ${b.model} ${b.id} ${b.area}`.toLowerCase().includes(q)) : d.boards;
+    shown.textContent = q ? `${match.length} of ${d.boards.length}` : '';
+    list.replaceChildren(...(match.length ? match.map((b) => boardRow(d, b)) : [el('p', { class: 'dim none' }, 'No board matches that.')]));
+  };
+  search.addEventListener('input', () => { query = search.value; fill(); });
+  fill();
+  return el('div', {},
+    el('div', { class: 'list-top' }, search, shown),
+    list,
+    el('p', { class: 'how' }, 'Tip: look at a board and type /billboard to jump straight to it. Ctrl+Z undoes your last change.'));
 }
 
-/** A small preview of what a board shows. */
+function boardRow(d: Data, b: Board): HTMLElement {
+  const confirmBox = el('span', { class: 'confirm' });
+  const acts = el('div', { class: 'acts' },
+    btn('Edit', 'btn-ghost sm', () => { editing = b; draft = null; tab = 'new'; paint(); }),
+    btn('Move', 'btn-ghost sm', () => send('move', { id: b.id }), b.missing ? { disabled: '' } : { title: 'Pick it up and put it somewhere else' }),
+    btn('Copy', 'btn-ghost sm', () => send('copy', { id: b.id }), b.missing || d.boards.length >= d.maxBoards ? { disabled: '' } : { title: 'Place another board just like this one' }),
+    btn('Take down', 'btn-ghost sm danger', () => {
+      acts.classList.add('asking');
+      confirmBox.replaceChildren(el('span', {}, 'Take it down?'),
+        btn('Yes', 'btn-ghost sm danger', () => send('remove', { id: b.id })),
+        btn('No', 'btn-ghost sm', () => { confirmBox.replaceChildren(); acts.classList.remove('asking'); }));
+    }),
+    confirmBox);
+  return el('div', { class: `row${b.id === d.lookingAt ? ' looked' : ''}${b.missing ? ' broken' : ''}` },
+    el('div', { class: 'thumb' }, thumb(b.content)),
+    el('div', { class: 'what' },
+      el('div', { class: 'label' }, b.label),
+      el('div', { class: 'sub' }, `${b.summary} · ${b.model}${b.missing ? ' (model missing)' : ''}`)),
+    el('div', { class: 'where' }, b.distance === null ? el('span', { class: 'dim' }, b.area) : `${fmt(b.distance)} m`, el('code', {}, b.id)),
+    acts);
+}
+
+/**
+ * A small picture of what a board shows. Designs are drawn as little cards in CSS rather than a
+ * live copy of the board page each, so a long list stays light; pictures load lazily.
+ */
 function thumb(content: BoardContent): HTMLElement {
-  if (content.kind === 'image') { const i = el('img', { src: `../../images/${content.file}`, alt: '' }); return i; }
-  if (content.kind === 'url') return el('div', { class: 'thumb-web' }, 'www');
-  if (content.kind === 'link') return el('img', { src: content.url, alt: '', referrerpolicy: 'no-referrer' });
-  const t = toTexture(content);
-  if (!('web' in t)) return el('div');
-  const frame = el('iframe', { src: t.web.url, tabindex: '-1', scrolling: 'no' }) as HTMLIFrameElement;
-  frame.style.width = `${t.web.width}px`;
-  frame.style.height = `${t.web.height}px`;
-  const k = Math.min(64 / t.web.width, 48 / t.web.height);
-  frame.style.transform = `scale(${k})`;
-  frame.style.left = `${(64 - t.web.width * k) / 2}px`;
-  frame.style.top = `${(48 - t.web.height * k) / 2}px`;
-  return el('div', { class: 'thumb-frame' }, frame);
+  if (content.kind === 'image') return el('img', { src: `../../images/${content.file}`, alt: '', loading: 'lazy', decoding: 'async' });
+  if (content.kind === 'url') return el('div', { class: 'mini mini-web' }, el('i'), el('i'), el('i'), el('span', {}, content.url.replace(/^https:\/\/(www\.)?/, '').split('/')[0]!.slice(0, 14)));
+  if (content.kind === 'link') {
+    if (VIDEO_LINK.test(content.url)) return el('div', { class: 'mini mini-clip' }, el('span', {}, '\u25B6'));
+    const img = el('img', { src: directImageLink(content.url), alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
+    img.addEventListener('error', () => img.replaceWith(el('div', { class: 'mini mini-broken', title: "This picture didn't load" }, '!')));
+    return img;
+  }
+  const f = content.fields;
+  const words = (f.title ?? f.name ?? f.headline ?? '').slice(0, 28);
+  return el('div', { class: `mini mini-${content.template}` },
+    content.template === 'housecup' ? el('div', { class: 'bars' }, el('i'), el('i'), el('i'), el('i')) : null,
+    content.template === 'wanted' ? el('b', {}, 'Wanted') : null,
+    content.template === 'prophet' ? el('b', {}, 'Prophet') : null,
+    el('span', {}, words));
 }
 
 /* ---------------- new / edit ---------------- */
 
 function boardForm(d: Data): HTMLElement {
   if (!d.models.length) return el('div', { class: 'empty-state' }, el('p', {}, 'You need a board model first.'), btn('Go to Models', 'btn-gold', () => { tab = 'models'; paint(); }));
-  const start: BoardContent = editing?.content ?? { kind: 'template', template: 'notice', fields: { title: 'Notice', body: 'Write something here.' }, animated: true };
-  let content: BoardContent = JSON.parse(JSON.stringify(start));
+  const forId = editing?.id ?? null;
+  const kept = draft && draft.forId === forId ? draft : null;
+  const start: BoardContent = kept?.content ?? editing?.content ?? { kind: 'template', template: 'notice', fields: { title: 'Notice', body: 'Write something here.' }, animated: true };
+  let content: BoardContent = clone(start);
 
-  const modelSel = select(d.models.map((m) => [m.name, `${m.label} · ${Math.round(m.size.width)}×${Math.round(m.size.height)} cm`]), editing?.model ?? d.models[0]!.name);
+  const modelSel = select(d.models.map((m) => [m.name, `${m.label} · ${Math.round(m.size.width)}×${Math.round(m.size.height)} cm`]), kept?.model ?? editing?.model ?? d.models[0]!.name);
   if (editing) modelSel.disabled = true;
-  const label = input(editing?.label ?? '', { placeholder: 'A name for the list (optional)', maxlength: '60' });
-  const scale = input(String(editing?.scale ?? 1), { type: 'number', step: '0.05', min: '0.05', max: '50' });
+  const label = input(kept?.label ?? editing?.label ?? '', { placeholder: 'A name for the list (optional)', maxlength: '60' });
+  const scale = input(kept?.scale ?? String(editing?.scale ?? 1), { type: 'number', step: '0.05', min: '0.05', max: '50' });
+  const keepDraft = () => { draft = { forId, content: clone(content), label: label.value, scale: scale.value, model: modelSel.value }; };
 
   const kinds: [BoardContent['kind'], string][] = [
     ['template', 'Design'],
@@ -153,9 +217,22 @@ function boardForm(d: Data): HTMLElement {
     ['image', 'Server image'],
     ...(d.allowUrls ? [['url', 'Web page'] as [BoardContent['kind'], string]] : []),
   ];
-  const seg = el('div', { class: 'seg' });
+  const seg = el('div', { class: 'seg', role: 'tablist' });
   const fieldsBox = el('div', { class: 'fields' });
   const preview = el('div', { class: 'preview' });
+  const problem = el('div', { class: 'problem', role: 'alert' });
+  const primary = btn(editing ? 'Save changes' : 'Place in the world', 'btn-gold', () => go());
+
+  /** Same checks the server makes, as you type, so the button only lights up when it'll work. */
+  const validate = () => {
+    const r = cleanContent(content, { allowUrls: d.allowUrls, allowImageLinks: d.allowImageLinks, images: d.images });
+    const sc = Number(scale.value);
+    const reason = !r.ok ? r.reason : !(sc >= 0.05 && sc <= 50) ? 'Size is 0.05 to 50.' : '';
+    problem.textContent = reason;
+    problem.hidden = !reason;
+    primary.disabled = !!reason;
+    return !reason;
+  };
 
   const refreshPreview = () => {
     preview.replaceChildren();
@@ -163,10 +240,13 @@ function boardForm(d: Data): HTMLElement {
       preview.append(content.file ? el('img', { src: `../../images/${content.file}`, alt: '' }) : el('div', { class: 'dim' }, 'Pick an image'));
       return;
     }
+    if (content.kind === 'link' && !content.url) { preview.append(el('div', { class: 'preview-empty' }, glyph('sparkle', '', true), el('span', {}, 'Paste a picture link to see it here.'))); return; }
+    if (content.kind === 'url' && !/^https:\/\/.{3,}/i.test(content.url)) { preview.append(el('div', { class: 'preview-empty' }, el('span', {}, 'Type a web address to see it here.'))); return; }
     const t = toTexture(content);
     if (!('web' in t)) return;
-    const box = el('div', { class: 'preview-frame' });
+    const box = el('div', { class: 'preview-frame loading' });
     const f = el('iframe', { src: t.web.url, tabindex: '-1', scrolling: 'no' }) as HTMLIFrameElement;
+    f.addEventListener('load', () => box.classList.remove('loading'));
     const k = Math.min(300 / t.web.width, 300 / t.web.height);
     f.style.width = `${t.web.width}px`;
     f.style.height = `${t.web.height}px`;
@@ -177,17 +257,22 @@ function boardForm(d: Data): HTMLElement {
     preview.append(box, el('div', { class: 'dim small' }, `${t.web.width} × ${t.web.height} px${content.kind === 'template' && content.animated !== false ? ' · animated' : ''}`));
   };
   let previewTimer = 0;
-  const changed = () => { clearTimeout(previewTimer); previewTimer = window.setTimeout(refreshPreview, 250); };
+  const changed = () => { keepDraft(); validate(); clearTimeout(previewTimer); previewTimer = window.setTimeout(refreshPreview, 300); };
+  label.addEventListener('input', keepDraft);
+  scale.addEventListener('input', () => { keepDraft(); validate(); });
 
   const paintFields = () => {
-    for (const b of Array.from(seg.querySelectorAll('button'))) b.classList.toggle('on', b.dataset.kind === content.kind);
+    for (const b of Array.from(seg.querySelectorAll('button'))) { const on = b.dataset.kind === content.kind; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); }
     fieldsBox.replaceChildren();
     if (content.kind === 'template') {
       const c = content;
       const tSel = select(d.templates.map((t) => [t.name, t.label]), c.template);
       tSel.addEventListener('change', () => {
         const t = d.templates.find((x) => x.name === tSel.value)!;
-        content = { kind: 'template', template: t.name, fields: {}, animated: c.animated !== false, width: t.size.width, height: t.size.height };
+        // Carry over what fits: a heading stays a heading when you try another design.
+        const carried: Record<string, string> = {};
+        for (const k of Object.keys(t.fields)) if (c.fields[k]) carried[k] = c.fields[k]!;
+        content = { kind: 'template', template: t.name, fields: carried, animated: c.animated !== false, width: t.size.width, height: t.size.height };
         paintFields(); changed();
       });
       const tpl = d.templates.find((x) => x.name === c.template)!;
@@ -196,8 +281,11 @@ function boardForm(d: Data): HTMLElement {
         const long = key === 'body';
         const i = long ? el('textarea', { class: 'input', rows: '4', maxlength: '400' }) : input('', { maxlength: '400' });
         (i as HTMLInputElement).value = c.fields[key] ?? '';
-        i.addEventListener('input', () => { c.fields[key] = (i as HTMLInputElement).value; changed(); });
-        fieldsBox.append(field(lbl, i));
+        const left = el('small', { class: 'hint count-left' });
+        const count = () => { const n = (i as HTMLInputElement).value.length; left.textContent = n > 300 ? `${400 - n} left` : ''; };
+        i.addEventListener('input', () => { c.fields[key] = (i as HTMLInputElement).value; count(); changed(); });
+        count();
+        fieldsBox.append(field(lbl, i, left));
       }
       const anim = el('label', { class: 'check' }, el('input', { type: 'checkbox' }), el('span', {}, 'Animated'));
       const box = anim.querySelector('input')!;
@@ -215,38 +303,29 @@ function boardForm(d: Data): HTMLElement {
         fieldsBox.append(field('Image', s, 'From sb-billboards/images/. Match the picture to the board’s shape.'));
       }
     } else if (content.kind === 'link') {
-      const c = content;
-      const u = input(c.url ?? '', { placeholder: 'https://i.imgur.com/AbC123.png' });
-      u.addEventListener('input', () => { c.url = u.value.trim(); changed(); });
-      const fit = select([['cover', 'Fill the board (crops the edges)'], ['contain', 'Whole picture (may leave bars)']], c.fit ?? 'cover');
-      fit.addEventListener('change', () => { c.fit = fit.value as 'cover' | 'contain'; changed(); });
-      const SHAPES: [string, string, number, number][] = [['square', 'Square', 1024, 1024], ['portrait', 'Portrait (3:4)', 768, 1024], ['landscape', 'Landscape (2:1)', 1024, 512], ['wide', 'Wide (16:9)', 1280, 720]];
-      const cur = SHAPES.find(([, , w, h]) => w === (c.width ?? 1024) && h === (c.height ?? 1024))?.[0] ?? 'square';
-      const shape = select(SHAPES.map(([k, l]) => [k, l]), cur);
-      shape.addEventListener('change', () => { const s = SHAPES.find(([k]) => k === shape.value)!; c.width = s[2]; c.height = s[3]; changed(); });
-      fieldsBox.append(
-        field('Picture link', u, 'Any https:// picture: PNG, JPEG, GIF (animated), WebP, SVG. Imgur links work, .gifv and short mp4/webm clips play silently on a loop. For albums, open the picture and copy its own link.'),
-        el('div', { class: 'two' }, field('Fit', fit), field('Picture shape', shape, 'Match the board\u2019s shape.')));
+      fieldsBox.append(linkFields(content, changed));
     } else {
       const c = content;
-      const u = input(c.url ?? 'https://', { placeholder: 'https://...' });
-      u.addEventListener('input', () => { c.url = u.value.trim(); });
+      const u = input(c.url ?? 'https://', { placeholder: 'https://...', spellcheck: 'false' });
+      u.addEventListener('input', () => { c.url = u.value.trim(); changed(); });
       const w = input(String(c.width ?? 1024), { type: 'number', min: '16', max: '4096' });
       const h = input(String(c.height ?? 512), { type: 'number', min: '16', max: '4096' });
-      w.addEventListener('input', () => { c.width = Number(w.value); });
-      h.addEventListener('input', () => { c.height = Number(h.value); });
-      fieldsBox.append(field('Web page', u, 'Shown live, animations and all. Nobody can click it.'), el('div', { class: 'two' }, field('Width (px)', w), field('Height (px)', h)));
+      w.addEventListener('input', () => { c.width = Number(w.value); changed(); });
+      h.addEventListener('input', () => { c.height = Number(h.value); changed(); });
+      fieldsBox.append(field('Web page', u, 'Shown live, animations and all. Nobody can click it. Some sites refuse to be shown inside another page.'), el('div', { class: 'two' }, field('Width (px)', w), field('Height (px)', h)));
     }
+    validate();
     refreshPreview();
   };
   for (const [k, l] of kinds) {
-    const b = el('button', { class: 'seg-btn', 'data-kind': k }, l);
+    const b = el('button', { class: 'seg-btn', type: 'button', role: 'tab', 'data-kind': k }, l);
     b.addEventListener('click', () => {
       if (content.kind === k) return;
       content = k === 'template' ? { kind: 'template', template: 'notice', fields: {}, animated: true }
         : k === 'image' ? { kind: 'image', file: d.images[0] ?? '' }
           : k === 'link' ? { kind: 'link', url: '', fit: 'cover', width: 1024, height: 1024 }
             : { kind: 'url', url: 'https://', width: 1024, height: 512 };
+      keepDraft();
       paintFields();
     });
     seg.append(b);
@@ -254,23 +333,113 @@ function boardForm(d: Data): HTMLElement {
   paintFields();
 
   const go = () => {
+    if (!validate()) return;
     const out = { model: modelSel.value, content, label: label.value, scale: Number(scale.value) || 1 };
+    draft = null;
     if (!editing) return send('place', out);
     send('edit', { id: editing.id, content, label: label.value, scale: Number(scale.value) || editing.scale });
   };
   const actions: Kid[] = editing
-    ? [btn('Save changes', 'btn-gold', go), btn('Move it', 'btn-ghost', () => send('move', { id: editing!.id })), btn('New board instead', 'btn-ghost', () => { editing = null; paint(); })]
-    : [btn('Place in the world', 'btn-gold', go)];
+    ? [primary, btn('Move it', 'btn-ghost', () => send('move', { id: editing!.id })), btn('Copy', 'btn-ghost', () => send('copy', { id: editing!.id }), d.boards.length >= d.maxBoards ? { disabled: '' } : {}), btn('New board instead', 'btn-ghost', () => { editing = null; draft = null; paint(); })]
+    : [primary];
 
   return el('div', { class: 'form' },
     el('div', { class: 'form-main' },
       editing ? el('div', { class: 'editing' }, 'Editing ', el('b', {}, editing.label), ' ', el('code', {}, editing.id)) : null,
+      editing ? nudges(editing) : null,
       field('Board model', modelSel),
       el('div', { class: 'seg-wrap' }, el('span', { class: 'seg-label' }, 'Shows'), seg),
       fieldsBox,
-      el('div', { class: 'two' }, field('Name', label), field('Size', scale, 'You can also resize while placing (Z / X).')),
-      el('div', { class: 'actions' }, ...actions)),
+      el('div', { class: 'two' }, field('Name', label), field('Size', scale, editing ? 'Keeps its middle where it is.' : 'You can also resize while placing (Z / X).')),
+      el('div', { class: 'actions' }, ...actions),
+      problem),
     el('aside', { class: 'form-side' }, el('div', { class: 'side-label' }, 'Preview'), preview));
+}
+
+/** Turn or raise a board where it hangs, without picking it up. Applies at once. */
+function nudges(b: Board): HTMLElement {
+  const nudge = (p: { turn?: number; lift?: number }) => send('edit', { id: b.id, ...p });
+  return el('div', { class: 'nudges' },
+    el('span', { class: 'seg-label' }, 'Adjust where it hangs'),
+    el('div', { class: 'nudge-row' },
+      btn('\u21BA 15°', 'btn-ghost sm', () => nudge({ turn: 15 }), { title: 'Turn left 15°' }),
+      btn('\u21BB 15°', 'btn-ghost sm', () => nudge({ turn: -15 }), { title: 'Turn right 15°' }),
+      btn('Turn round', 'btn-ghost sm', () => nudge({ turn: 180 }), { title: 'Face the other way' }),
+      el('span', { class: 'sep' }),
+      btn('\u2191 10 cm', 'btn-ghost sm', () => nudge({ lift: 10 }), { title: 'Raise' }),
+      btn('\u2193 10 cm', 'btn-ghost sm', () => nudge({ lift: -10 }), { title: 'Lower' }),
+      el('span', { class: 'dim small facing' }, `facing ${Math.round(b.facing)}°`)));
+}
+
+/* ---------------- picture links: check them as you paste ---------------- */
+
+let probeToken = 0;
+/** Loads a picture link off-screen to see whether it works and how big it is. */
+function probe(url: string, done: (r: { ok: true; width: number; height: number } | { ok: false; slow?: boolean }) => void): void {
+  const token = ++probeToken;
+  let settled = false;
+  const finish = (r: Parameters<typeof done>[0]) => { if (settled || token !== probeToken) return; settled = true; clearTimeout(timer); done(r); };
+  const timer = window.setTimeout(() => finish({ ok: false, slow: true }), 10000);
+  if (VIDEO_LINK.test(url)) {
+    const v = document.createElement('video');
+    v.muted = true; v.preload = 'metadata';
+    v.onloadedmetadata = () => finish({ ok: true, width: v.videoWidth, height: v.videoHeight });
+    v.onerror = () => finish({ ok: false });
+    v.src = url;
+  } else {
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    img.onload = () => finish({ ok: true, width: img.naturalWidth, height: img.naturalHeight });
+    img.onerror = () => finish({ ok: false });
+    img.src = url;
+  }
+}
+
+function linkFields(c: Extract<BoardContent, { kind: 'link' }>, changed: () => void): HTMLElement {
+  const u = input(c.url ?? '', { placeholder: 'https://i.imgur.com/AbC123.png', spellcheck: 'false' });
+  const fit = select([['cover', 'Fill the board (crops the edges)'], ['contain', 'Whole picture (may leave bars)']], c.fit ?? 'cover');
+  fit.addEventListener('change', () => { c.fit = fit.value as 'cover' | 'contain'; changed(); });
+  const cur = SHAPES.find((s) => s.width === (c.width ?? 1024) && s.height === (c.height ?? 1024))?.name ?? 'square';
+  const shape = select(SHAPES.map((s) => [s.name, s.label]), cur);
+  // Once someone picks a shape by hand, a newly pasted link doesn't override it.
+  let shapeTouched = !!c.url;
+  const setShape = (name: string) => { const s = SHAPES.find((x) => x.name === name)!; c.width = s.width; c.height = s.height; shape.value = name; changed(); };
+  shape.addEventListener('change', () => { shapeTouched = true; setShape(shape.value); });
+
+  const status = el('div', { class: 'link-status', 'aria-live': 'polite' });
+  const advice = el('ul', { class: 'advice' });
+  let typing = 0;
+  const check = () => {
+    const url = directImageLink(c.url ?? '');
+    advice.replaceChildren(...linkAdvice(url).map((a) => el('li', {}, a)));
+    if (!/^https:\/\/.{3,}/i.test(url)) { status.className = 'link-status'; status.replaceChildren(); return; }
+    status.className = 'link-status checking';
+    status.replaceChildren(el('span', { class: 'dot' }), 'Checking the link…');
+    probe(url, (r) => {
+      if (!r.ok) {
+        status.className = 'link-status bad';
+        status.replaceChildren(r.slow ? 'That link is taking a long time to load. It may be slow for players too.' : "That link didn't load as a picture. Copy the picture's own address (right-click it, Copy image address).");
+        return;
+      }
+      const best = shapeFor(r.width, r.height);
+      status.className = 'link-status ok';
+      const kids: Kid[] = [el('span', { class: 'tick' }, '\u2713'), `Loads fine · ${r.width} × ${r.height} (${ratioLabel(r.width, r.height)})`];
+      if (!shapeTouched) setShape(best.name);
+      else if (shape.value !== best.name) kids.push(' ', btn(`Use ${best.label}`, 'btn-ghost sm', () => { setShape(best.name); check(); }));
+      status.replaceChildren(...kids.filter((k): k is Node | string => !!k));
+    });
+  };
+  u.addEventListener('input', () => {
+    c.url = u.value.trim();
+    changed();
+    clearTimeout(typing);
+    typing = window.setTimeout(check, 400);
+  });
+  if (c.url) check();
+  return el('div', { class: 'fields' },
+    field('Picture link', u, 'Any https:// picture: PNG, JPEG, GIF (animated), WebP, SVG. Imgur links work; .gifv and short mp4/webm clips play silently on a loop. For albums, open the picture and copy its own link.'),
+    status, advice,
+    el('div', { class: 'two' }, field('Fit', fit), field('Picture shape', shape, 'Picked from the picture when you paste it.')));
 }
 
 /* ---------------- models ---------------- */
@@ -376,6 +545,7 @@ const SURFACE: Record<string, string> = { wall: 'On the wall', floor: 'Standing'
 on('aim', (a: { surface: string; free: boolean; scale: number; spin: number; lift: number; width: number; height: number; distance: number | null }) => {
   const bad = a.surface === 'free' && !a.free;
   tool.classList.toggle('bad', bad);
+  tool.classList.toggle('air', a.free);
   chips.replaceChildren(...only(
     el('span', { class: `chip sb-ribbon surface ${bad ? 'bad' : ''}` }, bad ? 'Nothing to stick to' : SURFACE[a.surface] ?? a.surface),
     el('span', { class: 'chip sb-ribbon' }, `${a.width} × ${a.height} cm`),

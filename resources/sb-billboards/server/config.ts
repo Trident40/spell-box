@@ -23,6 +23,15 @@ export interface BillboardsConfig {
   ghostMesh: boolean;
   /** How often House Cup boards check the standings, in seconds. 0 turns it off. */
   houseCupSeconds: number;
+  /**
+   * Most boards one player's game paints at once, nearest first. The game allows 256 custom
+   * textures per player across every resource, so leave some room for the others.
+   */
+  clientBudget: number;
+  /** Most live boards (designs, picture links, web pages) one player's game runs at once, nearest first. */
+  maxLivePages: number;
+  /** How many of their own changes each staff member can undo. */
+  undoSteps: number;
   /** Board models by name. Staff can also add them in game with "Pick from the world"; those live in the database. */
   models: Record<string, BoardModel>;
 }
@@ -37,6 +46,9 @@ export const DEFAULTS: BillboardsConfig = {
   collision: true,
   ghostMesh: true,
   houseCupSeconds: 60,
+  clientBudget: 200,
+  maxLivePages: 24,
+  undoSteps: 20,
   models: {},
 };
 
@@ -62,6 +74,9 @@ export const billboardsSchema: ConfigSchema<BillboardsConfig> = {
     bool(['collision'], c.collision);
     bool(['ghostMesh'], c.ghostMesh);
     num(['houseCupSeconds'], c.houseCupSeconds, 0, 3600);
+    num(['clientBudget'], c.clientBudget, 1, 250);
+    num(['maxLivePages'], c.maxLivePages, 1, 128);
+    num(['undoSteps'], c.undoSteps, 0, 100);
     const models = r.models ?? {};
     if (typeof models !== 'object' || Array.isArray(models)) issues.push({ path: ['models'], message: 'should be { "name": { "mesh": ..., ... } }' });
     else {
