@@ -68,5 +68,15 @@
   "eye.client.gone": "Dat is er niet meer.",
   "eye.client.failed": "Dat is niet gelukt. Probeer het opnieuw.",
   "eye.ui.hintMenu": "<b>Klik</b> of <b>1–{n}</b> &nbsp;·&nbsp; <b>Esc</b> om te sluiten",
-  "eye.ui.hintPick": "<b>Klik</b> om te kiezen"
+  "eye.ui.hintPick": "<b>Klik</b> om te kiezen",
+  "eye.kind.player": "Heks of tovenaar",
+  "eye.kind.npc": "Inwoner",
+  "eye.kind.beast": "Magisch wezen",
+  "eye.kind.worldObject": "Voorwerp",
+  "eye.kind.character": "Gestalte",
+  "eye.kind.levelObject": "Iets hier",
+  "eye.kind.place": "Deze plek",
+  "eye.ui.drawNearer": "Kom dichterbij",
+  "eye.ui.closer": "Zo'n {m} m dichterbij",
+  "eye.ui.hintKeys": "<b>↑ ↓</b> en <b>Enter</b> werken ook"
 }

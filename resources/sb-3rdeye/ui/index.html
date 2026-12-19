@@ -18,26 +18,39 @@
             <stop offset=".45" stop-color="#e3bb4f" />
             <stop offset="1" stop-color="#7a5a14" />
           </radialGradient>
+          <radialGradient id="halo" cx="50%" cy="50%" r="50%">
+            <stop offset=".55" stop-color="rgba(212,175,55,0)" />
+            <stop offset=".8" stop-color="rgba(212,175,55,.16)" />
+            <stop offset="1" stop-color="rgba(212,175,55,0)" />
+          </radialGradient>
           <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
             <feGaussianBlur stdDeviation="2.2" result="b" />
             <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
           </filter>
+          <clipPath id="lid-clip"><path d="M22 60 C38 36, 82 36, 98 60 C82 84, 38 84, 22 60 Z" /></clipPath>
         </defs>
+        <circle class="halo" cx="60" cy="60" r="58" fill="url(#halo)" />
         <g class="ring">
           <circle cx="60" cy="60" r="46" class="ring-line" />
+          <circle cx="60" cy="60" r="41" class="ring-inner" />
           <g class="runes"></g>
         </g>
         <g class="lids" filter="url(#glow)">
           <path class="lid" d="M22 60 C38 36, 82 36, 98 60 C82 84, 38 84, 22 60 Z" />
-          <circle class="iris" cx="60" cy="60" r="12" />
-          <circle class="pupil" cx="60" cy="60" r="4.5" />
-          <circle class="glint" cx="64.5" cy="55.5" r="1.8" />
+          <g clip-path="url(#lid-clip)">
+            <circle class="iris" cx="60" cy="60" r="12" />
+            <circle class="pupil" cx="60" cy="60" r="4.5" />
+            <circle class="glint" cx="64.5" cy="55.5" r="1.8" />
+          </g>
+          <path class="lash" d="M30 47 l-4 -5 M45 40 l-2 -6 M60 38 v-6 M75 40 l2 -6 M90 47 l4 -5" />
         </g>
       </svg>
     </div>
 
-    <div id="panel">
+    <div id="panel" role="menu" aria-live="polite">
+      <div id="kind"></div>
       <ol id="options"></ol>
+      <div id="far" hidden></div>
       <div id="hint"></div>
     </div>
   </div>

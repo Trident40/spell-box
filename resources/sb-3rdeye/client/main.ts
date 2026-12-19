@@ -1,8 +1,9 @@
 import { catchErrors, createClientTranslator, createManagedView, getSpellBoxClient, type EyeEntityType, type EyeLocalContext, type EyeLocalOption, type SpellBoxThirdEyeClientApi } from '@spellbox/sdk';
 import {
-  EV, byOrder, checkTarget, dist, matches, normalize, optionKey, splitKey,
-  type EyeClientConfig, type HitForMatch, type Normalized, type WireOption,
+  EV, checkTarget, dist, matches, normalize, optionKey, splitKey, worthAsking,
+  type EyeClientConfig, type HitForMatch, type Interest, type Normalized, type WireOption,
 } from '../shared/match.js';
+import { CLIENT_SLACK_CM, TraceGate, pickable, sight, type Pose, type UiOption } from '../shared/aim.js';
 import { locales } from '../locales/index.js';
 
 // Errors in this script show up in the red error box (sb-core), labelled sb-3rdeye.
@@ -25,6 +26,8 @@ const safe = <T>(what: string, fn: () => T, fallback: T): T => {
 };
 
 let config: EyeClientConfig | null = null;
+/** What the server has options for; null until it says. */
+let interest: Interest | null = null;
 let serverEnabled = true;
 let inPlay = false;
 const holds = new Set<string>();
@@ -36,7 +39,7 @@ let menuOpen = false;
 const view = createManagedView(core, {
   resource: 'sb-3rdeye', name: 'eye', url: URL, zIndex: 30,
   onRevoked: () => close(),
-  onReset: () => { menuOpen = false; lastUi = ''; },
+  onReset: () => { menuOpen = false; lastUi = ''; lastMenu = ''; },
 });
 view.on('select', (p: { key?: unknown }) => onMenuSelect(p?.key));
 view.on('close', () => close());
@@ -64,7 +67,12 @@ let nextLocal = 1;
 
 /* ---------------- aiming ---------------- */
 
-interface Current { key: string; hit: HitForMatch; seq: number; sentAt: number; server: WireOption[] | null; local: WireOption[] }
+interface Current {
+  key: string; hit: HitForMatch; seq: number; sentAt: number;
+  /** null while the server hasn't answered. Stays [] when the server can't have anything for it. */
+  server: WireOption[] | null;
+  local: WireOption[];
+}
 let active = false;
 let toggled = false;
 let current: Current | null = null;
@@ -76,6 +84,11 @@ let inputHeld = false;
 let lastUi = '';
 let menuOptions: WireOption[] = [];
 let menuSeq = -1;
+let lastMenu = '';
+let lastAskAt = 0;
+const gate = new TraceGate();
+/** Asks closer together than this wait a tick: sweeping the eye across a room shouldn't flood the server. */
+const ASK_GAP_MS = 75;
 
 const enabled = () => !!config && inPlay && serverEnabled && holds.size === 0;
 
@@ -94,9 +107,8 @@ function holdInput(on: boolean) {
   if (config?.freezeMovement) safe('movement', () => (on ? LocalPlayer.stopPlayerInput() : LocalPlayer.restorePlayerInput()), undefined);
 }
 
-function trace(): HitForMatch | null {
-  const cam = Camera.capture();
-  if (!cam || !config) return null;
+function trace(cam: Pose): HitForMatch | null {
+  if (!config) return null;
   const pitch = cam.rotation.pitch * RAD, yaw = cam.rotation.yaw * RAD;
   const start = cam.position;
   const end = {
@@ -127,7 +139,7 @@ function hitKey(hit: HitForMatch): string {
 
 function ask(c: Current) {
   c.seq = ++seq;
-  c.sentAt = Date.now();
+  c.sentAt = lastAskAt = Date.now();
   const mySeq = c.seq;
   core.callbacks.trigger<{ seq?: number; options?: WireOption[] }>(EV.resolve, {
     seq: mySeq, hit: { entity: c.hit.entity, levelObject: c.hit.levelObject, location: c.hit.location },
@@ -161,24 +173,33 @@ const myDistance = (to: { x: number; y: number; z: number }) => {
   return me ? dist(me, to) : Infinity;
 };
 
-function visible(): WireOption[] {
-  if (!current) return [];
-  const d = myDistance(current.hit.location);
-  return [...(current.server ?? []), ...current.local].filter((o) => d <= o.distance + 50).sort(byOrder);
-}
+const look = () => (current ? sight([...(current.server ?? []), ...current.local], myDistance(current.hit.location)) : sight([], 0));
+const visible = () => look().options;
+const toUi = (o: WireOption): UiOption => (o.disabled ? { key: o.key, label: o.label, icon: o.icon, disabled: o.disabled } : { key: o.key, label: o.label, icon: o.icon });
+/** What the eye is resting on, for the line above the list. */
+const kindOf = (hit: HitForMatch | undefined) => (hit?.entity?.type ?? (hit?.levelObject ? 'levelObject' : hit ? 'place' : null));
 
+/** Sends the page what it should show, only when that changed. */
 function pushUi() {
-  const options = visible().map(({ key, label, icon }) => ({ key, label, icon }));
-  const state = JSON.stringify({ active, options, kind: current?.hit.entity?.type ?? null });
-  if (state === lastUi) return;
-  lastUi = state;
-  view.emit('state', JSON.parse(state));
+  const s = look();
+  const kind = kindOf(current?.hit);
+  // Closer is rounded to half metres, so walking up doesn't repaint the page every tick.
+  const closer = s.far ? Math.ceil(s.closer / 50) * 50 : 0;
+  let sig = `${active ? 1 : 0}|${kind}|${closer}|${current?.server === null ? 'w' : ''}`;
+  for (const o of s.options) sig += `\n${o.key}\u0002${o.label}\u0002${o.icon ?? ''}\u0002${o.disabled ?? ''}`;
+  if (sig === lastUi) return;
+  lastUi = sig;
+  view.emit('state', { active, kind, far: s.far, closer, waiting: current?.server === null, options: s.options.map(toUi) });
 }
 
 function tick() {
-  if (!config || menuOpen) return;
+  if (!config) return;
+  if (menuOpen) { watchMenu(); return; }
+  // The cheap check first: with the key up and the eye shut there's nothing else to ask the game.
+  const raw = isDown(eyeKey());
+  if (!raw && !active && !toggled) { prevKey = false; waitForRelease = false; return; }
   const ok = enabled() && !busy();
-  const down = ok && isDown(eyeKey());
+  const down = ok && raw;
   if (config.mode === 'toggle') {
     if (down && !prevKey) toggled = !toggled;
     if (!ok) toggled = false;
@@ -193,28 +214,64 @@ function tick() {
   }
   if (!active) {
     active = true;
+    gate.reset();
+    gate.idleMs = config.idleTraceMs ?? 250;
     holdInput(true);
     prevSelect = isDown(config.selectKey); // a click already held down isn't a pick
   }
 
-  let hit: HitForMatch | null = null;
-  try { hit = trace(); } catch (e) { dbg('trace failed', e); }
-  const key = hit ? hitKey(hit) : 'none';
-  if (!hit) {
+  const now = Date.now();
+  const cam = safe('camera', () => Camera.capture(), null);
+  if (!cam) {
     current = null;
-  } else if (!current || current.key !== key) {
-    const c: Current = { key, hit, seq: 0, sentAt: 0, server: null, local: [] };
-    current = c;
-    ask(c);
-    void matchLocal(hit, myDistance(hit.location)).then((local) => { if (current === c) { c.local = local; pushUi(); } });
-  } else if (current.server === null && Date.now() - current.sentAt > 500) {
-    ask(current); // the server was busy: ask again
+  } else if (gate.due(cam, now)) {
+    gate.traced(cam, now);
+    let hit: HitForMatch | null = null;
+    try { hit = trace(cam); } catch (e) { dbg('trace failed', e); }
+    aimAt(hit, now);
+  } else if (current && current.server === null && current.sentAt === 0 && now - lastAskAt >= ASK_GAP_MS) {
+    ask(current); // held back by the gap last time
   }
+  if (current && current.server === null && current.sentAt > 0 && now - current.sentAt > 500) ask(current); // the server was busy: ask again
   pushUi();
 
   const sel = isDown(config.selectKey);
-  if (sel && !prevSelect && visible().length > 0) openMenu();
+  if (sel && !prevSelect && visible().some(pickable)) openMenu();
   prevSelect = sel;
+}
+
+/** Local options changed: check the thing under the eye against them again. */
+function rematch() {
+  const c = current;
+  if (!c) return;
+  // Only the local half: the server's answer for this spot hasn't changed.
+  void matchLocal(c.hit, myDistance(c.hit.location)).then((local) => { if (current === c) { c.local = local; pushUi(); } });
+}
+
+/** The eye moved onto something: ask about it if it's new. */
+function aimAt(hit: HitForMatch | null, now: number) {
+  if (!hit) { current = null; return; }
+  const key = hitKey(hit);
+  if (current && current.key === key) { current.hit = hit; return; }
+  const worth = worthAsking(interest, hit);
+  const c: Current = { key, hit, seq: 0, sentAt: 0, server: worth ? null : [], local: [] };
+  current = c;
+  if (worth && now - lastAskAt >= ASK_GAP_MS) ask(c);
+  if (locals.size) void matchLocal(hit, myDistance(hit.location)).then((local) => { if (current === c) { c.local = local; pushUi(); } });
+}
+
+/**
+ * While the menu is open the eye stops tracing, but you can still walk. Options you've walked out
+ * of reach of grey out, and come back when you return.
+ */
+function watchMenu() {
+  if (!current) return;
+  const d = myDistance(current.hit.location);
+  const rows = menuOptions.map((o) => (d > o.distance + CLIENT_SLACK_CM && !o.disabled ? { ...toUi(o), disabled: t('eye.client.tooFar') } : toUi(o)));
+  const sig = rows.map((r) => `${r.key}\u0002${r.disabled ?? ''}`).join('\n');
+  if (sig === lastMenu) return;
+  lastMenu = sig;
+  view.emit('menu', { open: true, update: true, options: rows });
 }
 
 function openMenu() {
@@ -224,7 +281,9 @@ function openMenu() {
   menuOpen = true;
   const k = eyeKey();
   const releaseKey = config?.mode === 'hold' && /^[lr]?alt$/i.test(k) ? 'Alt' : null;
-  view.emit('menu', { open: true, releaseKey, options: menuOptions.map(({ key, label, icon }) => ({ key, label, icon })) });
+  const options = menuOptions.map(toUi);
+  lastMenu = options.map((r) => `${r.key}\u0002${r.disabled ?? ''}`).join('\n');
+  view.emit('menu', { open: true, releaseKey, kind: kindOf(current.hit), options });
   view.take('screen', '3rd eye menu');
 }
 
@@ -233,6 +292,8 @@ function onMenuSelect(key: unknown) {
   const opt = menuOptions.find((o) => o.key === key);
   const hit = current?.hit;
   const forSeq = menuSeq;
+  if (opt && !pickable(opt)) return; // greyed out: the page shouldn't send it, and it does nothing
+  if (opt && hit && myDistance(hit.location) > opt.distance + CLIENT_SLACK_CM) { notify(t('eye.client.tooFar')); return; }
   close();
   if (!opt || !hit) return;
 
@@ -248,7 +309,7 @@ function onMenuSelect(key: unknown) {
   const o = reg?.options.find((x) => x.name === split![1]);
   if (!reg || !o) return;
   const d = myDistance(hit.location);
-  if (d > o.distance + 50) return;
+  if (d > o.distance + CLIENT_SLACK_CM) return;
   const ctx = localCtx(reg, o, hit, d);
   try { void Promise.resolve(o.raw.onSelect?.(ctx)).catch((e) => console.warn(`[sb-3rdeye] ${reg.id}/${o.name}:`, e)); } catch (e) { console.warn(`[sb-3rdeye] ${reg.id}/${o.name}:`, e); }
   if (o.raw.event) safe('local event', () => Events.emit(o.raw.event!, ctx), undefined);
@@ -262,17 +323,19 @@ function notify(text: string) {
 }
 
 function deactivate() {
+  const was = active;
   active = false;
   toggled = false;
   current = null;
   holdInput(false);
   lastUi = '';
-  view.emit('state', { active: false, options: [], kind: null });
+  if (was) view.emit('state', { active: false, options: [], kind: null, far: false, closer: 0 });
 }
 
 function close() {
   if (menuOpen) {
     menuOpen = false;
+    lastMenu = '';
     view.emit('menu', { open: false, options: [] });
     view.give();
   }
@@ -286,9 +349,10 @@ function close() {
 
 let ticking = false;
 let lastKeyDefault = '';
-function configure(p: { config?: EyeClientConfig; enabled?: boolean } | undefined) {
+function configure(p: { config?: EyeClientConfig; enabled?: boolean; interest?: Interest } | undefined) {
   if (!p?.config) return;
   config = p.config;
+  if (p.interest) interest = p.interest;
   serverEnabled = p.enabled !== false;
   inPlay = true;
   if (lastKeyDefault !== config.key) { lastKeyDefault = config.key; defineKey(config.key); }
@@ -301,18 +365,34 @@ core.on(EV.enabled, (p: { enabled?: boolean }) => {
   serverEnabled = p?.enabled !== false;
   if (!serverEnabled) close();
 });
-core.on(EV.invalidate, () => { if (current && active && !menuOpen) ask(current); });
+core.on(EV.invalidate, () => { if (current && active && !menuOpen && worthAsking(interest, current.hit)) ask(current); });
+core.on(EV.interest, (p: Interest) => {
+  if (!p || !Array.isArray(p.globals)) return;
+  interest = p;
+  // Something that had nothing may have something now.
+  if (current && active && !menuOpen && worthAsking(interest, current.hit)) { current.server = null; ask(current); }
+});
 // Back to character select: the eye shuts and stays shut until the next character loads.
 core.on('characters', () => { inPlay = false; close(); });
 
 // A resource restart (or this script arriving after the character loaded) asks for the config itself.
-core.callbacks.trigger<{ config?: EyeClientConfig; enabled?: boolean }>(EV.hello).then(configure).catch(() => { /* no character yet: it comes with player:loaded */ });
+core.callbacks.trigger<{ config?: EyeClientConfig; enabled?: boolean; interest?: Interest }>(EV.hello).then(configure).catch(() => { /* no character yet: it comes with player:loaded */ });
 
 if (typeof Events !== 'undefined') {
   Events.on('resourceStop', (name: unknown) => {
-    if (typeof name !== 'string' || name === 'sb-3rdeye') return;
-    for (const [id, reg] of locals) if (reg.resource === name) locals.delete(id);
+    if (typeof name !== 'string') return;
+    if (name === 'sb-3rdeye') {
+      // Going away ourselves: give casting (and walking) back before the script is torn down.
+      safe('stop', () => { close(); holdInput(false); }, undefined);
+      return;
+    }
+    let dropped = false;
+    for (const [id, reg] of locals) if (reg.resource === name) { locals.delete(id); dropped = true; }
     holds.delete(name);
+    if (!dropped) return;
+    // An open menu holding one of its options closes; otherwise the eye just matches again.
+    if (menuOpen && menuOptions.some((o) => o.local && !locals.has(splitKey(o.key)?.[0] ?? ''))) close();
+    else rematch();
   });
 }
 
@@ -324,12 +404,12 @@ const api: SpellBoxThirdEyeClientApi = {
     const opts = normalize(options, config?.defaultDistance ?? 300);
     const id = meta?.id ? String(meta.id) : `local:${meta?.resource ?? 'anon'}:${nextLocal++}`;
     locals.set(id, { id, resource: meta?.resource ?? null, spec, options: opts });
-    if (current) current.key = ''; // match again on the next tick
+    rematch();
     return id;
   },
   removeLocal(id) {
     const ok = locals.delete(id);
-    if (ok && current) current.key = '';
+    if (ok) rematch();
     return ok;
   },
   setEnabled(on, holder = 'default') {

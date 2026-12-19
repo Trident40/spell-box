@@ -68,5 +68,15 @@
   "eye.client.gone": "Ez már nincs ott.",
   "eye.client.failed": "Nem sikerült. Próbáld újra.",
   "eye.ui.hintMenu": "<b>Kattintás</b> vagy <b>1–{n}</b> &nbsp;·&nbsp; <b>Esc</b> a bezáráshoz",
-  "eye.ui.hintPick": "<b>Kattints</b> a választáshoz"
+  "eye.ui.hintPick": "<b>Kattints</b> a választáshoz",
+  "eye.kind.player": "Boszorkány vagy varázsló",
+  "eye.kind.npc": "Helybéli",
+  "eye.kind.beast": "Varázslény",
+  "eye.kind.worldObject": "Tárgy",
+  "eye.kind.character": "Alak",
+  "eye.kind.levelObject": "Valami itt",
+  "eye.kind.place": "Ez a hely",
+  "eye.ui.drawNearer": "Menj közelebb",
+  "eye.ui.closer": "Kb. {m} m-rel közelebb",
+  "eye.ui.hintKeys": "<b>↑ ↓</b> és <b>Enter</b> is működik"
 }

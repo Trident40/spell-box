@@ -68,5 +68,15 @@
   "eye.client.gone": "Artık orada değil.",
   "eye.client.failed": "Olmadı. Tekrar dene.",
   "eye.ui.hintMenu": "<b>Tıkla</b> ya da <b>1–{n}</b> &nbsp;·&nbsp; kapatmak için <b>Esc</b>",
-  "eye.ui.hintPick": "Seçmek için <b>tıkla</b>"
+  "eye.ui.hintPick": "Seçmek için <b>tıkla</b>",
+  "eye.kind.player": "Cadı ya da büyücü",
+  "eye.kind.npc": "Yerli",
+  "eye.kind.beast": "Büyülü yaratık",
+  "eye.kind.worldObject": "Nesne",
+  "eye.kind.character": "Bir siluet",
+  "eye.kind.levelObject": "Burada bir şey",
+  "eye.kind.place": "Bu nokta",
+  "eye.ui.drawNearer": "Yaklaş",
+  "eye.ui.closer": "Yaklaşık {m} m daha yakın",
+  "eye.ui.hintKeys": "<b>↑ ↓</b> ve <b>Enter</b> de çalışır"
 }

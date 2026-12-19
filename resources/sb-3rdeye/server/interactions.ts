@@ -1,6 +1,7 @@
-import type { EyeContext, EyeOption, MenuItem, Result, SpellBoxPlayer, SpellBoxServerApi, SpellBoxThirdEyeApi } from '@spellbox/sdk';
+import type { EyeContext, MenuItem, Result, SpellBoxPlayer, SpellBoxServerApi, SpellBoxThirdEyeApi } from '@spellbox/sdk';
 import { formatCoins, getJobs, getLeveling, getSchool, parseCoins } from '@spellbox/sdk';
 import type { EyeConfig } from './config.js';
+import type { EyeOptionEx } from './register.js';
 import type { TranslationVars } from '@spellbox/sdk';
 
 declare const Imports: { get(resourceName: string): Record<string, unknown> | undefined };
@@ -30,7 +31,7 @@ export function addInteractions(
 ) {
   const c = config.interactions;
   const reach = c.reach;
-  const options: EyeOption[] = [];
+  const options: EyeOptionEx[] = [];
   const coins = (p: SpellBoxPlayer, n: number) => formatCoins(n, 'long', p.language());
   const jobName = (viewer: SpellBoxPlayer, who: SpellBoxPlayer) => sb.i18n.label(viewer.source, `core.job.${who.data.job.name}`, who.data.job.label);
   const gradeName = (viewer: SpellBoxPlayer, who: SpellBoxPlayer) => sb.i18n.label(viewer.source, `core.job.${who.data.job.name}.${who.data.job.grade}`, who.data.job.gradeLabel);
@@ -47,13 +48,16 @@ export function addInteractions(
     return true;
   };
   const tooSoon = (p: SpellBoxPlayer) => p.notify(tr(p, 'tooSoon'), 'error');
+  /** Greys the option out while the pair is cooling down, so nobody has to pick it to find out. */
+  const cooling = (kind: string) => ({ player, target }: EyeContext) =>
+    !!target && (recent.get(`${kind}:${player.citizenId}:${target.citizenId}`) ?? 0) > Date.now() ? 'eye.tooSoon' : null;
 
   // Everything that waits on an answer checks the other player is still here before it acts.
   const still = (t: SpellBoxPlayer) => sb.getPlayer(t.source)?.citizenId === t.citizenId;
 
   if (c.introduce) {
     options.push({
-      name: 'introduce', label: 'eye.opt.introduce', icon: 'wave', distance: reach, order: 0,
+      name: 'introduce', label: 'eye.opt.introduce', icon: 'wave', distance: reach, order: 0, disabled: cooling('introduce'),
       onSelect: ({ player, target }) => {
         if (!target) return;
         if (!cooled('introduce', player, target)) return tooSoon(player);
@@ -65,7 +69,7 @@ export function addInteractions(
 
   if (c.papers) {
     options.push({
-      name: 'papers', label: 'eye.opt.papers', icon: 'scroll', distance: reach, order: 1,
+      name: 'papers', label: 'eye.opt.papers', icon: 'scroll', distance: reach, order: 1, disabled: cooling('papers'),
       onSelect: async ({ player, target }) => {
         if (!target) return;
         if (!cooled('papers', player, target)) return tooSoon(player);

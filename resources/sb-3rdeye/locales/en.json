@@ -68,5 +68,15 @@
   "eye.client.gone": "That's not there any more.",
   "eye.client.failed": "That didn't go through. Try again.",
   "eye.ui.hintMenu": "<b>Click</b> or <b>1–{n}</b> &nbsp;·&nbsp; <b>Esc</b> to close",
-  "eye.ui.hintPick": "<b>Click</b> to choose"
+  "eye.ui.hintPick": "<b>Click</b> to choose",
+  "eye.kind.player": "Witch or wizard",
+  "eye.kind.npc": "Local",
+  "eye.kind.beast": "Magical creature",
+  "eye.kind.worldObject": "Object",
+  "eye.kind.character": "Figure",
+  "eye.kind.levelObject": "Something here",
+  "eye.kind.place": "This spot",
+  "eye.ui.drawNearer": "Draw nearer",
+  "eye.ui.closer": "About {m} m closer",
+  "eye.ui.hintKeys": "<b>↑ ↓</b> and <b>Enter</b> also work"
 }
