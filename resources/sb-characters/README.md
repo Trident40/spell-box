@@ -1,10 +1,10 @@
 # sb-characters
 
-Character select and creation. When someone joins (or types `/logout`) they get a full-screen page with their characters as cards. They can pick one, delete one (it asks twice), or make a new one in four steps: who they are, their look, the Sorting, and their Hogwarts letter (or a Ministry letter, if your server lets mature students skip school).
+Character select and creation. When someone joins (or types `/logout`) they get a full-screen page with their characters as cards, with the one they played last already picked. They can pick one (arrow keys, number keys or the mouse), delete one (it asks twice: press ✕ or `Delete`, then again before the fuse burns down), or make a new one in four steps: who they are, their look, the Sorting, and their Hogwarts letter (or a Ministry letter, if your server lets mature students skip school). *Accept & begin* goes straight on to where they'll wake up, no second click on the new card.
 
 ## The looking glass
 
-The look step turns the middle of the screen into a standing mirror and points the game camera at the player's own character, so every pick shows up on them live. Drag (or hold `Q` / `E`) to turn them round, scroll to go from full length to a close-up of the face, or hit *Surprise me*.
+The look step turns the middle of the screen into a standing mirror and points the game camera at the player's own character, so every pick shows up on them live. Drag (or hold `Q` / `E`) to turn them round, scroll to go from full length to a close-up of the face, or hit *Surprise me*. Every change can be taken back with the undo button (or `Ctrl+Z`), and *Start over* puts back the look they started with.
 
 What you can change comes from the game's own creator, so new options show up by themselves when ArcaneMP adds them:
 
@@ -45,7 +45,7 @@ After picking a character, players choose where they wake up. The choices are:
 - **Your common room**, for students who have been Sorted.
 - **Any spot you set up**: a Floo Flame by its name, or an exact place. Out of the box that's Hogsmeade for everyone and the Great Hall for students.
 
-If there's only one choice the screen is skipped, and someone held in a cell or Azkaban (sb-auror) skips it too, because they go back to their cell. A Floo spot only shows when the player's game can find that Floo Flame on its map. `/play <slot>` in chat wakes them where they left off, and `/play <slot> <where>` picks another spot by its id (`last`, `common_room`, or one of yours that isn't a Floo).
+The spot each character woke up at last time is picked for them, and number keys pick a spot straight away. If there's only one choice the screen is skipped, and someone held in a cell or Azkaban (sb-auror) skips it too, because they go back to their cell. A Floo spot only shows when the player's game can find that Floo Flame on its map. `/play <slot>` in chat wakes them where they left off, and `/play <slot> <where>` picks another spot by its id (`last`, `common_room`, or one of yours that isn't a Floo).
 
 ### Setting up spots
 

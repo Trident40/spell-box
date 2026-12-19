@@ -219,3 +219,64 @@
 .spawn-detail { color: var(--text-dim); font-style: italic; font-size: 16px; line-height: 1.2; }
 .spawn-tag { position: absolute; top: -11px; left: 50%; z-index: 2; transform: translateX(-50%); background-color: #0c0d1c; box-shadow: 0 4px 12px rgba(0,0,0,.5); }
 .spawn-buttons { display: flex; gap: 14px; }
+
+/* ---------- waiting on the server ---------- */
+.btn.busy { color: transparent !important; pointer-events: none; }
+.btn.busy::before {
+  content: ''; position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%;
+  border: 2px solid rgba(26,18,6,.25); border-top-color: #1a1206; animation: spin .8s linear infinite;
+}
+.btn-ghost.busy::before { border-color: var(--hairline); border-top-color: var(--gold-hi); }
+.remove.busy { pointer-events: none; opacity: 1; }
+.remove.busy .sb-glyph { animation: spin .8s linear infinite; }
+
+/* ---------- character select: deleting asks twice, with a fuse burning down ---------- */
+.card .remove .sb-glyph { width: 14px; height: 14px; }
+.card .remove:focus-visible { opacity: 1; outline: 1px solid var(--gold-hi); outline-offset: 2px; }
+.card .fuse {
+  position: absolute; left: 14px; right: 14px; bottom: 14px; height: 2px; border-radius: 2px; pointer-events: none;
+  background: linear-gradient(90deg, var(--err), #f3a26b); transform-origin: left; transform: scaleX(0); opacity: 0;
+}
+.card.confirm { border-color: var(--err); box-shadow: 0 26px 60px rgba(0,0,0,.65), 0 0 34px rgba(220,80,70,.28); }
+.card.confirm::after { border-color: rgba(220,80,70,.55); }
+.card.confirm .remove { opacity: 1; color: var(--err); border-color: var(--err); background: rgba(220,80,70,.12); animation: throb 1s ease-in-out infinite; }
+.card.confirm .fuse { opacity: 1; animation: fuse 4s linear forwards; }
+.card.leaving { opacity: .4; filter: grayscale(.8); transform: scale(.97); pointer-events: none; }
+@keyframes fuse { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@keyframes throb { 50% { box-shadow: 0 0 0 4px rgba(220,80,70,.18); } }
+
+/* ---------- wake-up tiles ---------- */
+.spawn:focus-visible { outline: 1px solid var(--gold-hi); outline-offset: 4px; }
+.spawn-key {
+  position: absolute; right: 14px; bottom: 12px; min-width: 18px; padding: 0 4px; text-align: center;
+  font-family: var(--display); font-size: 10px; color: var(--text-dim); opacity: 0; transition: opacity .25s;
+}
+.spawn:hover .spawn-key, .spawn.active .spawn-key { opacity: .8; }
+.spawn-row.locked .spawn { pointer-events: none; }
+.spawn-row.locked .spawn:not(.active) { opacity: .35; filter: saturate(.4); transform: none; }
+.spawn-row.locked .spawn.active { animation: chosen 1.6s ease-in-out infinite; }
+@keyframes chosen { 50% { box-shadow: 0 24px 54px rgba(0,0,0,.6), 0 0 54px rgba(244,220,138,.32); } }
+
+/* ---------- the looking glass toolbar ---------- */
+.lg-group { display: flex; align-items: center; gap: 10px; }
+.lg-group + .lg-group { padding-left: 14px; border-left: 1px solid rgba(212,175,55,.18); }
+.lg-round { display: inline-grid; place-items: center; padding: 0; }
+.lg-round .sb-glyph { width: 18px; height: 18px; fill: currentColor; }
+.lg-round:disabled { opacity: .35; cursor: default; transform: none; border-color: var(--hairline); }
+.lg-dice { display: inline-flex; align-items: center; gap: 8px; }
+.lg-dice .sb-glyph { width: 18px; height: 18px; fill: currentColor; flex: none; }
+.lg-hint kbd { font-style: normal; }
+
+/* The candle motes would drift across the character in the mirror. */
+body:has(#screen.studio) #motes { visibility: hidden; }
+
+/* Readable at 1440p and up: a touch more room for everything. */
+@media (min-width: 2200px) {
+  .card { width: 260px; height: 380px; }
+  .spawn { width: 220px; min-height: 260px; }
+  .looking-glass { --side: min(520px, 30vw); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card.confirm .fuse, .card.confirm .remove, .spawn-row.locked .spawn.active, .btn.busy::before { animation: none; }
+}

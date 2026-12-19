@@ -145,6 +145,26 @@ export function register(sb: SpellBoxServerApi, options: { resourceDir?: string;
       else world.home(source);
     } catch (e) { log.warn(`could not bring ${source} back from the scene: ${(e as Error).message}`); }
   };
+  /* ---- the roster: one read of the account's characters per visit to the screen ---- */
+
+  /**
+   * Picking a character used to read the whole list three times (the screen, the wake-up choices,
+   * the pick). It's kept here while they sit on the screen and dropped the moment anything about
+   * it can change: a new character, a deletion, playing one, leaving.
+   */
+  const ROSTER_MS = 30_000;
+  const rosters = new Map<number, { list: Promise<CharacterSummary[]>; until: number }>();
+  const clock = options.now ?? (() => Date.now());
+  const roster = (source: number, fresh = false): Promise<CharacterSummary[]> => {
+    const had = rosters.get(source);
+    if (!fresh && had && had.until > clock() && !sb.getPlayer(source)) return had.list;
+    const list = sb.characters.list(source);
+    rosters.set(source, { list, until: clock() + ROSTER_MS });
+    list.catch(() => { if (rosters.get(source)?.list === list) rosters.delete(source); });
+    return list;
+  };
+  const forgetRoster = (source: number) => { rosters.delete(source); };
+
   /* ---- waking up: where they chose, where they left off, or back from the scene ---- */
 
   const spawns = createSpawns(sb, {
@@ -152,6 +172,7 @@ export function register(sb: SpellBoxServerApi, options: { resourceDir?: string;
     ...(options.spawns !== undefined ? { config: options.spawns } : {}),
     ...(options.every ? { every: options.every } : {}),
     ...(options.now ? { now: options.now } : {}),
+    characters: (source) => roster(source),
     ...(world ? { world: {
       where: (s) => world.where(s),
       place: (s, at) => (world.place ? world.place(s, at) : world.teleport(s, at, at.yaw)),
@@ -161,11 +182,13 @@ export function register(sb: SpellBoxServerApi, options: { resourceDir?: string;
 
   sb.on('player:loaded', (player) => {
     const { source, citizenId } = player;
+    forgetRoster(source);
     spawns.arrive(source, citizenId)
       .then((moved) => { if (moved) returnTo.delete(source); else fromScene(source); })
       .catch(() => fromScene(source));
   });
-  sb.on('account:disconnected', (source) => { returnTo.delete(source); spawns.forget(source); });
+  sb.on('player:unloaded', (_citizenId: string, source: number) => forgetRoster(source));
+  sb.on('account:disconnected', (source) => { returnTo.delete(source); spawns.forget(source); forgetRoster(source); });
 
   sb.callbacks.registerPreLogin('sb-characters:scene', (source, input) => {
     const id = (input as { id?: unknown })?.id;
@@ -196,7 +219,7 @@ export function register(sb: SpellBoxServerApi, options: { resourceDir?: string;
 
   /** Sends the list to the client, which opens the character screen. */
   const showSelect = async (source: number): Promise<CharacterSummary[]> => {
-    const characters = await sb.characters.list(source);
+    const characters = await roster(source, true);
     sb.push(source, 'characters', { characters, max: sb.characters.max, options: sb.characters.options(), creator: { camera: creator.camera, scene: clientScene() } });
     toScene(source);
     return characters;
@@ -214,7 +237,7 @@ export function register(sb: SpellBoxServerApi, options: { resourceDir?: string;
   sb.callbacks.registerPreLogin('sb-characters:list', (source) => showSelect(source));
   sb.callbacks.registerPreLogin('sb-characters:create', async (source, input) => {
     const r = await sb.characters.create(source, input as never);
-    if (r.ok) await showSelect(source);
+    if (r.ok) { forgetRoster(source); await showSelect(source); }
     return r;
   }, { perSecond: 1 });
   // The wake-up choices for one character, asked for when they hit play.
@@ -226,10 +249,12 @@ export function register(sb: SpellBoxServerApi, options: { resourceDir?: string;
     if (!(await spawns.choose(source, id, pick.spawn))) return { ok: false, reason: t(source, 'characters.spawn.gone') };
     const r = await sb.characters.select(source, id);
     if (!r.ok) spawns.forget(source);
+    forgetRoster(source);
     return r;
   }, { perSecond: 1 });
   sb.callbacks.registerPreLogin('sb-characters:delete', async (source, input) => {
     const ok = await sb.characters.remove(source, citizenId(input));
+    forgetRoster(source);
     if (ok) await showSelect(source);
     return ok;
   }, { perSecond: 1 });
@@ -260,11 +285,12 @@ export function register(sb: SpellBoxServerApi, options: { resourceDir?: string;
       matureStudent: rest.includes('mature'),
       ...(house ? { house } : {}),
     });
+    forgetRoster(source);
     say(source, r.ok ? t(source, 'characters.chat.created', { name: `${firstName} ${lastName}` }) : r.reason);
   });
 
   sb.commands.register('play', { help: 'characters.help.play', preLogin: true }, async (_p, args, source) => {
-    const pick = (await sb.characters.list(source)).find((c) => String(c.slot) === args[0] || c.citizenId === args[0]);
+    const pick = (await roster(source)).find((c) => String(c.slot) === args[0] || c.citizenId === args[0]);
     if (!pick) return say(source, t(source, 'characters.chat.noSlotSee'));
     // /play 1 common_room: wake up somewhere else than where they left off.
     if (args[1]) {
@@ -275,6 +301,7 @@ export function register(sb: SpellBoxServerApi, options: { resourceDir?: string;
       await spawns.choose(source, pick.citizenId, { id: where.id });
     }
     const r = await sb.characters.select(source, pick.citizenId);
+    forgetRoster(source);
     if (!r.ok) spawns.forget(source);
     if (!r.ok) return say(source, r.reason);
     const d = sb.getPlayer(source)!.data;
@@ -292,6 +319,7 @@ export function register(sb: SpellBoxServerApi, options: { resourceDir?: string;
     const pick = (await sb.characters.list(source)).find((c) => String(c.slot) === args[0]);
     if (!pick) return say(source, t(source, 'characters.chat.noSlot'));
     const ok = await sb.characters.remove(source, pick.citizenId);
+    forgetRoster(source);
     say(source, ok ? t(source, 'characters.chat.deleted', { name: pick.name }) : t(source, 'characters.chat.deleteFailed'));
   });
 
@@ -311,6 +339,7 @@ export function register(sb: SpellBoxServerApi, options: { resourceDir?: string;
 
   sb.commands.register('logout', { help: 'characters.help.logout' }, async (_p, _a, source) => {
     spawns.remember(source);
+    forgetRoster(source);
     await sb.characters.logout(source);
     await showSelect(source);
   });

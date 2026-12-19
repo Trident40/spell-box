@@ -174,6 +174,8 @@ export interface SpawnsOptions {
   now?: () => number;
   /** Runs `fn` every `ms`. Returns a stop function. */
   every?: (fn: () => void, ms: number) => () => void;
+  /** The player's characters. Left out: straight from sb-core every time. */
+  characters?: (source: number) => Promise<CharacterSummary[]>;
 }
 
 const OPEN_WORLD = new Set(['Overland', '']);
@@ -214,7 +216,7 @@ export function createSpawns(sb: SpellBoxServerApi, options: SpawnsOptions = {})
     if (!here || !OPEN_WORLD.has(here.area) || (here.x === 0 && here.y === 0 && here.z === 0)) return;
     const was = latest.get(p.citizenId);
     const moved = !was || Math.hypot(was.at.x - here.x, was.at.y - here.y, was.at.z - here.z) > MOVED_CM || Math.abs(was.at.yaw - here.yaw) > 20;
-    if (moved) latest.set(p.citizenId, { at: { ...here, area: 'Overland' }, dirty: true });
+    if (moved) { latest.set(p.citizenId, { at: { ...here, area: 'Overland' }, dirty: true }); looked.delete(p.citizenId); }
   };
 
   const write = async (citizenId: string): Promise<void> => {
@@ -232,27 +234,50 @@ export function createSpawns(sb: SpellBoxServerApi, options: SpawnsOptions = {})
     }
   };
 
-  const flush = async () => { for (const id of [...latest.keys()]) await write(id); };
+  /** Everything waiting is written side by side, not one after another. */
+  const flush = async () => { await Promise.all([...latest.keys()].map((id) => write(id))); };
 
-  const lastOf = async (citizenId: string): Promise<Place | null> => {
+  /**
+   * Spots read from the table for characters not in play, so picking a character doesn't ask the
+   * database the same thing three times (the screen, the pick, the arrival). Kept a minute.
+   */
+  const looked = new Map<string, { at: Promise<Place | null>; until: number }>();
+  const LOOK_MS = 60_000;
+  const lastOf = (citizenId: string): Promise<Place | null> => {
     const mine = latest.get(citizenId);
-    if (mine) return mine.at;
-    try {
-      await ready;
-      const r = await db.selectFrom('sb_character_spawns').selectAll().where('citizen_id', '=', citizenId).executeTakeFirst();
-      return r ? { area: String(r.area), x: Number(r.x), y: Number(r.y), z: Number(r.z), yaw: Number(r.yaw) } : null;
-    } catch { return null; }
+    if (mine) return Promise.resolve(mine.at);
+    const seen = looked.get(citizenId);
+    if (seen && seen.until > now()) return seen.at;
+    const at = (async () => {
+      try {
+        await ready;
+        const r = await db.selectFrom('sb_character_spawns').select(['area', 'x', 'y', 'z', 'yaw']).where('citizen_id', '=', citizenId).executeTakeFirst();
+        return r ? { area: String(r.area), x: Number(r.x), y: Number(r.y), z: Number(r.z), yaw: Number(r.yaw) } : null;
+      } catch {
+        looked.delete(citizenId); // try the table again next time
+        return null;
+      }
+    })();
+    looked.set(citizenId, { at, until: now() + LOOK_MS });
+    return at;
   };
+  const prune = () => { const t = now(); for (const [id, v] of looked) if (v.until <= t) looked.delete(id); };
 
   const every = options.every ?? ((fn: () => void, ms: number) => { const t = setInterval(fn, ms); (t as any).unref?.(); return () => clearInterval(t); });
   const stops = [
     every(() => { for (const p of sb.getPlayers()) sample(p.source); }, config.sampleSeconds * 1000),
-    every(() => { void flush(); }, config.saveSeconds * 1000),
+    every(() => { prune(); void flush(); }, config.saveSeconds * 1000),
   ];
 
   sb.on('player:unloaded', (citizenId: string, source: number) => {
     settling.delete(source);
-    void write(citizenId).finally(() => { if (!sb.getPlayerByCitizenId(citizenId)) latest.delete(citizenId); });
+    void write(citizenId).finally(() => {
+      if (sb.getPlayerByCitizenId(citizenId)) return;
+      // Hand the spot over to the lookup cache: they're most likely back on the select screen.
+      const was = latest.get(citizenId);
+      latest.delete(citizenId);
+      if (was) looked.set(citizenId, { at: Promise.resolve(was.at), until: now() + LOOK_MS });
+    });
   });
 
   /* ---- the choices ---- */
@@ -286,17 +311,20 @@ export function createSpawns(sb: SpellBoxServerApi, options: SpawnsOptions = {})
   /** Picked, waiting for the character to load. */
   const pending = new Map<number, { citizenId: string; choice: SpawnChoice; house: string }>();
 
-  const character = async (source: number, citizenId: string) => (await sb.characters.list(source)).find((c) => c.citizenId === citizenId);
+  const roster = options.characters ?? ((source: number) => sb.characters.list(source));
+  const character = async (source: number, citizenId: string) => (await roster(source)).find((c) => c.citizenId === citizenId);
 
   /** For the screen: the choices, or none when the step is off, there's only one, or they're in custody. */
   const choices = async (source: number, citizenId: string): Promise<{ options: SpawnOption[]; held?: boolean }> => {
     if (!config.enabled) return { options: [] };
-    const c = await character(source, citizenId);
+    // The character, the cells and their last spot are asked for at once.
+    const jailed = (async () => {
+      try { return !!(await getAuror()?.prisoners())?.some((x) => x.citizenId === citizenId && x.secondsLeft > 0); } catch { return false; /* no sb-auror */ }
+    })();
+    if (config.lastLocation) void lastOf(citizenId);
+    const [c, held] = await Promise.all([character(source, citizenId), jailed]);
     if (!c) return { options: [] };
-    try {
-      const prisoners = await getAuror()?.prisoners();
-      if (prisoners?.some((x) => x.citizenId === citizenId && x.secondsLeft > 0)) return { options: [], held: true };
-    } catch { /* no sb-auror */ }
+    if (held) return { options: [], held: true };
     return { options: await optionsFor(source, c) };
   };
 

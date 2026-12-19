@@ -131,6 +131,8 @@ handle('createCharacter', async (input) => {
 handle('creatorOpen', ({ body }) => creator.open(body === 'female' ? 'female' : 'male'));
 handle('creatorClose', () => creator.close(false));
 handle('creatorPatch', ({ patch }) => creator.patch(patch));
+handle('creatorUndo', () => creator.undo());
+handle('creatorReset', () => creator.reset());
 handle('creatorBody', ({ gender }) => creator.body(gender === 'female' ? 'female' : 'male'));
 handle('creatorRotate', ({ degrees }) => creator.rotate(Number(degrees)));
 handle('creatorFrame', ({ framing }) => creator.frame(framing === 'face' ? 'face' : 'body'));

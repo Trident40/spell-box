@@ -209,6 +209,54 @@ describe('waking up (spawn picker)', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
+  it('reads the character list once per visit to the screen, not on every click', async () => {
+    await start();
+    const { id } = await newCharacter();
+    const players = w!.core.players;
+    const real = players.list.bind(players);
+    let reads = 0;
+    players.list = (async (host: Parameters<typeof real>[0]) => { reads++; return real(host); }) as typeof players.list;
+    await call(1, 'sb-characters:spawns', id);
+    const r = await call(1, 'sb-characters:select', { citizenId: id, spawn: { id: 'hogsmeade', flooId: 'FT_Hogsmeade' } });
+    assert.equal(r.result.ok, true);
+    assert.equal(reads, 0, 'the list the screen was opened with is reused');
+
+    // Back on the screen the list is read fresh (things change in play).
+    await w!.host.command(1, '/logout');
+    await flush();
+    assert.equal(reads, 1);
+  });
+
+  it('a deleted character is never offered a wake-up spot from a stale list', async () => {
+    await start();
+    const { id } = await newCharacter();
+    await call(1, 'sb-characters:spawns', id);
+    await breathe();
+    const del = await call(1, 'sb-characters:delete', id);
+    assert.equal(del.result, true);
+    const r = await call(1, 'sb-characters:spawns', id);
+    assert.deepEqual(r.result.options, []);
+  });
+
+  it('remembers the last spot without asking the table again right after logging out', async () => {
+    const { game, tick } = await start();
+    const { id } = await newCharacter();
+    await call(1, 'sb-characters:select', id);
+    game.at.set(1, { area: 'Overland', x: 40, y: 50, z: 60, yaw: 0 });
+    await tick();
+    await w!.host.command(1, '/logout');
+    await flush(); await flush();
+    // Even with the table gone the spot is still known for the screen and the arrival.
+    await w!.sb.database.execute('delete from sb_character_spawns', []);
+    const r = await call(1, 'sb-characters:spawns', id);
+    assert.equal(r.result.options[0].id, 'last');
+    game.moves.length = 0;
+    await breathe();
+    await call(1, 'sb-characters:select', { citizenId: id, spawn: { id: 'last' } });
+    await flush();
+    assert.deepEqual(game.moves, ['place 40,50,60 0']);
+  });
+
   it('turns away a broken config with the field named', async () => {
     await assert.rejects(start({ spots: [{ id: 'Bad Id!', label: 'x', position: { x: 1, y: 2, z: 3 } }] }), /spots\.0\.id/);
     await assert.rejects(start({ spots: [{ id: 'nowhere', label: 'Nowhere' }] }), /position or a floo/);
