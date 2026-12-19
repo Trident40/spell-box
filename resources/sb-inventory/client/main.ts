@@ -1,11 +1,13 @@
 import { createManagedView, getSpellBoxClient, getSpellBoxUi, catchErrors } from '@spellbox/sdk';
+import { applyDelta, learnIcons, type DeltaView, type ViewDelta } from '../server/delta.js';
 
 // Errors in this script show up in the red error box (sb-core), labelled sb-inventory.
 catchErrors('sb-inventory');
 
 /*
  * sb-inventory client: the satchel screen. I by default (or /inventory) opens it, Escape closes it.
- * Every action goes to the server as a callback and comes back with a fresh view. While it's open
+ * Every action goes to the server as a callback and comes back with what changed, which is merged
+ * here into the whole view the page draws from (the page itself always gets a whole view). While it's open
  * a live figure of the character stands in the middle of the page (AvatarPreview), and the game's
  * own Inventory and Gear pages stay greyed out so the satchel is the one way to dress.
  */
@@ -27,6 +29,9 @@ let preview = 0;
 let yaw = -15;
 let framing: 'full' | 'body' | 'head' = 'full';
 let light = 1.8;
+/** The whole view as the page has it, and every picture list seen so far (deltas leave them off). */
+let current: DeltaView | null = null;
+const icons = new Map<string, string[]>();
 
 const view = createManagedView(core, {
   resource: 'sb-inventory', name: 'satchel', url: URL, zIndex: 15,
@@ -53,7 +58,7 @@ async function toggleSatchel() {
   lastToggle = now;
   if (open) return hide();
   if (!core.getPlayerData()) return;
-  try { show(await core.callbacks.trigger('sb-inventory:open')); } catch { /* not loaded yet */ }
+  try { show(await core.callbacks.trigger('sb-inventory:open', { diff: true })); } catch { /* not loaded yet */ }
 }
 const onSatchelKey = () => { void toggleSatchel(); };
 
@@ -119,8 +124,12 @@ handle('framing', ({ to }: { to: 'full' | 'body' | 'head' }) => {
 
 /* ---------------- open and close ---------------- */
 
-const show = (data: { blockGameMenus?: boolean; mirrorLight?: number }) => {
+const show = (data: DeltaView & { blockGameMenus?: boolean; mirrorLight?: number }) => {
   if (view.id < 0) return;
+  current = data;
+  learnIcons(data, icons);
+  // Opened by the server (a command, a stash) before we'd asked for changes-only replies: ask now.
+  if (data.rev === undefined) void resync();
   if (typeof data?.mirrorLight === 'number') light = data.mirrorLight;
   holdGameMenus(data?.blockGameMenus !== false);
   // What's printed on the key ("5", not "five"), for the little badges on the hotbar slots.
@@ -132,6 +141,7 @@ const show = (data: { blockGameMenus?: boolean; mirrorLight?: number }) => {
 };
 function hide() {
   emit('close');
+  if (open) void core.callbacks.trigger('sb-inventory:close').catch(() => undefined);
   open = false;
   dropPreview();
   view.give();
@@ -139,10 +149,29 @@ function hide() {
 
 handle('close', hide);
 
+/** Asks for a whole view again (a change went missing, or we've only just opted in). */
+async function resync() {
+  try {
+    const v = await core.callbacks.trigger<DeltaView>('sb-inventory:open', { diff: true });
+    current = v;
+    learnIcons(v, icons);
+    if (open) emit('update', v);
+  } catch { /* too quick; the next action brings it */ }
+}
+/** Merges a change into the view and hands the page the result. */
+function merge(d: ViewDelta) {
+  const next = current ? applyDelta(current, d, icons) : null;
+  if (!next) { void resync(); return; }
+  current = next;
+  if (open) emit('update', next);
+}
+
 const act = async (name: string, input: unknown) => {
   try {
-    const r = await core.callbacks.trigger<{ ok: boolean; reason?: string; view: unknown }>(name, input);
-    emit('update', r.view);
+    const r = await core.callbacks.trigger<{ ok: boolean; reason?: string; view?: DeltaView; delta?: ViewDelta; moved?: number }>(name, input);
+    if (r.delta) merge(r.delta);
+    else if (r.view) { current = r.view; learnIcons(r.view, icons); emit('update', r.view); }
+    if (r.moved) emit('moved', { n: r.moved, what: name });
     if (!r.ok) emit('error', r.reason ? { message: r.reason } : { key: 'inventory.ui.didntWork' });
   } catch (e) {
     emit('error', { key: (e as Error).message === 'slow down' ? 'inventory.ui.oneAtATime' : 'inventory.ui.wentWrong' });
@@ -151,12 +180,15 @@ const act = async (name: string, input: unknown) => {
 for (const [event, callback] of [
   ['move', 'sb-inventory:move'], ['quick', 'sb-inventory:quick'], ['use', 'sb-inventory:use'], ['unequip', 'sb-inventory:unequip'],
   ['give', 'sb-inventory:give'], ['drop', 'sb-inventory:drop'], ['destroy', 'sb-inventory:destroy'], ['side', 'sb-inventory:side'],
+  ['sort', 'sb-inventory:sort'], ['takeAll', 'sb-inventory:takeAll'], ['stow', 'sb-inventory:stow'],
 ] as const) {
   handle(event, (input) => { void act(callback, event === 'use' ? input.slot : event === 'unequip' ? input.slot : event === 'side' ? input.key : input); });
 }
 
 // The server can open it too (the /inventory command, a stash a resource opened).
 core.on('inventory', show);
+// Something changed while it was open (someone took from the same chest, a gift arrived).
+core.on('inventory:delta', (d: ViewDelta) => { if (open) merge(d); });
 
 // When a character loads, the game's own inventory and gear pages go grey straight away.
 core.onPlayerData(() => holdGameMenus(true));
