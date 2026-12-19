@@ -121,7 +121,7 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
   const uiBridge = new UiBridge(host);
   const schedule = options.schedule ?? ((fn, ms) => { setTimeout(fn, ms); });
   const players = new Players(repo, config, defs, bus, perms, log.child('players'), {
-    logMoney: (c, a, d, b, r) => { repo.logMoney(c, a, d, b, r).catch((e) => log.error('money log write failed', e)); },
+    logMoney: (c, a, d, b, r) => { repo.logMoney(c, a, d, b, r).catch((e) => log.error(`money log row for ${c} (${a} ${d > 0 ? '+' : ''}${d}, "${r}") could not be written`, e)); },
     schedule,
     ask: (s, k, p, t) => uiBridge.ask(s, k, p, t),
     t: (s, key, vars) => i18n.t(s, key, vars),
@@ -144,7 +144,18 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
   const callbacks = new Callbacks(host, (s) => players.get(s), limiter, log.child('callbacks'), reportError);
   const commands = new Commands(host, (s) => players.get(s), perms, log.child('commands'), reportError, (s, key) => i18n.maybe(s, key));
   const consoleCmds = new ConsoleCommands(host, log.child('console'));
-  registerBuiltinCommands(host, commands, consoleCmds, players, defs, log.child('console'), i18n, (s) => accounts.get(s)?.sessionId);
+  const stats = (): string[] => {
+    const q = repo.stats();
+    const mem = process.memoryUsage();
+    return [
+      `${players.all().length} character(s) in play, ${host.getPlayers().length} signed in, ${gameHost.getPlayers().length} connected`,
+      `saves: ${q.saves.items} written in ${q.saves.batches} batch(es), ${q.saves.failed} failed, ${q.saves.pending} waiting, slowest batch ${q.saves.slowestMs} ms`,
+      `money log: ${q.moneyLog.items} row(s) in ${q.moneyLog.batches} insert(s), ${q.moneyLog.failed} failed, ${q.moneyLog.pending} waiting`,
+      `rate limits: ${limiter.size} bucket(s) held`,
+      `memory: ${Math.round(mem.heapUsed / 1048576)} MB heap of ${Math.round(mem.heapTotal / 1048576)} MB`,
+    ];
+  };
+  registerBuiltinCommands(host, commands, consoleCmds, players, defs, log.child('console'), i18n, (s) => accounts.get(s)?.sessionId, stats);
   accounts.registerCommands(commands, consoleCmds);
   errors.registerConsole(consoleCmds);
   registerErrorCommands(host, commands);
@@ -189,7 +200,17 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
     timers.add(stop);
     return () => { stop(); timers.delete(stop); };
   };
-  every(60_000, () => { void players.saveAll(); });
+  const saveLog = log.child('save');
+  every(60_000, () => {
+    players.saveAll().then(({ saved, ms }) => {
+      if (!saved) return;
+      // A full server should save in well under a second. Much slower means the database is struggling.
+      if (ms > 5_000) saveLog.warn(`saving ${saved} character(s) took ${(ms / 1000).toFixed(1)} s; the database is slow to answer (check its load and connectionLimit)`);
+      else saveLog.debug(`saved ${saved} character(s) in ${ms} ms`);
+    }).catch((e) => saveLog.error('the minute save failed', e));
+  });
+  // Rate limit buckets that have filled up again are the same as none at all.
+  every(60_000, () => { limiter.sweep(); });
 
   /* ---- the public server count (opt out in core.json) ---- */
   const counter = new ServerCounter({
@@ -271,13 +292,17 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
     money: {
       history: (citizenId, limit = 10) => repo.moneyHistory(citizenId, Math.min(Math.max(1, limit), 100)),
       async addOffline(citizenId, account, amount, reason) {
-        const live = players.getByCitizenId(citizenId);
-        if (live) return amount >= 0 ? live.money.add(account, amount, reason) : live.money.remove(account, -amount, reason);
-        if (!config.economy.accounts.includes(account) || !Number.isFinite(amount) || Math.round(amount) === 0) return false;
-        const r = await repo.adjustOfflineMoney(citizenId, account, Math.round(amount));
-        if (!r) return false;
-        await repo.logMoney(citizenId, r.account, Math.round(amount), r.balance, reason);
-        return true;
+        if (typeof citizenId !== 'string' || !citizenId) return false;
+        // Under the character's lock: never while they're being loaded or their last save is on its way.
+        return players.withCharacter(citizenId, async () => {
+          const live = players.getByCitizenId(citizenId);
+          if (live) return amount >= 0 ? live.money.add(account, amount, reason) : live.money.remove(account, -amount, reason);
+          if (!config.economy.accounts.includes(account) || !Number.isFinite(amount) || Math.round(amount) === 0) return false;
+          const r = await repo.adjustOfflineMoney(citizenId, account, Math.round(amount));
+          if (!r) return false;
+          await repo.logMoney(citizenId, r.account, Math.round(amount), r.balance, reason);
+          return true;
+        });
       },
     },
     items: {
@@ -368,7 +393,10 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
     api, players, accounts, commands, callbacks, config, db, errors, counter, i18n,
     async stop() {
       for (const t of [...timers]) t();
-      await players.saveAll();
+      await players.settle();
+      const { saved, ms } = await players.saveAll();
+      await repo.flush();
+      if (saved) log.info(`saved ${saved} character(s) on the way down (${ms} ms)`);
       bridge.releaseAll();
       await db.destroy();
     },

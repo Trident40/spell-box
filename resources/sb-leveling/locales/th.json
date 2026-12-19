@@ -56,5 +56,11 @@
   "leveling.ui.consulting": "กำลังค้นบันทึก…",
   "leveling.ui.close": "ปิด",
   "leveling.ui.toClose": "เพื่อปิด",
-  "leveling.ui.nobody": "ยังไม่มีใครบนกระดาน"
+  "leveling.ui.nobody": "ยังไม่มีใครบนกระดาน",
+  "leveling.ui.welcomeBack": "ยินดีต้อนรับกลับ · เวลาของคุณนับอีกครั้งแล้ว",
+  "leveling.ui.yourPlace": "อันดับของคุณ",
+  "leveling.ui.fameFailed": "ยังเปิดบันทึกไม่ได้ในตอนนี้ ลองใหม่อีกครั้งในอีกสักครู่",
+  "leveling.ui.justNow": "เมื่อสักครู่",
+  "leveling.ui.ago": "{time} ที่แล้ว",
+  "leveling.ui.toSwitch": "เพื่อสลับแท็บ"
 }

@@ -31,8 +31,17 @@ export class Permissions {
     return [...set];
   }
 
+  /** Called for every command, every staff check and every error box, so it builds nothing on the way. */
   has(accountId: string, permission: string): boolean {
-    return this.allows(this.rolesOf(accountId), permission);
+    const granted = this.grants.get(accountId);
+    if (granted) for (const role of granted) if (this.roleAllows(role, permission)) return true;
+    return this.isOwner(accountId) && this.roleAllows('owner', permission);
+  }
+
+  private isOwner(accountId: string): boolean {
+    if (this.owners.includes(accountId)) return true;
+    const alias = this.aliases.get(accountId);
+    return !!alias && this.owners.includes(alias);
   }
 
   /** The roles config defines, with their permission patterns. */
@@ -59,19 +68,27 @@ export class Permissions {
   }
 
   private allows(roles: string[], permission: string): boolean {
-    for (const role of roles) {
-      for (const pattern of this.roles[role] ?? []) {
-        if (pattern === '*' || pattern === permission) return true;
-        if (pattern.endsWith('.*') && permission.startsWith(pattern.slice(0, -1))) return true;
-      }
+    for (const role of roles) if (this.roleAllows(role, permission)) return true;
+    return false;
+  }
+
+  private roleAllows(role: string, permission: string): boolean {
+    const patterns = this.roles[role];
+    if (!patterns) return false;
+    for (const pattern of patterns) {
+      if (pattern === '*' || pattern === permission) return true;
+      if (pattern.endsWith('.*') && permission.length >= pattern.length - 1 && permission.startsWith(pattern.slice(0, -1))) return true;
     }
     return false;
   }
 
   async grant(accountId: string, role: string, by: string): Promise<boolean> {
     if (!this.roles[role]) return false;
-    await this.db.deleteFrom('sb_account_roles').where('account_id', '=', accountId).where('role', '=', role).execute();
-    await this.db.insertInto('sb_account_roles').values({ account_id: accountId, role, granted_by: by, created_at: new Date().toISOString() }).execute();
+    // Both or neither: a crash between the two must not lose a role someone already had.
+    await this.db.transaction().execute(async (trx) => {
+      await trx.deleteFrom('sb_account_roles').where('account_id', '=', accountId).where('role', '=', role).execute();
+      await trx.insertInto('sb_account_roles').values({ account_id: accountId, role, granted_by: by, created_at: new Date().toISOString() }).execute();
+    });
     this.grants.get(accountId)?.add(role);
     return true;
   }

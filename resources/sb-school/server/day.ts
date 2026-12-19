@@ -68,9 +68,22 @@ export function createDay(cfg: SchoolConfig['day'], subjects: Record<string, Sub
     groups.forEach((g, group) => sections.push({ key: `${year}${String.fromCharCode(65 + group)}`, year, group, houses: [...g], label: `Year ${year} ${g.join(' & ')}` }));
   }
 
-  /** Daytime subjects for a year, in a stable order. Electives are in the rotation too: only those who take them turn up. */
-  const dayOptions = (year: number) => Object.keys(subjects).filter((id) => !subjects[id]!.night && subjects[id]!.years.includes(year)).sort();
-  const nightOptions = (year: number) => Object.keys(subjects).filter((id) => subjects[id]!.night && subjects[id]!.years.includes(year)).sort();
+  /** Daytime subjects for each year, in a stable order. Electives are in the rotation too: only those who take them turn up. */
+  const optionsFor = (night: boolean) => [0, 1, 2, 3, 4, 5, 6, 7].map((year) => Object.keys(subjects).filter((id) => !!subjects[id]!.night === night && subjects[id]!.years.includes(year)).sort());
+  const dayOptions = optionsFor(false);
+  const nightOptions = optionsFor(true);
+
+  /** house + year -> section, so finding a student's section is one lookup. */
+  const sectionIndex = new Map<string, Section>();
+  for (const s of sections) for (const h of s.houses) sectionIndex.set(`${h}:${s.year}`, s);
+  const firstGroup = new Map(sections.filter((s) => s.group === 0).map((s) => [s.year, s]));
+
+  /*
+   * A slot's plan never changes, and the same few are asked for over and over (every student's
+   * "what's next", the timetable, the bell), so the recent ones are kept. Callers get a read-only view.
+   */
+  const planCache = new Map<number, ReadonlyMap<string, string>>();
+  const PLAN_CACHE = 96;
 
   const api = {
     blocks,
@@ -122,8 +135,7 @@ export function createDay(cfg: SchoolConfig['day'], subjects: Record<string, Sub
 
     /** The section a student belongs to. Unsorted students tag along with the first group. */
     sectionOf(house: string, year: number): Section {
-      const group = Math.max(0, groups.findIndex((g) => g.includes(house)));
-      return sections.find((s) => s.year === year && s.group === group)!;
+      return sectionIndex.get(`${house}:${year}`) ?? firstGroup.get(year) ?? firstGroup.get(Math.min(7, Math.max(1, Math.round(year) || 1)))!;
     },
 
     /**
@@ -131,26 +143,12 @@ export function createDay(cfg: SchoolConfig['day'], subjects: Record<string, Sub
      * period). Each year rotates through its subjects; a room takes `sectionsPerRoom` sections,
      * always of the same year, so both halves of a year usually share a lesson.
      */
-    plan(classId: number): Map<string, string> {
-      const out = new Map<string, string>();
-      const roomYear = new Map<string, number>();
-      const roomUse = new Map<string, number>();
-      for (let i = 0; i < 7; i++) {
-        const year = ((classId + i) % 7) + 1;
-        const options = dayOptions(year);
-        if (!options.length) continue;
-        const left = sections.filter((s) => s.year === year);
-        for (let k = 0; k < options.length && left.length; k++) {
-          const subject = options[(classId + year * 2 + k) % options.length]!;
-          if (roomYear.has(subject) && roomYear.get(subject) !== year) continue;
-          const used = roomUse.get(subject) ?? 0;
-          if (used >= cfg.sectionsPerRoom) continue;
-          const taken = left.splice(0, cfg.sectionsPerRoom - used);
-          for (const s of taken) out.set(s.key, subject);
-          roomYear.set(subject, year);
-          roomUse.set(subject, used + taken.length);
-        }
-      }
+    plan(classId: number): ReadonlyMap<string, string> {
+      const hit = planCache.get(classId);
+      if (hit) return hit;
+      const out = buildPlan(classId);
+      if (planCache.size >= PLAN_CACHE) planCache.delete(planCache.keys().next().value!);
+      planCache.set(classId, out);
       return out;
     },
 
@@ -158,12 +156,35 @@ export function createDay(cfg: SchoolConfig['day'], subjects: Record<string, Sub
     nightPlan(cycle: number): { year: number; subject: string } | null {
       for (let i = 0; i < 7; i++) {
         const year = ((cycle + i) % 7) + 1;
-        const options = nightOptions(year);
+        const options = nightOptions[year]!;
         if (options.length) return { year, subject: options[cycle % options.length]! };
       }
       return null;
     },
   };
+
+  function buildPlan(classId: number): Map<string, string> {
+    const out = new Map<string, string>();
+    const roomYear = new Map<string, number>();
+    const roomUse = new Map<string, number>();
+    for (let i = 0; i < 7; i++) {
+      const year = ((classId + i) % 7) + 1;
+      const options = dayOptions[year]!;
+      if (!options.length) continue;
+      const left = sections.filter((s) => s.year === year);
+      for (let k = 0; k < options.length && left.length; k++) {
+        const subject = options[(classId + year * 2 + k) % options.length]!;
+        if (roomYear.has(subject) && roomYear.get(subject) !== year) continue;
+        const used = roomUse.get(subject) ?? 0;
+        if (used >= cfg.sectionsPerRoom) continue;
+        const taken = left.splice(0, cfg.sectionsPerRoom - used);
+        for (const s of taken) out.set(s.key, subject);
+        roomYear.set(subject, year);
+        roomUse.set(subject, used + taken.length);
+      }
+    }
+    return out;
+  }
   return api;
 }
 

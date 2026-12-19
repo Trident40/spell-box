@@ -11,7 +11,7 @@ import type { Players } from './players.js';
  * The few commands the core itself owns. Everything else (characters, school, jobs, admin) comes
  * from its own resource, so you can swap those out without touching this one.
  */
-export function registerBuiltinCommands(host: Host, cmds: Commands, consoleCmds: ConsoleCommands, players: Players, defs: Definitions, log: Logger, i18n: I18n, sessionOf: (source: number) => number | undefined = () => undefined): void {
+export function registerBuiltinCommands(host: Host, cmds: Commands, consoleCmds: ConsoleCommands, players: Players, defs: Definitions, log: Logger, i18n: I18n, sessionOf: (source: number) => number | undefined = () => undefined, stats?: () => string[]): void {
   const say = (source: number, msg: string) => host.getPlayer(source)?.sendChat(msg);
   const t = (source: number, key: string, vars?: Record<string, string | number>) => i18n.t(source, key, vars);
 
@@ -56,14 +56,16 @@ export function registerBuiltinCommands(host: Host, cmds: Commands, consoleCmds:
 
   consoleCmds.register('spellbox', async (args) => {
     if (args[0] === 'save') {
-      await players.saveAll();
-      log.info('saved every loaded character');
+      const r = await players.saveAll();
+      log.info(r.saved ? `saved ${r.saved} character(s) with unsaved changes in ${r.ms} ms` : 'nothing to save: every character in play is already in the database');
+    } else if (args[0] === 'stats') {
+      for (const line of stats?.() ?? []) log.info(line);
     } else if (args[0] === 'players') {
       const list = players.all();
       log.info(`${list.length} character(s) in play`);
       for (const p of list) log.info(`  [${sessionOf(p.source) ?? p.source}] ${p.data.accountId} ${p.data.charinfo.firstName} ${p.data.charinfo.lastName} (${p.citizenId})`);
     } else {
-      log.info('usage: spellbox save | spellbox players');
+      log.info('usage: spellbox save | spellbox players | spellbox stats');
     }
   });
 }

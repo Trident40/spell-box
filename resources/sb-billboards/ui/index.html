@@ -23,13 +23,15 @@
   <!-- The staff panel. -->
   <div id="panel" hidden>
     <div class="sheet frame">
-      <button class="close" title="Close">&#x2715;</button>
+      <button class="close" type="button" title="Close (Esc)" aria-label="Close">&#x2715;</button>
       <header class="head">
         <div class="eyebrow">Spell-Box &middot; Staff</div>
         <h1>Billboards</h1>
         <div class="count"></div>
+        <div class="meter" title="Boards up, against maxBoards"><i></i></div>
       </header>
-      <nav class="tabs">
+      <button class="undo" type="button" hidden><span class="u-label">Undo</span><span class="what"></span><kbd>Ctrl Z</kbd></button>
+      <nav class="tabs" role="tablist">
         <button class="tab" data-tab="boards">Boards</button>
         <button class="tab" data-tab="new">New board</button>
         <button class="tab" data-tab="models">Models</button>

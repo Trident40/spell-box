@@ -85,12 +85,12 @@ view.on('getloc', () => {
   if (!pos) return;
   const r = (n: number) => Math.round(n);
   safe('clipboard', () => Game.setClipboard(`"position": { "x": ${r(pos.x)}, "y": ${r(pos.y)}, "z": ${r(pos.z)} }, "yaw": ${r(rot?.yaw ?? 0)}`), false);
-  emit('notice', { kind: 'info', text: 'Position copied in config format.', seconds: 3 });
+  emit('notice', { kind: 'info', key: 'admin.menu.positionCopied', seconds: 3 });
 });
 
 function toMarker() {
   const w = safe('map marker', () => Blips.waypoint(), null);
-  if (!w) { emit('notice', { kind: 'info', text: 'Put a marker on your map first.', seconds: 4 }); return; }
+  if (!w) { emit('notice', { kind: 'info', key: 'admin.menu.markerFirst', seconds: 4 }); return; }
   core.callbacks.trigger('sb-admin:waypoint', { x: w.x, y: w.y, z: w.z })
     .then((r) => { const x = r as { ok?: boolean; error?: string }; if (x?.ok === false) emit('notice', { kind: 'info', text: x.error, seconds: 5 }); })
     .catch(() => { /* too quick */ });
@@ -156,7 +156,7 @@ core.on('sb-admin:ids', (p: { on?: boolean; list?: { id: number; text: string }[
   for (const e of p.list ?? []) {
     if (typeof e?.id !== 'number') continue;
     now.add(e.id);
-    safe('labelling', () => Nametags.setLabel(e.id, String(e.text).slice(0, 64), 5500, 0xFFF4DC8A), undefined);
+    safe('labelling', () => Nametags.setLabel(e.id, String(e.text).slice(0, 64), 20_000, 0xFFF4DC8A), undefined);
   }
   for (const id of labelled) if (!now.has(id)) safe('clearing a label', () => Nametags.clearLabel(id), undefined);
   labelled = now;
@@ -174,8 +174,23 @@ let last = 0;
 let nudge = 1;
 let noclipKey = false;
 
-/** Any of these names held. The modifier keys go by a few spellings, so ask for each. */
-const down = (...keys: string[]) => keys.some((k) => { try { return Key.isDown(k); } catch { return false; } });
+/**
+ * The modifier keys go by a few spellings. Work out once which of them this build knows (getLabel
+ * throws for a name it doesn't), so a noclip tick asks about a handful of keys instead of a dozen.
+ */
+const known = new Map<string, string[]>();
+const spellings = (keys: string[]): string[] => {
+  const id = keys.join('|');
+  let ok = known.get(id);
+  if (!ok) {
+    ok = keys.filter((k) => { try { Key.getLabel(k); return true; } catch { return false; } });
+    if (!ok.length) ok = keys;
+    known.set(id, ok);
+  }
+  return ok;
+};
+/** Any of these names held. */
+const down = (...keys: string[]) => spellings(keys).some((k) => { try { return Key.isDown(k); } catch { return false; } });
 const SHIFT = ['leftshift', 'lshift', 'shift'];
 const CTRL = ['leftcontrol', 'leftctrl', 'lctrl', 'ctrl', 'control'];
 const ALT = ['leftalt', 'lalt', 'alt'];

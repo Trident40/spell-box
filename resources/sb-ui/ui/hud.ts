@@ -1,6 +1,9 @@
 /* sb-ui: the HUD. Who you are and what's in your purse (top right), your health and your breath
-   (bottom left), where you are and the castle clock, and anything a resource asks to keep on screen
-   (the current lesson, a job, a countdown). sb-ui's client script feeds it; it never answers. */
+   (bottom middle), where you are and the castle clock, and anything a resource asks to keep on screen
+   (the current lesson, a job, a countdown). sb-ui's client script feeds it; it never answers.
+
+   Everything here is drawn once and then updated in place: an event that changes nothing on screen
+   touches nothing, and moving parts only ever animate transform and opacity. */
 
 import { $, drawnCrest as crest, el, glyph, hasGlyph, on, onLanguage, ornament, t, t as tr, useLocales } from '@spellbox/ui-kit';
 import { locales } from '../locales/index.js';
@@ -31,6 +34,8 @@ export interface HudConfig {
   vitals: 'bottom-left' | 'bottom-centre';
   /** Where the house crest pictures come from: {house} becomes Gryffindor etc. "" draws our own shield. */
   crests: string;
+  /** Seconds of calm before the HUD fades back. 0: never. */
+  fadeWhenIdle: number;
 }
 
 interface Vitals {
@@ -62,6 +67,11 @@ const coins = (k: number) => { const c = split(Math.abs(k)); return [c.g && `${c
 const yearName = (y: number) => (y >= 1 && y <= 7 ? t(`ui.hud.year${y}`) : t('ui.hud.yearN', { year: y }));
 const houseName = (h: string) => t(`ui.house.${h}`);
 const mmss = (ms: number) => { const s = Math.max(0, Math.ceil(ms / 1000)); const m = Math.floor(s / 60); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}:${String(s % 60).padStart(2, '0')}`; };
+/** Writes text only when it differs: an unchanged node is never touched. */
+const setText = (node: Element, text: string) => { if (node.textContent !== text) node.textContent = text; };
+const setHidden = (node: HTMLElement, hidden: boolean) => { if (node.hidden !== hidden) node.hidden = hidden; };
+/** A one-off flourish on the compositor (no class juggling, no forced reflow to restart it). */
+const flourish = (node: Element, frames: Keyframe[], ms: number) => { try { node.animate(frames, { duration: ms, easing: 'cubic-bezier(.2,.8,.2,1)' }); } catch { /* old engine: no flourish */ } };
 
 /** A glyph from ui-kit (tracker lines can name any of them; unknown names get the star). */
 const icon = (name: string) => glyph(hasGlyph(name) ? name : 'star', 'ico');
@@ -71,15 +81,22 @@ const icon = (name: string) => glyph(hasGlyph(name) ? name : 'star', 'ico');
 let config: HudConfig = {
   health: { show: true, numbers: true, lowAt: 25 }, stamina: { show: true }, mounts: true,
   location: true, clock: true, tracker: true, session: true, brand: { show: true, text: '' }, scale: 1, vitals: 'bottom-centre', crests: 'crests/{house}.webp',
+  fadeWhenIdle: 12,
 };
 
 const applyScale = () => {
-  // Designed at 1080p. Bigger and smaller screens scale with it, then the server's own nudge.
-  const s = Math.max(0.7, Math.min(1.6, window.innerHeight / 1080)) * config.scale;
+  // Designed at 1080p. Bigger and smaller screens scale with it (and a narrow screen by its width,
+  // so the card and the meters never meet), then the server's own nudge.
+  const s = Math.max(0.7, Math.min(1.6, window.innerHeight / 1080, window.innerWidth / 1600)) * config.scale;
   document.documentElement.style.setProperty('--hud-scale', s.toFixed(3));
+  measureVitals();
 };
-window.addEventListener('resize', applyScale);
-applyScale();
+let resizeQueued = false;
+window.addEventListener('resize', () => {
+  if (resizeQueued) return;
+  resizeQueued = true;
+  requestAnimationFrame(() => { resizeQueued = false; applyScale(); });
+});
 
 on('hudConfig', (raw: Partial<HudConfig>) => {
   if (!raw || typeof raw !== 'object') return;
@@ -92,18 +109,39 @@ on('hudConfig', (raw: Partial<HudConfig>) => {
     scale: Math.max(0.6, Math.min(1.6, num(raw.scale, 1))),
     vitals: raw.vitals === 'bottom-left' ? 'bottom-left' : 'bottom-centre',
     crests: typeof raw.crests === 'string' && /^(https?:\/\/|[\w.\-\/{}]+$)/.test(raw.crests) ? raw.crests : '',
+    fadeWhenIdle: Math.max(0, Math.min(600, num(raw.fadeWhenIdle, 12))),
   };
   vitalsBox.classList.toggle('centre', config.vitals === 'bottom-centre');
   applyScale();
   renderStrip();
   renderBrand();
-  if (lastHud) drawCard(lastHud, false);
+  if (lastHud) drawCard(lastHud, false, true);
   if (lastVitals) drawVitals(lastVitals);
   renderTracks();
+  wake();
 });
 
 // Another resource's screen (the satchel, a shop) is open: the HUD gets out of its way.
 on('covered', (c: { on?: boolean } | null) => { document.body.classList.toggle('covered', c?.on === true); });
+
+/* ---------------- fading back when nothing is happening ---------------- */
+
+// Full health, full breath, not riding, nothing new in the purse or on the tracker: after a while the
+// meters and the card fade back so the game has the screen. Anything that changes brings them back.
+let idleTimer = 0 as unknown as ReturnType<typeof setTimeout>;
+const calm = () => {
+  const v = lastVitals;
+  if (!v) return true;
+  if (v.downed || v.winded || v.boost !== null || v.mount) return false;
+  if (v.hp !== null && v.maxHp !== null && v.maxHp > 0 && v.hp < v.maxHp - 0.05) return false;
+  return v.stamina === null || v.stamina >= 0.999;
+};
+function wake() {
+  clearTimeout(idleTimer);
+  document.body.classList.remove('idle');
+  if (!config.fadeWhenIdle || !lastHud || !calm()) return;
+  idleTimer = setTimeout(() => { if (lastHud && calm()) document.body.classList.add('idle'); }, config.fadeWhenIdle * 1000);
+}
 
 /* ---------------- the top-right column ---------------- */
 
@@ -120,9 +158,12 @@ on('hud', (raw: Partial<Hud> | null) => {
   // No character in play. (A null sent through Web.emit can arrive as {}, so "no name" means none.)
   if (!raw || typeof raw.name !== 'string' || raw.hidden) {
     hud.hidden = true; vitalsBox.hidden = true; wounded.hidden = true;
-    document.body.classList.remove('low', 'downed');
-    lastHud = null; shownPurse = null; lastVitals = null;
-    trackList.clear(); renderTracks();
+    document.body.classList.remove('low', 'downed', 'idle', 'riding');
+    clearTimeout(idleTimer);
+    lastHud = null; shownPurse = null; lastVitals = null; cardShape = '';
+    for (const m of [hp, st, boost, mount]) { m.last = -1; m.text = ''; }
+    trackList.clear(); renderTracks(true);
+    measureVitals();
     return;
   }
   const h: Hud = {
@@ -132,47 +173,105 @@ on('hud', (raw: Partial<Hud> | null) => {
     session: typeof raw.session === 'number' && Number.isFinite(raw.session) ? raw.session : null,
   };
   const fresh = !lastHud || lastHud.name !== h.name;
+  const moneyMoved = !fresh && (lastHud!.purse !== h.purse || lastHud!.gringotts !== h.gringotts);
   drawCard(h, !fresh);
-  hud.hidden = false;
-  vitalsBox.hidden = false;
+  setHidden(hud, false);
+  setHidden(vitalsBox, false);
   lastHud = h;
+  if (fresh || moneyMoved) wake();
+  measureVitals();
 });
 
-function drawCard(h: Hud, animate: boolean) {
-  hud.dataset.house = h.house;
-  vitalsBox.dataset.house = h.house;
+/* The card is built once per "shape" (who, what house, what role) and its numbers are updated in place,
+   so a purse change doesn't rebuild the crest (and make it flicker while the picture reloads). */
+let cardShape = '';
+let coinEls: { g: HTMLElement; s: HTMLElement; k: HTMLElement } | null = null;
+let purseRow: HTMLElement | null = null;
+let vaultEl: HTMLElement | null = null;
+let crestEl: { key: string; node: Element } | null = null;
+let rolling = 0;
+
+function drawCard(h: Hud, animate: boolean, force = false) {
   const role = h.stage === 'student'
     ? (h.house === 'Unaffiliated' ? t('ui.hud.awaitingSorting', { year: yearName(h.year) }) : t('ui.hud.houseYear', { house: houseName(h.house), year: yearName(h.year) }))
     : (h.job || t('ui.hud.betweenJobs'));
-  const purse = split(h.purse);
-  const coin = (cls: string, n: number, label: string) => el('div', { class: `coin ${cls}`, title: label }, el('i', { class: 'sb-coin' }), el('b', {}, n.toLocaleString()), el('small', {}, label));
+  const shape = JSON.stringify([h.name, h.house, h.stage, role, h.onDuty, !!h.job, config.session ? h.session : null, config.crests]);
+  if (force || shape !== cardShape) {
+    cardShape = shape;
+    cancelAnimationFrame(rolling);
+    hud.dataset.house = h.house;
+    vitalsBox.dataset.house = h.house;
+    const coin = (cls: string, label: string) => {
+      const b = el('b', {}, '0');
+      return { b, node: el('div', { class: `coin ${cls}`, title: label }, el('i', { class: 'sb-coin' }), b, el('small', {}, label)) };
+    };
+    const g = coin('galleon', t('ui.hud.galleons'));
+    const s = coin('sickle', t('ui.hud.sickles'));
+    const k = coin('knut', t('ui.hud.knuts'));
+    coinEls = { g: g.b, s: s.b, k: k.b };
 
-  const tags: HTMLElement[] = [];
-  if (h.stage === 'graduate' && h.onDuty) tags.push(el('span', { class: 'tag duty sb-ribbon green' }, glyph('flame', 'sb-lamp green'), t('ui.hud.onDuty')));
-  if (h.stage === 'graduate' && !h.onDuty && h.job) tags.push(el('span', { class: 'tag off sb-ribbon dim' }, t('ui.hud.offDuty')));
+    const tags: HTMLElement[] = [];
+    if (h.stage === 'graduate' && h.onDuty) tags.push(el('span', { class: 'tag duty sb-ribbon green' }, glyph('flame', 'sb-lamp green'), t('ui.hud.onDuty')));
+    if (h.stage === 'graduate' && !h.onDuty && h.job) tags.push(el('span', { class: 'tag off sb-ribbon dim' }, t('ui.hud.offDuty')));
 
-  const purseRow = el('div', { class: 'purse' }, coin('galleon', purse.g, t('ui.hud.galleons')), coin('sickle', purse.s, t('ui.hud.sickles')), coin('knut', purse.k, t('ui.hud.knuts')));
-  card.replaceChildren(
-    el('div', { class: 'plate' },
-      el('div', { class: 'crestwrap' }, houseCrest(h.house)),
-      el('div', { class: 'id' },
-        el('div', { class: 'name' }, el('span', {}, h.name), ...(config.session && h.session !== null ? [el('span', { class: 'sess', title: t('ui.hud.session') }, el('i', {}, 'No.'), String(h.session))] : [])),
-        el('div', { class: 'role' }, role),
-        ...(tags.length ? [el('div', { class: 'tags' }, ...tags)] : []))),
-    purseRow,
-    ...(h.stage !== 'graduate' ? [] : [el('div', { class: 'vault' }, el('span', {}, t('ui.hud.vault')), el('b', {}, coins(h.gringotts)))]),
-  );
-
-  // Money changed: the purse glints and the difference floats off it.
-  if (animate && shownPurse !== null && shownPurse !== h.purse) {
-    const delta = h.purse - shownPurse;
-    purseRow.classList.add(delta > 0 ? 'gain' : 'spend');
-    const d = el('div', { class: `delta ${delta > 0 ? 'up' : 'down'}` }, `${delta > 0 ? '+' : '−'} ${coins(delta)}`);
-    purseRow.append(d);
-    setTimeout(() => d.remove(), 2200);
+    purseRow = el('div', { class: 'purse' }, g.node, s.node, k.node);
+    vaultEl = h.stage === 'graduate' ? el('b', {}, '') : null;
+    card.replaceChildren(
+      el('div', { class: 'plate' },
+        el('div', { class: 'crestwrap' }, houseCrest(h.house)),
+        el('div', { class: 'id' },
+          el('div', { class: 'name' }, el('span', {}, h.name), ...(config.session && h.session !== null ? [el('span', { class: 'sess', title: t('ui.hud.session') }, el('i', {}, 'No.'), String(h.session))] : [])),
+          el('div', { class: 'role' }, role),
+          ...(tags.length ? [el('div', { class: 'tags' }, ...tags)] : []))),
+      purseRow,
+      ...(vaultEl ? [el('div', { class: 'vault' }, el('span', {}, t('ui.hud.vault')), vaultEl)] : []),
+    );
+    showPurse(h.purse);
+    shownPurse = h.purse;
   }
-  if (animate && lastHud && h.stage === 'graduate' && lastHud.gringotts !== h.gringotts) card.querySelector('.vault')?.classList.add('bump');
-  shownPurse = h.purse;
+  if (vaultEl) {
+    const before = vaultEl.textContent;
+    setText(vaultEl, coins(h.gringotts));
+    if (animate && before && before !== vaultEl.textContent) flourish(vaultEl, [{ transform: 'none' }, { transform: 'scale(1.18)', color: '#f4dc8a', offset: 0.4 }, { transform: 'none' }], 500);
+  }
+
+  // Money changed: the purse glints, the coins count up (or down) to the new sum and the difference floats off it.
+  if (shownPurse !== null && shownPurse !== h.purse) {
+    const from = shownPurse;
+    shownPurse = h.purse;
+    if (!animate) { showPurse(h.purse); return; }
+    const delta = h.purse - from;
+    const tone = delta > 0
+      ? [{ borderColor: 'rgba(255,255,255,.04)' }, { borderColor: 'rgba(244,220,138,.7)', backgroundColor: 'rgba(212,175,55,.18)', boxShadow: '0 0 16px rgba(212,175,55,.35)', offset: 0.3 }, { borderColor: 'rgba(255,255,255,.04)' }]
+      : [{ borderColor: 'rgba(255,255,255,.04)' }, { borderColor: 'rgba(224,103,90,.5)', backgroundColor: 'rgba(224,103,90,.12)', offset: 0.3 }, { borderColor: 'rgba(255,255,255,.04)' }];
+    for (const c of Array.from(purseRow!.children)) if (c.classList.contains('coin')) flourish(c, tone, 900);
+    const d = el('div', { class: `delta ${delta > 0 ? 'up' : 'down'}` }, `${delta > 0 ? '+' : '−'} ${coins(delta)}`);
+    purseRow!.append(d);
+    setTimeout(() => d.remove(), 2200);
+    rollPurse(from, h.purse);
+  }
+}
+
+function showPurse(knuts: number) {
+  if (!coinEls) return;
+  const p = split(Math.max(0, Math.round(knuts)));
+  setText(coinEls.g, p.g.toLocaleString());
+  setText(coinEls.s, String(p.s));
+  setText(coinEls.k, String(p.k));
+}
+
+/** Counts the purse from one sum to the other over a moment. Only text changes, a frame at a time. */
+function rollPurse(from: number, to: number) {
+  cancelAnimationFrame(rolling);
+  const ms = Math.min(900, 350 + Math.log10(Math.abs(to - from) + 1) * 120);
+  const start = performance.now();
+  const frame = (now: number) => {
+    const p = Math.min(1, (now - start) / ms);
+    const eased = 1 - (1 - p) ** 3;
+    showPurse(from + (to - from) * eased);
+    if (p < 1) rolling = requestAnimationFrame(frame);
+  };
+  rolling = requestAnimationFrame(frame);
 }
 
 /** The house crest: the picture from config.crests (Spell-Box's own by default), or the drawn shield when there's none or it doesn't load. */
@@ -182,8 +281,11 @@ function houseCrest(house: string): Element {
   if (!config.crests || !HOUSES.includes(house)) return crest(house);
   const src = config.crests.replaceAll('{house}', house).replaceAll('{house_lower}', house.toLowerCase());
   if (failedCrests.has(src)) return crest(house);
-  const img = el('img', { class: 'crestimg', src, alt: t('ui.hud.crest', { house: houseName(house) }), draggable: 'false' });
-  img.onerror = () => { failedCrests.add(src); img.replaceWith(crest(house)); };
+  // The same picture as last time: keep the element, so it never blinks while reloading.
+  if (crestEl?.key === src) return crestEl.node;
+  const img = el('img', { class: 'crestimg', src, alt: t('ui.hud.crest', { house: houseName(house) }), draggable: 'false', decoding: 'async' });
+  img.onerror = () => { failedCrests.add(src); if (crestEl?.node === img) crestEl = null; img.replaceWith(crest(house)); };
+  crestEl = { key: src, node: img };
   return img;
 }
 
@@ -196,96 +298,159 @@ let clock: { minute: number; perSecond: number; at: number } | null = null;
 
 on('where', (w: { map?: string; floor?: number | null } | null) => {
   where = w && typeof w.map === 'string' && w.map !== 'none' ? { map: w.map, floor: typeof w.floor === 'number' ? w.floor : null } : null;
-  renderStrip();
+  if (renderStrip()) wake();
 });
 on('clock', (c: { minute?: number; perSecond?: number; off?: boolean } | null) => {
   clock = c && !c.off && typeof c.minute === 'number' ? { minute: c.minute, perSecond: Math.max(0, num(c.perSecond)), at: Date.now() } : null;
   renderStrip();
+  tickClock();
+  ensureTicker();
 });
 
 const clockNow = () => (clock ? (clock.minute + ((Date.now() - clock.at) / 1000) * clock.perSecond) % 1440 : 0);
-function renderStrip() {
+const isNight = (m: number) => m < 6 * 60 || m >= 20 * 60;
+let stripKey = '';
+let clockChip: { node: HTMLElement; time: HTMLElement; night: boolean | null; ico: HTMLElement } | null = null;
+/** Draws the place and clock chips when what they say changes. True when the place changed. */
+function renderStrip(): boolean {
+  const place = config.location && where ? placeName(where.map) : null;
+  const floor = place && where!.map === 'hogwarts' && where!.floor !== null ? (where!.floor === 0 ? t('ui.hud.groundFloor') : t('ui.hud.floor', { floor: where!.floor })) : null;
+  const showClock = config.clock && !!clock;
+  const key = JSON.stringify([place, floor, showClock]);
+  if (key === stripKey) return false;
+  stripKey = key;
   const kids: HTMLElement[] = [];
-  if (config.location && where) {
-    const place = placeName(where.map);
-    const floor = where.map === 'hogwarts' && where.floor !== null ? (where.floor === 0 ? t('ui.hud.groundFloor') : t('ui.hud.floor', { floor: where.floor })) : null;
-    kids.push(el('div', { class: 'chip place sb-plaque' }, icon('pin'), el('span', {}, place), ...(floor ? [el('small', {}, floor)] : [])));
-  }
-  if (config.clock && clock) {
-    const m = clockNow();
-    const night = m < 6 * 60 || m >= 20 * 60;
-    kids.push(el('div', { class: `chip clock sb-plaque${night ? ' night' : ''}` }, icon(night ? 'moon' : 'sun'), el('b', { class: 'time' }, hhmm(m))));
+  if (place) kids.push(el('div', { class: 'chip place sb-plaque' }, icon('pin'), el('span', {}, place), ...(floor ? [el('small', {}, floor)] : [])));
+  clockChip = null;
+  if (showClock) {
+    const time = el('b', { class: 'time' });
+    const ico = el('span', { class: 'cico' });
+    const node = el('div', { class: 'chip clock sb-plaque' }, ico, time);
+    clockChip = { node, time, ico, night: null };
+    kids.push(node);
+    tickClock();
   }
   strip.replaceChildren(...kids);
-  strip.hidden = !kids.length;
+  setHidden(strip, !kids.length);
+  return true;
+}
+/** The clock's minute, and the sun or moon when it turns day or night. */
+function tickClock() {
+  if (!clockChip || !clock) return;
+  const m = clockNow();
+  setText(clockChip.time, hhmm(m));
+  const night = isNight(m);
+  if (night !== clockChip.night) {
+    clockChip.night = night;
+    clockChip.node.classList.toggle('night', night);
+    clockChip.ico.replaceChildren(icon(night ? 'moon' : 'sun'));
+  }
 }
 const hhmm = (minute: number) => { const m = Math.floor(minute) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
 
 /* ---- things a resource keeps on screen: the current lesson, a shift, a countdown ---- */
 
 const trackList = new Map<string, Track>();
-on('track', (t: Partial<Track> | null) => {
-  if (!t || typeof t.key !== 'string') return;
-  if (t.off || typeof t.title !== 'string') trackList.delete(t.key);
+on('track', (raw: Partial<Track> | null) => {
+  if (!raw || typeof raw.key !== 'string') return;
+  if (raw.off || typeof raw.title !== 'string') trackList.delete(raw.key);
   else {
-    const entry: Track = { key: t.key, title: t.title.slice(0, 60), since: Date.now() };
-    if (typeof t.detail === 'string') entry.detail = t.detail.slice(0, 90);
-    if (typeof t.icon === 'string') entry.icon = t.icon;
-    if (typeof t.startsAt === 'number') entry.startsAt = t.startsAt;
-    if (typeof t.endsAt === 'number') entry.endsAt = t.endsAt;
-    trackList.delete(t.key); // newest goes last
-    trackList.set(t.key, entry);
+    const old = trackList.get(raw.key);
+    const entry: Track = { key: raw.key, title: raw.title.slice(0, 60), since: Date.now() };
+    if (typeof raw.detail === 'string') entry.detail = raw.detail.slice(0, 90);
+    if (typeof raw.icon === 'string') entry.icon = raw.icon;
+    if (typeof raw.startsAt === 'number') entry.startsAt = raw.startsAt;
+    if (typeof raw.endsAt === 'number') entry.endsAt = raw.endsAt;
+    // The same line sent again (a reconnect, a refresh): its bar carries on from where it was.
+    if (old && old.title === entry.title && old.since !== undefined) entry.since = old.since;
+    if (!old) wake();
+    trackList.delete(raw.key); // newest goes last
+    trackList.set(raw.key, entry);
     while (trackList.size > 4) trackList.delete(trackList.keys().next().value!);
   }
   renderTracks();
+  ensureTicker();
 });
 
-function renderTracks() {
-  const now = Date.now();
-  for (const [k, t] of trackList) if (t.endsAt !== undefined && now > t.endsAt + 1500) trackList.delete(k);
-  if (!config.tracker || !trackList.size) { tracks.replaceChildren(); tracks.hidden = true; return; }
-  tracks.hidden = false;
-  // Update in place when the same entries are up, so the bars glide instead of jumping.
-  const keys = [...trackList.keys()].join('|');
-  if (tracks.dataset.keys !== keys) {
-    tracks.dataset.keys = keys;
-    tracks.replaceChildren(...[...trackList.values()].map((t) => el('div', { class: 'track', 'data-key': t.key },
-      el('div', { class: 'tico sb-bezel' }, icon(t.icon ?? 'star')),
-      el('div', { class: 'tbody' },
-        el('div', { class: 'thead' }, el('b', {}, t.title), el('span', { class: 'when' })),
-        ...(t.detail ? [el('div', { class: 'tdetail' }, t.detail)] : []),
-        el('div', { class: 'tbar' }, el('i'))))));
-  }
-  for (const row of tracks.children as unknown as HTMLElement[]) {
-    const t = trackList.get(row.dataset.key ?? '');
-    if (!t) continue;
-    const when = row.querySelector('.when') as HTMLElement;
-    const bar = row.querySelector('.tbar') as HTMLElement;
-    const fill = bar.firstElementChild as HTMLElement;
-    if (t.startsAt !== undefined && now < t.startsAt) {
-      when.textContent = tr('ui.track.startsIn', { time: mmss(t.startsAt - now) });
-      row.classList.add('soon');
-      fill.style.transform = `scaleX(${clamp01(1 - (t.startsAt - now) / Math.max(1, t.startsAt - (t.since ?? now)))})`;
-    } else if (t.endsAt !== undefined) {
-      row.classList.remove('soon');
-      const from = t.startsAt ?? t.since ?? now;
-      when.textContent = now >= t.endsAt ? tr('ui.track.ending') : tr('ui.track.left', { time: mmss(t.endsAt - now) });
-      fill.style.transform = `scaleX(${clamp01(1 - (t.endsAt - now) / Math.max(1, t.endsAt - from))})`;
-    } else { when.textContent = ''; bar.hidden = true; }
-  }
+interface TrackRow { row: HTMLElement; title: HTMLElement; when: HTMLElement; detail: HTMLElement; bar: HTMLElement; fill: HTMLElement; ico: HTMLElement; icon: string; scale: number }
+const rows = new Map<string, TrackRow>();
+
+function trackRow(key: string): TrackRow {
+  const title = el('b');
+  const when = el('span', { class: 'when' });
+  const detail = el('div', { class: 'tdetail' });
+  const fill = el('i');
+  const bar = el('div', { class: 'tbar' }, fill);
+  const ico = el('div', { class: 'tico sb-bezel' });
+  const row = el('div', { class: 'track', 'data-key': key }, ico, el('div', { class: 'tbody' }, el('div', { class: 'thead' }, title, when), detail, bar));
+  return { row, title, when, detail, bar, fill, ico, icon: '', scale: -1 };
 }
 
-// One heartbeat for everything that counts down.
-setInterval(() => {
-  if (hud.hidden) return;
-  if (clock && config.clock) {
-    const t = strip.querySelector('.clock .time');
-    if (t) t.textContent = hhmm(clockNow());
+/** Keeps one row per line: new lines slide in, finished ones fade out, the rest are updated where they stand. */
+function renderTracks(instant = false) {
+  const now = Date.now();
+  for (const [k, tk] of trackList) if (tk.endsAt !== undefined && now > tk.endsAt + 1500) trackList.delete(k);
+  const want = config.tracker ? trackList : new Map<string, Track>();
+  for (const [k, r] of rows) {
+    if (want.has(k)) continue;
+    rows.delete(k);
+    if (instant || hud.hidden) { r.row.remove(); continue; }
+    r.row.classList.add('leaving');
+    setTimeout(() => { r.row.remove(); if (!tracks.childElementCount) setHidden(tracks, true); }, 320);
   }
-  if (trackList.size) renderTracks();
-}, 1000);
+  let prev: Element | null = null;
+  for (const tk of want.values()) {
+    let r = rows.get(tk.key);
+    if (!r) { r = trackRow(tk.key); rows.set(tk.key, r); }
+    // In order, after the previous line (rows on their way out stay where they were).
+    const after: Element | null = prev ? prev.nextElementSibling : tracks.firstElementChild;
+    if (after !== r.row) tracks.insertBefore(r.row, after);
+    prev = r.row;
+    drawTrack(r, tk, now);
+  }
+  setHidden(tracks, !tracks.childElementCount);
+}
 
-/* ---------------- the bottom-left: health, breath, broom and mount ---------------- */
+function drawTrack(r: TrackRow, tk: Track, now: number) {
+  setText(r.title, tk.title);
+  setText(r.detail, tk.detail ?? '');
+  setHidden(r.detail, !tk.detail);
+  const ic = tk.icon ?? 'star';
+  if (r.icon !== ic) { r.icon = ic; r.ico.replaceChildren(icon(ic)); }
+  let scale: number | null = null;
+  let soon = false;
+  let ending = false;
+  if (tk.startsAt !== undefined && now < tk.startsAt) {
+    setText(r.when, tr('ui.track.startsIn', { time: mmss(tk.startsAt - now) }));
+    soon = true;
+    scale = clamp01(1 - (tk.startsAt - now) / Math.max(1, tk.startsAt - (tk.since ?? now)));
+  } else if (tk.endsAt !== undefined) {
+    const from = tk.startsAt ?? tk.since ?? now;
+    setText(r.when, now >= tk.endsAt ? tr('ui.track.ending') : tr('ui.track.left', { time: mmss(tk.endsAt - now) }));
+    ending = tk.endsAt - now <= 60_000;
+    scale = clamp01(1 - (tk.endsAt - now) / Math.max(1, tk.endsAt - from));
+  } else setText(r.when, '');
+  r.row.classList.toggle('soon', soon);
+  r.row.classList.toggle('ending', ending);
+  setHidden(r.bar, scale === null);
+  if (scale !== null && Math.abs(scale - r.scale) > 0.0005) { r.scale = scale; r.fill.style.transform = `scaleX(${scale.toFixed(4)})`; }
+}
+
+// One heartbeat for everything that counts down, and only while something does.
+let ticker = 0 as unknown as ReturnType<typeof setInterval>;
+function ensureTicker() {
+  const need = !hud.hidden && ((!!clock && config.clock) || trackList.size > 0);
+  if (need && !ticker) ticker = setInterval(tick, 1000);
+  else if (!need && ticker) { clearInterval(ticker); ticker = 0 as unknown as ReturnType<typeof setInterval>; }
+}
+function tick() {
+  if (hud.hidden) { ensureTicker(); return; }
+  if (clock && config.clock) tickClock();
+  if (trackList.size) renderTracks();
+  ensureTicker();
+}
+
+/* ---------------- the bottom: health, breath, broom and mount ---------------- */
 
 const vitalsBox = $('#vitals');
 const wounded = $('#wounded');
@@ -300,7 +465,7 @@ const meter = (cls: string, ico: string, label?: string) => {
       ...(label ? [el('div', { class: 'vlabel' }, el('span', {}, label), value)] : []),
       el('div', { class: 'bar' }, ghost, fill, el('div', { class: 'ticks' }), el('span', { class: 'cap l' }), el('span', { class: 'cap r' }))),
     ...(label ? [] : [value]));
-  return { row, fill, ghost, value, last: -1, timer: 0 as unknown as ReturnType<typeof setTimeout>, label: row.querySelector('.vlabel span') as HTMLElement | null };
+  return { row, fill, ghost, value, last: -1, text: '', timer: 0 as unknown as ReturnType<typeof setTimeout>, label: row.querySelector('.vlabel span') as HTMLElement | null };
 };
 const hp = meter('hp', 'heart');
 const st = meter('st', 'breath');
@@ -315,20 +480,26 @@ function setBar(m: ReturnType<typeof meter>, f: number) {
   if (Math.abs(f - m.last) < 0.0005) return;
   const was = m.last < 0 ? f : m.last;
   m.last = f;
-  m.fill.style.transform = `scaleX(${f})`;
+  m.fill.style.transform = `scaleX(${f.toFixed(4)})`;
   clearTimeout(m.timer);
   if (f < was) {
     m.row.classList.remove('heal');
     m.row.classList.add('hit');
-    m.timer = setTimeout(() => { m.ghost.style.transform = `scaleX(${f})`; m.row.classList.remove('hit'); }, 450);
+    m.timer = setTimeout(() => { m.ghost.style.transform = `scaleX(${f.toFixed(4)})`; m.row.classList.remove('hit'); }, 450);
   } else {
-    m.ghost.style.transform = `scaleX(${f})`;
+    m.ghost.style.transform = `scaleX(${f.toFixed(4)})`;
     if (f - was > 0.01) {
       m.row.classList.remove('hit');
       m.row.classList.add('heal');
       m.timer = setTimeout(() => m.row.classList.remove('heal'), 700);
     }
   }
+}
+/** The number beside a bar, redrawn only when it reads differently. */
+function setValue(m: ReturnType<typeof meter>, text: string, draw: () => void) {
+  if (m.text === text) return;
+  m.text = text;
+  draw();
 }
 
 let lastVitals: Vitals | null = null;
@@ -343,32 +514,42 @@ on('vitals', (raw: Partial<Vitals> | null) => {
     downed: raw.downed === true,
   };
   drawVitals(v);
+  wake();
 });
 
 function drawVitals(v: Vitals) {
   lastVitals = v;
+  const body = document.body.classList;
+  const riding = config.mounts && (v.boost !== null || !!v.mount);
+  if (riding !== body.contains('riding')) body.toggle('riding', riding);
+
   // Health
   const haveHp = config.health.show && v.hp !== null && v.maxHp !== null && v.maxHp > 0;
-  hp.row.hidden = !haveHp;
+  setHidden(hp.row, !haveHp);
   if (haveHp) {
     const f = clamp01(v.hp! / v.maxHp!);
     setBar(hp, f);
-    hp.value.replaceChildren(...(config.health.numbers ? [String(Math.ceil(v.hp!)), el('small', {}, ` / ${Math.ceil(v.maxHp!)}`)] : []));
-    hp.value.hidden = !config.health.numbers;
+    const cur = String(Math.ceil(v.hp!));
+    const max = Math.ceil(v.maxHp!);
+    setValue(hp, config.health.numbers ? `${cur}/${max}` : '', () => hp.value.replaceChildren(...(config.health.numbers ? [cur, el('small', {}, ` / ${max}`)] : [])));
+    setHidden(hp.value, !config.health.numbers);
     const low = f > 0 && f * 100 <= config.health.lowAt;
     hp.row.classList.toggle('low', low);
-    document.body.classList.toggle('low', low && !v.downed);
-  } else document.body.classList.remove('low');
+    body.toggle('low', low && !v.downed);
+  } else body.remove('low');
 
-  // Breath (stamina). It tucks itself away once it's been full for a moment.
+  // Breath (stamina). It tucks itself away once it's been full for a moment, and at once while riding
+  // (no one sprints on a broom) or while down.
   const haveSt = config.stamina.show && v.stamina !== null;
-  st.row.hidden = !haveSt;
+  setHidden(st.row, !haveSt);
   if (haveSt) {
     setBar(st, v.stamina!);
-    st.value.textContent = v.winded ? t('ui.hud.winded') : '';
+    setText(st.value, v.winded ? t('ui.hud.winded') : '');
     st.row.classList.toggle('winded', v.winded);
-    if (v.stamina! >= 0.999 && !v.winded) {
-      if (!staminaFull) staminaFull = setTimeout(() => st.row.classList.add('rest'), 2500);
+    const full = v.stamina! >= 0.999 && !v.winded;
+    if (full && (riding || v.downed)) { clearTimeout(staminaFull); staminaFull = 0 as unknown as ReturnType<typeof setTimeout>; st.row.classList.add('rest'); }
+    else if (full) {
+      if (!staminaFull && !st.row.classList.contains('rest')) staminaFull = setTimeout(() => { staminaFull = 0 as unknown as ReturnType<typeof setTimeout>; st.row.classList.add('rest'); }, 2500);
     } else {
       clearTimeout(staminaFull); staminaFull = 0 as unknown as ReturnType<typeof setTimeout>;
       st.row.classList.remove('rest');
@@ -376,37 +557,63 @@ function drawVitals(v: Vitals) {
   }
 
   // A broom's boost and a mount's health, only while riding.
-  boost.row.hidden = !config.mounts || v.boost === null;
-  if (v.boost !== null) { setBar(boost, v.boost); boost.value.textContent = `${Math.round(v.boost * 100)}%`; }
-  mount.row.hidden = !config.mounts || !v.mount;
+  setHidden(boost.row, !config.mounts || v.boost === null);
+  if (v.boost !== null) { setBar(boost, v.boost); setText(boost.value, `${Math.round(v.boost * 100)}%`); }
+  else boost.last = -1;
+  setHidden(mount.row, !config.mounts || !v.mount);
   if (v.mount) {
     setBar(mount, v.mount.hp / v.mount.max);
-    if (mount.label) mount.label.textContent = v.mount.name;
-    mount.value.textContent = `${Math.ceil(v.mount.hp)} / ${Math.ceil(v.mount.max)}`;
-  }
+    if (mount.label) setText(mount.label, v.mount.name);
+    setText(mount.value, `${Math.ceil(v.mount.hp)} / ${Math.ceil(v.mount.max)}`);
+  } else mount.last = -1;
 
   // Down and out.
-  if (v.downed !== document.body.classList.contains('downed')) {
-    document.body.classList.toggle('downed', v.downed);
+  if (v.downed !== body.contains('downed')) {
+    body.toggle('downed', v.downed);
     if (v.downed) {
       wounded.replaceChildren(el('div', { class: 'wtitle' }, t('ui.hud.wounded')), ornament(), el('div', { class: 'wsub' }, t('ui.hud.woundedSub')));
       wounded.hidden = false;
-    } else wounded.hidden = true;
+    } else {
+      // Back on their feet: the words lift away instead of vanishing.
+      wounded.classList.add('leaving');
+      setTimeout(() => { if (!body.contains('downed')) { wounded.hidden = true; wounded.classList.remove('leaving'); } }, 600);
+    }
   }
 }
 
 function renderBrand() {
-  brand.hidden = !config.brand.show;
+  setHidden(brand, !config.brand.show);
   brand.replaceChildren(el('span', { class: 'mark' }, glyph('brand')), el('span', {}, config.brand.text || 'Spell-Box'));
 }
+
+/* The progress bar sits above the meters. When the meters grow (riding: broom and mount bars), it
+   moves up with them instead of being drawn on top of them. Measured only when their size changes. */
+let measureQueued = false;
+function measureVitals() {
+  if (measureQueued) return;
+  measureQueued = true;
+  requestAnimationFrame(() => {
+    measureQueued = false;
+    const root = document.documentElement.style;
+    if (vitalsBox.hidden || config.vitals !== 'bottom-centre') { root.setProperty('--vitals-clear', '0px'); return; }
+    const r = vitalsBox.getBoundingClientRect();
+    root.setProperty('--vitals-clear', `${Math.max(0, Math.round(window.innerHeight - r.top))}px`);
+  });
+}
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => measureVitals()).observe(vitalsBox);
+
 renderBrand();
 renderStrip();
+applyScale();
 
 // A new language: everything with words in it is drawn again.
 onLanguage(() => {
   if (boost.label) boost.label.textContent = t('ui.hud.broom');
   if (mount.label && !lastVitals?.mount) mount.label.textContent = t('ui.hud.mount');
-  if (lastHud) drawCard(lastHud, false);
+  if (lastHud) drawCard(lastHud, false, true);
+  stripKey = '';
   renderStrip();
+  for (const r of rows.values()) r.when.textContent = '';
   renderTracks();
+  if (lastVitals) { st.value.textContent = ''; drawVitals(lastVitals); }
 });

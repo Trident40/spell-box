@@ -56,5 +56,11 @@
   "leveling.ui.consulting": "De archieven worden geraadpleegd…",
   "leveling.ui.close": "Sluiten",
   "leveling.ui.toClose": "om te sluiten",
-  "leveling.ui.nobody": "Nog niemand op het bord."
+  "leveling.ui.nobody": "Nog niemand op het bord.",
+  "leveling.ui.welcomeBack": "Welkom terug · je tijd telt weer",
+  "leveling.ui.yourPlace": "Jouw plaats",
+  "leveling.ui.fameFailed": "De archieven zijn nu even niet bereikbaar. Probeer het zo nog eens.",
+  "leveling.ui.justNow": "zojuist",
+  "leveling.ui.ago": "{time} geleden",
+  "leveling.ui.toSwitch": "om van tabblad te wisselen"
 }

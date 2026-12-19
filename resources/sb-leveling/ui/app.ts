@@ -52,27 +52,50 @@ function paintBar(info: Info, glint: boolean) {
 
 on('state', ({ info, settings }: { info: Info; settings?: { bar?: boolean } }) => {
   if (!info) return;
-  barOn = settings?.bar !== false;
+  if (settings) barOn = settings.bar !== false;
   const gained = !!current && info.xp > current.xp;
+  const back = !!current?.away && !info.away;
   current = info;
   if (!playing) paintBar(info, gained);
   if (!panel.hidden) refreshPanelNumbers(info);
+  if (back) note(t('leveling.ui.welcomeBack'), '', 'back');
 });
 on('covered', ({ on: covered }: { on: boolean }) => document.body.classList.toggle('covered', !!covered));
 on('reset', () => {
   current = null;
   bar.hidden = true;
   closePanelNow();
-  $('#gains').replaceChildren();
+  gains.replaceChildren();
+  lastGain = null;
 });
 
 /* "+120 XP · A quest" rising from the bar. */
+const gains = $('#gains');
+let lastGain: { reason: string; amount: number; at: number; node: HTMLElement } | null = null;
+
+function note(main: string, sub: string, kind = '') {
+  const g = el('div', { class: `gain-note${kind ? ` ${kind}` : ''}` }, el('b', {}, main), sub ? el('span', {}, sub) : null);
+  gains.append(g);
+  while (gains.children.length > 3) gains.firstElementChild!.remove();
+  // Removed when its animation ends, so a restarted (merged) note lives its full time again.
+  g.addEventListener('animationend', (e) => { if (e.target === g && e.animationName === 'note') g.remove(); });
+  setTimeout(() => { if (g.isConnected && !g.getAnimations().length) g.remove(); }, 4000);
+  return g;
+}
+
 on('xp', ({ amount, reason }: { amount: number; reason: string }) => {
-  const g = el('div', { class: 'gain-note' }, el('b', {}, t('leveling.ui.xp', { amount: `+${fmt(amount)}` })), reason ? el('span', {}, reason) : null);
-  const box = $('#gains');
-  box.append(g);
-  while (box.children.length > 3) box.firstElementChild!.remove();
-  setTimeout(() => g.remove(), 3600);
+  // A run of the same reward (ten feathers picked up in a row) is one note that keeps counting.
+  if (lastGain && lastGain.reason === reason && lastGain.node.isConnected && Date.now() - lastGain.at < 2500) {
+    lastGain.amount += amount;
+    lastGain.at = Date.now();
+    const b = lastGain.node.querySelector('b')!;
+    b.textContent = t('leveling.ui.xp', { amount: `+${fmt(lastGain.amount)}` });
+    lastGain.node.classList.remove('bump'); void lastGain.node.offsetWidth; lastGain.node.classList.add('bump');
+    lastGain.node.style.animation = 'none'; void lastGain.node.offsetWidth; lastGain.node.style.animation = '';
+    return;
+  }
+  const g = note(t('leveling.ui.xp', { amount: `+${fmt(amount)}` }), reason);
+  lastGain = { reason, amount, at: Date.now(), node: g };
 });
 
 /* =====================================================================================
@@ -164,11 +187,14 @@ let animating = false;
 const GOLDS = ['255,236,170', '244,220,138', '255,248,220', '212,175,55', '255,210,120'];
 const HOUSE_TINT: Record<string, string> = { Gryffindor: '227,120,70', Hufflepuff: '240,200,80', Ravenclaw: '140,170,255', Slytherin: '120,220,160' };
 
-function resize() { canvas.width = innerWidth; canvas.height = innerHeight; }
-addEventListener('resize', resize);
-resize();
+// Sized when a show starts (and on resize during one), not kept full-screen while idle.
+function resize() {
+  if (canvas.width !== innerWidth || canvas.height !== innerHeight) { canvas.width = innerWidth; canvas.height = innerHeight; }
+}
+addEventListener('resize', () => { if (animating) resize(); });
 
 function burst(x: number, y: number, big: boolean, house?: string) {
+  resize();
   const tint = house ? HOUSE_TINT[house] : undefined;
   const n = calm ? 0 : big ? 320 : 200;
   for (let i = 0; i < n; i++) {
@@ -191,17 +217,44 @@ function burst(x: number, y: number, big: boolean, house?: string) {
   if (!animating) { animating = true; requestAnimationFrame(frame); }
 }
 
+/*
+ * Each glow is a small pre-drawn sprite per colour, stamped with drawImage. Building a radial
+ * gradient for every particle on every frame (hundreds of them) was most of the cost of the show.
+ */
+const sprites = new Map<string, HTMLCanvasElement>();
+function sprite(hue: string): HTMLCanvasElement {
+  let c = sprites.get(hue);
+  if (c) return c;
+  c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g2 = c.getContext('2d')!;
+  const g = g2.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, `rgba(${hue},1)`);
+  g.addColorStop(0.35, `rgba(${hue},.45)`);
+  g.addColorStop(1, `rgba(${hue},0)`);
+  g2.fillStyle = g;
+  g2.fillRect(0, 0, 64, 64);
+  sprites.set(hue, c);
+  return c;
+}
+const rgb = new Map<string, string>();
+const solid = (hue: string) => { let v = rgb.get(hue); if (!v) { v = `rgb(${hue})`; rgb.set(hue, v); } return v; };
+
 function frame() {
   ctx2d.clearRect(0, 0, canvas.width, canvas.height);
   ctx2d.globalCompositeOperation = 'lighter';
+  let alive = 0;
   for (const p of parts) {
     p.age++;
+    if (p.age >= p.life) continue;
+    parts[alive++] = p;
     if (p.age < 0) continue;
     const t = p.age / p.life;
     const alpha = Math.max(0, 1 - t);
     if (p.kind === 'ring') {
       const r = (1 - (1 - t) ** 3) * Math.max(innerWidth, innerHeight) * 0.42;
-      ctx2d.strokeStyle = `rgba(${p.hue},${alpha * 0.55})`;
+      ctx2d.globalAlpha = alpha * 0.55;
+      ctx2d.strokeStyle = solid(p.hue);
       ctx2d.lineWidth = 2 + (1 - t) * 6;
       ctx2d.beginPath();
       ctx2d.ellipse(p.x, p.y, r, r * 0.92, 0, 0, Math.PI * 2);
@@ -214,24 +267,23 @@ function frame() {
     p.x += p.vx; p.y += p.vy;
     const flicker = p.kind === 'ember' ? 0.55 + 0.45 * Math.sin(p.age * 0.3 + p.size * 7) : 1;
     if (p.kind === 'spark') {
-      ctx2d.strokeStyle = `rgba(${p.hue},${alpha})`;
+      ctx2d.globalAlpha = alpha;
+      ctx2d.strokeStyle = solid(p.hue);
       ctx2d.lineWidth = p.size;
       ctx2d.beginPath();
       ctx2d.moveTo(p.px - p.vx * 1.6, p.py - p.vy * 1.6);
       ctx2d.lineTo(p.x, p.y);
       ctx2d.stroke();
     }
-    const g = ctx2d.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size * 4);
-    g.addColorStop(0, `rgba(${p.hue},${alpha * flicker})`);
-    g.addColorStop(1, `rgba(${p.hue},0)`);
-    ctx2d.fillStyle = g;
-    ctx2d.beginPath();
-    ctx2d.arc(p.x, p.y, p.size * 4, 0, Math.PI * 2);
-    ctx2d.fill();
+    const r = p.size * 4;
+    ctx2d.globalAlpha = alpha * flicker;
+    ctx2d.drawImage(sprite(p.hue), p.x - r, p.y - r, r * 2, r * 2);
   }
-  parts = parts.filter((p) => p.age < p.life);
+  parts.length = alive;
+  ctx2d.globalAlpha = 1;
   if (parts.length) requestAnimationFrame(frame);
-  else { animating = false; ctx2d.clearRect(0, 0, canvas.width, canvas.height); }
+  // Done: let the full-screen bitmap go until the next show.
+  else { animating = false; canvas.width = canvas.height = 0; }
 }
 
 /* =====================================================================================
@@ -374,20 +426,38 @@ async function play(u: LevelUp) {
 
 /* =====================================================================================
  * /level
+ *
+ * Built once when it opens. After that the numbers are painted in place (the bar, the medallion,
+ * the stats) when the once-a-minute state comes in, and only the tab body is rebuilt when the
+ * tab changes, so nothing replays its entrance animation while they're reading it.
  * ===================================================================================== */
 
-const panel = $('#panel');
-let panelData: { info: Info; name: string; house: string; stage: string; recent: { amount: number; reason: string; at: number }[]; ladder: { level: number; title: string }[]; xpPerMinute: number } | null = null;
-let tab: 'progress' | 'titles' | 'fame' = 'progress';
+type Tab = 'progress' | 'titles' | 'fame';
+const TABS: Tab[] = ['progress', 'titles', 'fame'];
+interface PanelData {
+  info: Info; name: string; house: string; stage: string; now?: number;
+  recent: { amount: number; reason: string; at: number }[]; ladder: { level: number; title: string }[]; xpPerMinute: number;
+}
+interface Fame {
+  rows: { name: string; level: number; xp: number; title?: string; me?: boolean }[];
+  me: { place: number | null; level: number; xp: number; title: string } | null;
+  failed?: boolean;
+}
 
-function medallion(info: Info): SVGElement {
-  const r = 84;
-  const len = 2 * Math.PI * r;
-  const p = info.level >= info.maxLevel ? 1 : clamp01(info.progress);
+const panel = $('#panel');
+let panelData: PanelData | null = null;
+let tab: Tab = 'progress';
+let fame: Fame | null = null;
+let fameAsked = 0;
+
+const M_R = 84;
+const M_LEN = 2 * Math.PI * M_R;
+
+function medallion(): SVGElement {
   const ticks = Array.from({ length: 60 }, (_, i) => {
     const a = (i / 60) * Math.PI * 2;
     const r1 = 100; const r2 = i % 5 === 0 ? 92 : 96;
-    return `<line x1="${110 + Math.cos(a) * r1}" y1="${110 + Math.sin(a) * r1}" x2="${110 + Math.cos(a) * r2}" y2="${110 + Math.sin(a) * r2}"/>`;
+    return `<line x1="${(110 + Math.cos(a) * r1).toFixed(1)}" y1="${(110 + Math.sin(a) * r1).toFixed(1)}" x2="${(110 + Math.cos(a) * r2).toFixed(1)}" y2="${(110 + Math.sin(a) * r2).toFixed(1)}"/>`;
   }).join('');
   return svg(`
     <svg viewBox="0 0 220 220" class="medallion" aria-hidden="true">
@@ -396,115 +466,210 @@ function medallion(info: Info): SVGElement {
         <radialGradient id="m-face" cx=".5" cy=".38" r=".65"><stop offset="0" stop-color="#26294a"/><stop offset="1" stop-color="#0b0c1a"/></radialGradient>
       </defs>
       <g class="m-ticks">${ticks}</g>
-      <circle cx="110" cy="110" r="${r}" class="m-track"/>
-      <circle cx="110" cy="110" r="${r}" class="m-arc" stroke-dasharray="${len}" stroke-dashoffset="${len * (1 - p)}" transform="rotate(-90 110 110)"/>
+      <circle cx="110" cy="110" r="${M_R}" class="m-track"/>
+      <circle cx="110" cy="110" r="${M_R}" class="m-arc" stroke-dasharray="${M_LEN.toFixed(1)}" stroke-dashoffset="${M_LEN.toFixed(1)}" transform="rotate(-90 110 110)"/>
       <circle cx="110" cy="110" r="72" fill="url(#m-face)" class="m-face"/>
-      <text x="110" y="86" class="m-lv">${t('leveling.ui.medalLevel').replace(/[<&>]/g, '')}</text>
-      <text x="110" y="135" class="m-num">${info.level}</text>
+      <text x="110" y="86" class="m-lv"></text>
+      <text x="110" y="135" class="m-num"></text>
     </svg>`);
 }
 
-const stat = (label: string, value: string, cls = '') => el('div', { class: `stat ${cls}` }, el('div', { class: 'stat-v' }, value), el('div', { class: 'stat-l' }, label));
+const stat = (key: string, label: string, cls = '') => el('div', { class: `stat ${cls}`, 'data-stat': key }, el('div', { class: 'stat-v' }), el('div', { class: 'stat-l' }, label));
+const q = <T extends Element = HTMLElement>(sel: string) => panel.querySelector(sel) as T | null;
+const setText = (sel: string, text: string) => { const n = q(sel); if (n && n.textContent !== text) n.textContent = text; };
 
 function renderPanel() {
   if (!panelData) return;
-  const { info, name, house, stage, recent, ladder } = panelData;
+  const { house, stage, name } = panelData;
   panel.dataset.house = house;
-  const maxed = info.level >= info.maxLevel;
 
-  const hero = el('div', { class: 'hero' },
-    el('div', { class: 'medal-wrap' }, medallion(info), el('div', { class: 'medal-glow' })),
-    el('div', { class: 'who' },
-      el('div', { class: 'eyebrow' }, t(stage === 'graduate' ? 'leveling.ui.graduate' : 'leveling.ui.student')),
-      el('h1', {}, name),
-      el('div', { class: 'rank' }, info.title),
-      info.next ? el('div', { class: 'next' }, t('leveling.ui.nextTitle', { title: info.next.title, level: info.next.level })) : el('div', { class: 'next' }, t('leveling.ui.allTitles')),
-      info.away ? el('div', { class: 'away-pill sb-ribbon red' }, glyph('hourglass'), t('leveling.ui.away')) : el('div', { class: 'live-pill sb-ribbon green' }, glyph('flame', 'sb-lamp green'), t('leveling.ui.counting')),
-    ),
-  );
-
-  const meter = el('div', { class: 'big-meter' },
-    el('div', { class: 'big-meter-head' },
-      el('span', {}, maxed ? t('leveling.ui.level', { level: info.maxLevel }) : t('leveling.ui.levelStep', { level: info.level, next: info.level + 1 })),
-      el('span', { class: 'nums' }, maxed ? t('leveling.ui.top') : t('leveling.ui.xpOf', { into: fmt(info.into), needed: fmt(info.needed) })),
-    ),
-    el('div', { class: 'big-track' }, el('div', { class: 'big-fill' }, el('span', { class: 'glint' })), el('div', { class: 'ticks' }, ...Array.from({ length: 9 }, () => el('i')))),
-  );
-  (meter.querySelector('.big-fill') as HTMLElement).style.width = `${(maxed ? 1 : clamp01(info.progress)) * 100}%`;
-
-  const minutesLeft = maxed ? 0 : Math.ceil((info.needed - info.into) / Math.max(1, panelData.xpPerMinute));
-  const stats = el('div', { class: 'stats' },
-    stat(t('leveling.ui.timeToNext'), maxed ? '—' : playedFor(minutesLeft), 'accent'),
-    stat(t('leveling.ui.totalXp'), fmt(info.xp)),
-    stat(t('leveling.ui.timePlayed'), playedFor(info.activeMinutes)),
-  );
-
-  const tabs = el('div', { class: 'tabs' }, ...(['progress', 'titles', 'fame'] as const).map((which) => {
-    const b = el('button', { class: `tab${tab === which ? ' on' : ''}` }, t(`leveling.ui.tab.${which}`));
-    b.addEventListener('click', () => { tab = which; renderPanel(); if (which === 'fame') send('top'); });
+  const tabs = el('div', { class: 'tabs', role: 'tablist' }, ...TABS.map((which, i) => {
+    const b = el('button', { class: 'tab', role: 'tab', 'data-tab': which, 'aria-selected': 'false' },
+      el('span', { class: 'tab-key' }, String(i + 1)), t(`leveling.ui.tab.${which}`));
+    b.addEventListener('click', () => pickTab(which));
     return b;
   }));
-
-  let body: HTMLElement;
-  if (tab === 'progress') {
-    body = el('div', { class: 'tab-body recent' },
-      recent.length
-        ? el('div', { class: 'gains-list' }, ...recent.map((g) => el('div', { class: 'gain-row' },
-          el('span', { class: 'why' }, g.reason),
-          el('span', { class: `amt${g.amount < 0 ? ' neg' : ''}` }, g.amount ? t('leveling.ui.xp', { amount: `${g.amount > 0 ? '+' : ''}${fmt(g.amount)}` }) : '—'),
-        )))
-        : el('div', { class: 'empty' }, t('leveling.ui.nothingYet')),
-      el('p', { class: 'how' }, t('leveling.ui.how')),
-    );
-  } else if (tab === 'titles') {
-    body = el('div', { class: 'tab-body ladder' }, ...ladder.map((s) => {
-      const reached = info.level >= s.level;
-      const here = reached && !ladder.some((o) => o.level > s.level && info.level >= o.level);
-      return el('div', { class: `rung${reached ? ' reached' : ''}${here ? ' here' : ''}` },
-        el('span', { class: 'rung-lv' }, String(s.level)),
-        el('span', { class: 'rung-gem' }),
-        el('span', { class: 'rung-title' }, s.title),
-        here ? el('span', { class: 'rung-tag' }, t('leveling.ui.youAreHere')) : null,
-      );
-    }));
-  } else {
-    body = el('div', { class: 'tab-body fame' }, el('div', { class: 'empty' }, t('leveling.ui.consulting')));
-  }
 
   const close = el('button', { class: 'close', 'aria-label': t('leveling.ui.close') }, glyph('close'));
   close.addEventListener('click', () => send('close'));
 
-  panel.replaceChildren(el('div', { class: 'sheet frame' },
-    close, hero, meter, stats, tabs, body,
-    el('div', { class: 'foot' }, el('kbd', {}, 'Esc'), ` ${t('leveling.ui.toClose')}`),
+  panel.replaceChildren(el('div', { class: 'sheet frame', role: 'dialog', 'aria-label': name },
+    close,
+    el('div', { class: 'hero' },
+      el('div', { class: 'medal-wrap' }, medallion(), el('div', { class: 'medal-glow' })),
+      el('div', { class: 'who' },
+        el('div', { class: 'eyebrow' }, t(stage === 'graduate' ? 'leveling.ui.graduate' : 'leveling.ui.student')),
+        el('h1', {}, name),
+        el('div', { class: 'rank' }),
+        el('div', { class: 'next' }),
+        el('div', { class: 'status' }),
+      ),
+    ),
+    el('div', { class: 'big-meter' },
+      el('div', { class: 'big-meter-head' }, el('span', { class: 'step' }), el('span', { class: 'nums' })),
+      el('div', { class: 'big-track' }, el('div', { class: 'big-fill' }, el('span', { class: 'glint' })), el('div', { class: 'ticks' }, ...Array.from({ length: 9 }, () => el('i')))),
+    ),
+    el('div', { class: 'stats' },
+      stat('next', t('leveling.ui.timeToNext'), 'accent'),
+      stat('xp', t('leveling.ui.totalXp')),
+      stat('played', t('leveling.ui.timePlayed')),
+    ),
+    tabs,
+    el('div', { class: 'tab-body' }),
+    el('div', { class: 'foot' },
+      el('span', {}, el('kbd', {}, '1'), el('kbd', {}, '2'), el('kbd', {}, '3'), ` ${t('leveling.ui.toSwitch')}`),
+      el('span', {}, el('kbd', {}, 'Esc'), ` ${t('leveling.ui.toClose')}`),
+    ),
   ));
+  q('.m-lv')!.textContent = t('leveling.ui.medalLevel');
+  // Let the empty arc and bar be laid out first, so they sweep up to where they are.
+  void panel.offsetWidth;
+  paintNumbers(panelData.info);
+  renderTab();
+}
+
+/** The parts that move once a minute, changed in place. */
+function paintNumbers(info: Info) {
+  const maxed = info.level >= info.maxLevel;
+  const p = maxed ? 1 : clamp01(info.progress);
+  const arc = q<SVGCircleElement>('.m-arc');
+  if (arc) arc.style.strokeDashoffset = (M_LEN * (1 - p)).toFixed(1);
+  setText('.m-num', String(info.level));
+  setText('.who .rank', info.title);
+  setText('.who .next', info.next ? t('leveling.ui.nextTitle', { title: info.next.title, level: info.next.level }) : t('leveling.ui.allTitles'));
+  const status = q('.who .status');
+  if (status && status.dataset.away !== String(info.away)) {
+    status.dataset.away = String(info.away);
+    status.replaceChildren(info.away
+      ? el('div', { class: 'away-pill sb-ribbon red' }, glyph('hourglass'), t('leveling.ui.away'))
+      : el('div', { class: 'live-pill sb-ribbon green' }, glyph('flame', 'sb-lamp green'), t('leveling.ui.counting')));
+  }
+  setText('.big-meter .step', maxed ? t('leveling.ui.level', { level: info.maxLevel }) : t('leveling.ui.levelStep', { level: info.level, next: info.level + 1 }));
+  setText('.big-meter .nums', maxed ? t('leveling.ui.top') : t('leveling.ui.xpOf', { into: fmt(info.into), needed: fmt(info.needed) }));
+  const fill = q('.big-fill');
+  if (fill) fill.style.width = `${p * 100}%`;
+  q('.big-meter')?.classList.toggle('is-away', info.away);
+  const minutesLeft = maxed ? 0 : Math.ceil((info.needed - info.into) / Math.max(1, panelData?.xpPerMinute ?? 1));
+  setText('[data-stat="next"] .stat-v', maxed ? '—' : playedFor(minutesLeft));
+  setText('[data-stat="xp"] .stat-v', fmt(info.xp));
+  setText('[data-stat="played"] .stat-v', playedFor(info.activeMinutes));
+}
+
+const ago = (ms: number) => {
+  const m = Math.floor(Math.max(0, ms) / 60_000);
+  return m < 1 ? t('leveling.ui.justNow') : t('leveling.ui.ago', { time: playedFor(m) });
+};
+
+function renderTab() {
+  if (!panelData) return;
+  panel.querySelectorAll<HTMLElement>('.tab').forEach((b) => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  const holder = q('.tab-body');
+  if (!holder) return;
+  const { info, recent, ladder } = panelData;
+  let body: HTMLElement;
+  if (tab === 'progress') {
+    const stamp = panelData.now ?? Date.now();
+    body = el('div', { class: 'tab-body recent', role: 'tabpanel' },
+      recent.length
+        ? el('div', { class: 'gains-list' }, ...recent.map((g, i) => {
+          const row = el('div', { class: 'gain-row' },
+            el('span', { class: 'why' }, g.reason),
+            el('span', { class: 'when' }, ago(stamp - g.at)),
+            el('span', { class: `amt${g.amount < 0 ? ' neg' : ''}` }, g.amount ? t('leveling.ui.xp', { amount: `${g.amount > 0 ? '+' : ''}${fmt(g.amount)}` }) : '—'),
+          );
+          row.style.setProperty('--i', String(i));
+          return row;
+        }))
+        : el('div', { class: 'empty' }, glyph('hourglass'), el('span', {}, t('leveling.ui.nothingYet'))),
+      el('p', { class: 'how' }, t('leveling.ui.how')),
+    );
+  } else if (tab === 'titles') {
+    const here = [...ladder].reverse().find((s) => info.level >= s.level)?.level;
+    body = el('div', { class: 'tab-body ladder', role: 'tabpanel' }, ...ladder.map((s) => {
+      const reached = info.level >= s.level;
+      return el('div', { class: `rung${reached ? ' reached' : ''}${s.level === here ? ' here' : ''}` },
+        el('span', { class: 'rung-lv' }, String(s.level)),
+        el('span', { class: 'rung-gem' }),
+        el('span', { class: 'rung-title' }, s.title),
+        s.level === here ? el('span', { class: 'rung-tag' }, t('leveling.ui.youAreHere')) : null,
+      );
+    }));
+  } else {
+    body = el('div', { class: 'tab-body fame', role: 'tabpanel' });
+    paintFame(body);
+  }
+  holder.replaceWith(body);
+}
+
+function paintFame(body: Element) {
+  if (!fame) {
+    // Placeholder rows while the records are fetched, so the sheet doesn't jump when they land.
+    body.replaceChildren(el('div', { class: 'sr' }, t('leveling.ui.consulting')),
+      ...Array.from({ length: 5 }, (_, i) => { const r = el('div', { class: 'fame-row ghost' }); r.style.setProperty('--i', String(i)); return r; }));
+    return;
+  }
+  if (fame.failed) { body.replaceChildren(el('div', { class: 'empty' }, glyph('alert'), el('span', {}, t('leveling.ui.fameFailed')))); return; }
+  if (!fame.rows.length) { body.replaceChildren(el('div', { class: 'empty' }, glyph('crown'), el('span', {}, t('leveling.ui.nobody')))); return; }
+  const row = (place: number | null, r: { name: string; level: number; title?: string; me?: boolean }, i: number) => {
+    const n = el('div', { class: `fame-row${place && place <= 3 ? ` podium p${place}` : ''}${r.me ? ' me' : ''}` },
+      el('span', { class: 'place' }, place ? (place <= 3 ? glyph('crown') : String(place)) : '—'),
+      el('span', { class: 'fame-who' }, el('span', { class: 'fame-name' }, r.name), r.title ? el('span', { class: 'fame-title' }, r.title) : null),
+      el('span', { class: 'fame-lv' }, t('leveling.ui.level', { level: r.level })),
+    );
+    if (place && place <= 3) n.querySelector('.place')!.setAttribute('aria-label', String(place));
+    n.style.setProperty('--i', String(i));
+    return n;
+  };
+  const rows = fame.rows.map((r, i) => row(i + 1, r, i));
+  const mine = fame.me;
+  if (mine && !fame.rows.some((r) => r.me) && panelData) {
+    rows.push(el('div', { class: 'fame-gap' }, el('span', {}, t('leveling.ui.yourPlace'))));
+    rows.push(row(mine.place, { name: panelData.name, level: mine.level, title: mine.title, me: true }, rows.length));
+  }
+  body.replaceChildren(...rows);
+}
+
+function pickTab(which: Tab) {
+  if (tab === which) return;
+  tab = which;
+  // The Hall of Fame is asked for again at most every 15 seconds; the server caches it as well.
+  if (which === 'fame' && (!fame || fame.failed || Date.now() - fameAsked > 15_000)) {
+    fame = null;
+    fameAsked = Date.now();
+    send('top');
+  }
+  renderTab();
+  (panel.querySelector(`.tab[data-tab="${which}"]`) as HTMLElement | null)?.focus({ preventScroll: true });
 }
 
 function refreshPanelNumbers(info: Info) {
   if (!panelData) return;
+  const crossedTitle = panelData.info.title !== info.title;
   panelData.info = info;
-  renderPanel();
+  paintNumbers(info);
+  if (tab === 'titles' && crossedTitle) renderTab();
 }
 
-on('panel', (data: NonNullable<typeof panelData>) => {
+on('panel', (data: PanelData) => {
   if (!data?.info) return;
   panelData = data;
   tab = 'progress';
-  renderPanel();
+  fame = null;
+  fameAsked = 0;
   panel.hidden = false;
   panel.classList.remove('leaving');
+  renderPanel();
 });
-on('top', (rows: { name: string; level: number; xp: number }[]) => {
+on('top', (data: Fame | Fame['rows']) => {
+  // Older clients answered with just the rows.
+  fame = Array.isArray(data) ? { rows: data, me: null } : { rows: Array.isArray(data?.rows) ? data.rows : [], me: data?.me ?? null, failed: !!data?.failed };
   if (tab !== 'fame' || panel.hidden) return;
   const body = panel.querySelector('.fame');
-  if (!body) return;
-  body.replaceChildren(...(Array.isArray(rows) && rows.length
-    ? rows.map((r, i) => el('div', { class: `fame-row${i < 3 ? ` podium p${i + 1}` : ''}${panelData && r.name === panelData.name ? ' me' : ''}` },
-      el('span', { class: 'place' }, String(i + 1)),
-      el('span', { class: 'fame-name' }, r.name),
-      el('span', { class: 'fame-lv' }, t('leveling.ui.level', { level: r.level })),
-    ))
-    : [el('div', { class: 'empty' }, t('leveling.ui.nobody'))]));
+  if (body) paintFame(body);
 });
 
 function closePanelNow() {
@@ -513,7 +678,17 @@ function closePanelNow() {
   setTimeout(() => { panel.hidden = true; panel.classList.remove('leaving'); }, 260);
 }
 on('panel-close', closePanelNow);
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && !panel.hidden) send('close'); });
+addEventListener('keydown', (e) => {
+  if (panel.hidden || panel.classList.contains('leaving')) return;
+  if (e.key === 'Escape') { send('close'); return; }
+  const n = TABS.indexOf(tab);
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+    e.preventDefault();
+    pickTab(TABS[(n + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length]!);
+  } else if (e.key >= '1' && e.key <= String(TABS.length)) {
+    pickTab(TABS[Number(e.key) - 1]!);
+  }
+});
 
 // Static text in index.html, and the open screen, follow the player's language.
 translatePage();

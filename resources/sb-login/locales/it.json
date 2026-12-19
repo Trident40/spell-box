@@ -1,6 +1,7 @@
 {
   "login.opening": "Si aprono i cancelli…",
   "login.showPassword": "Mostra password",
+  "login.hidePassword": "Nascondi password",
   "login.capsLock": "Il Bloc Maiusc è attivo",
   "login.strength.1": "Fragile",
   "login.strength.2": "Robusta",
@@ -9,6 +10,7 @@
   "login.back": "Indietro",
   "login.backToPin": "Torna al PIN",
   "login.didNotWork": "Non ha funzionato.",
+  "login.retryIn": "Riprova tra {time}",
   "login.step1": "Passo I di II",
   "login.step2": "Passo II di II",
   "login.field.accountName": "Nome account",
@@ -40,6 +42,7 @@
   "login.credentials.badName": "I nomi account hanno da 3 a 20 lettere, numeri, punti, trattini o trattini bassi.",
   "login.credentials.shortPassword": "Le password devono avere almeno {count} caratteri.",
   "login.credentials.mismatch": "Le password non coincidono.",
+  "login.credentials.matches": "Le password coincidono",
   "login.pin.title": "Il tuo PIN",
   "login.pin.newTitle": "Un nuovo PIN",
   "login.pin.ledeExact": "{count} cifre. Lo darai ogni volta che entri da questo computer. Niente come 1234 o 0000.",

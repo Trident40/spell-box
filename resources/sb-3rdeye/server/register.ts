@@ -3,8 +3,8 @@ import type {
 } from '@spellbox/sdk';
 import { loadConfig } from '@spellbox/sdk/config';
 import {
-  EV, ENTITY_TYPES, checkTarget, dist, isVec3, matches, normalize, optionKey, pick, splitKey,
-  type EyeClientConfig, type HitForMatch, type Normalized, type WireOption,
+  EV, ENTITY_TYPES, checkTarget, dist, interestOf, isVec3, matches, normalize, optionKey, pick, splitKey,
+  type EyeClientConfig, type HitForMatch, type Interest, type Normalized, type WireOption,
 } from '../shared/match.js';
 import { DEFAULTS, eyeSchema, type EyeConfig } from './config.js';
 import { addInteractions } from './interactions.js';
@@ -35,6 +35,23 @@ export interface ThirdEye {
   config: EyeConfig;
 }
 
+/**
+ * An option, plus what sb-3rdeye understands beyond the SDK's EyeOption today.
+ * `disabled` keeps an option on the list but greyed out, with a reason, instead of hiding it:
+ * return a string (a locale key or plain text) or true, or set it to one. It runs after canInteract
+ * says yes, and again on the pick.
+ */
+export interface EyeOptionEx extends EyeOption {
+  disabled?: boolean | string | ((ctx: EyeContext) => boolean | string | null | undefined | Promise<boolean | string | null | undefined>);
+}
+
+type Verdict = { show: false } | { show: true; disabled?: string };
+const HIDE: Verdict = { show: false };
+const SHOW: Verdict = { show: true };
+
+/** A player who looked this recently still hears that the options changed. */
+const LOOKING_MS = 15_000;
+
 interface Registration {
   id: string;
   resource: string | null;
@@ -47,6 +64,8 @@ interface Parsed { hit: HitForMatch; entity: EyeEntity | null; target: SpellBoxP
 interface PlayerState {
   enabled: boolean;
   last: { seq: number; hit: HitForMatch; keys: Set<string> } | null;
+  /** When they last asked what's under the eye. */
+  lookedAt: number;
 }
 
 const RESOURCE = 'sb-3rdeye';
@@ -70,13 +89,29 @@ export function register(sb: SpellBoxServerApi, options: EyeOptions): ThirdEye {
   const registrations = new Map<string, Registration>();
   let nextId = 1;
 
+  // What the server has options for, in short. Clients skip asking about anything outside it.
+  let interest: Interest = interestOf([]);
+  let interestText = JSON.stringify(interest);
+
   // Tell everyone who's looking to ask again after a change, at most every 100 ms.
   let invalidating: ReturnType<typeof setTimeout> | null = null;
   const invalidate = () => {
     if (invalidating) return;
     invalidating = setTimeout(() => {
       invalidating = null;
-      for (const p of sb.getPlayers()) p.push(EV.invalidate, {});
+      const next = interestOf([...registrations.values()].map((r) => r.spec));
+      const text = JSON.stringify(next);
+      if (text !== interestText) {
+        interest = next;
+        interestText = text;
+        for (const p of sb.getPlayers()) p.push(EV.interest, interest);
+      }
+      // Only people using the eye care. Everyone else asks afresh the next time they open it.
+      const since = Date.now() - LOOKING_MS;
+      for (const [source, st] of states) {
+        if (st.lookedAt < since) continue;
+        sb.getPlayer(source)?.push(EV.invalidate, {});
+      }
     }, 100);
     (invalidating as { unref?: () => void }).unref?.();
   };
@@ -124,16 +159,20 @@ export function register(sb: SpellBoxServerApi, options: EyeOptions): ThirdEye {
   const states = new Map<number, PlayerState>();
   const stateOf = (source: number) => {
     let s = states.get(source);
-    if (!s) { s = { enabled: true, last: null }; states.set(source, s); }
+    if (!s) { s = { enabled: true, last: null, lookedAt: 0 }; states.set(source, s); }
     return s;
   };
 
   const clientConfig = (): EyeClientConfig => ({
     key: config.key, mode: config.mode, selectKey: config.selectKey, rayLength: config.rayLength,
-    defaultDistance: config.defaultDistance, traceIntervalMs: config.traceIntervalMs, traceCharacters: config.traceCharacters,
+    defaultDistance: config.defaultDistance, traceIntervalMs: config.traceIntervalMs, idleTraceMs: config.idleTraceMs, traceCharacters: config.traceCharacters,
     freezeMovement: config.freezeMovement, zoneGridCm: config.zoneGridCm, debug: config.debug,
   });
-  const hello = (p: SpellBoxPlayer) => ({ config: clientConfig(), enabled: stateOf(p.source).enabled });
+  const hello = (p: SpellBoxPlayer) => {
+    // Straight from the registrations, so a player loading inside the 100 ms window isn't told old news.
+    const now = interestOf([...registrations.values()].map((r) => r.spec));
+    return { config: clientConfig(), enabled: stateOf(p.source).enabled, interest: now };
+  };
 
   sb.on('player:loaded', (p) => p.push(EV.config, hello(p)));
   sb.on('player:unloaded', (_citizenId, source) => { states.delete(source); });
@@ -181,7 +220,7 @@ export function register(sb: SpellBoxServerApi, options: EyeOptions): ThirdEye {
     return me ? dist(me, parsed.entity ? parsed.entity.position : parsed.hit.location) : Infinity;
   };
 
-  const contextFor = (player: SpellBoxPlayer, parsed: Parsed, reg: Registration, opt: Normalized<EyeOption>): EyeContext => ({
+  const contextFor = (player: SpellBoxPlayer, parsed: Parsed, reg: Registration, opt: Normalized<EyeOption>, distance = distanceTo(player, parsed)): EyeContext => ({
     player,
     target: parsed.target,
     // A plain summary, never the game's own object: values are copied between resources, and the
@@ -190,48 +229,66 @@ export function register(sb: SpellBoxServerApi, options: EyeOptions): ThirdEye {
       ? { type: parsed.hit.entity.type, id: parsed.entity.id, position: pick(parsed.entity.position), modelPath: parsed.entity.modelPath ?? null }
       : null,
     hit: { entity: parsed.hit.entity, levelObject: parsed.hit.levelObject, location: parsed.hit.location },
-    distance: distanceTo(player, parsed),
+    distance,
     registrationId: reg.id,
     option: opt.name,
     args: opt.raw.args,
   });
 
-  const allowed = async (opt: Normalized<EyeOption>, ctx: EyeContext): Promise<boolean> => {
-    const fn = opt.raw.canInteract;
-    if (typeof fn !== 'function') return true;
+  /**
+   * Waits for an answer that may be a promise, but never longer than canInteractTimeoutMs. A plain
+   * value (most canInteracts) goes straight through, with no timer.
+   */
+  const within = <T>(v: T | PromiseLike<T>, fallback: T): T | Promise<T> => {
+    if (!v || typeof (v as PromiseLike<T>).then !== 'function') return v as T;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([
+      Promise.resolve(v),
+      new Promise<T>((res) => { timer = setTimeout(() => res(fallback), config.canInteractTimeoutMs); }),
+    ]).finally(() => { if (timer) clearTimeout(timer); });
+  };
+
+  /** Should this player see this option, and can they pick it? */
+  const verdict = async (opt: Normalized<EyeOption>, ctx: EyeContext): Promise<Verdict> => {
+    const raw = opt.raw as EyeOptionEx;
+    let step = 'canInteract';
     try {
-      const answer = await Promise.race([
-        Promise.resolve(fn(ctx)),
-        new Promise<boolean>((res) => { timer = setTimeout(() => res(false), config.canInteractTimeoutMs); }),
-      ]);
-      return answer !== false;
+      if (typeof raw.canInteract === 'function' && (await within(raw.canInteract(ctx), false)) === false) return HIDE;
+      step = 'disabled';
+      // Too slow to say counts as greyed out: better a dead row than an option that shouldn't run.
+      const off = typeof raw.disabled === 'function' ? await within(raw.disabled(ctx), true) : raw.disabled;
+      if (!off) return SHOW;
+      return { show: true, disabled: sb.i18n.t(ctx.player.source, typeof off === 'string' ? off : 'eye.client.denied') };
     } catch (e) {
-      log.warn(`canInteract of ${ctx.registrationId}/${opt.name} threw: ${(e as Error)?.message ?? e}`);
-      return false;
-    } finally {
-      if (timer) clearTimeout(timer);
+      log.warn(`${step} of ${ctx.registrationId}/${opt.name} threw: ${(e as Error)?.message ?? e}`);
+      return HIDE;
     }
   };
 
   const optionsFor = async (player: SpellBoxPlayer, parsed: Parsed) => {
-    const out: WireOption[] = [];
+    // Slots in registration order, filled as each answer comes in, so a slow async canInteract
+    // can't shuffle the list from one look to the next. The client puts them in menu order.
+    const slots: (WireOption | null)[] = [];
     const keys = new Set<string>();
     const checks: Promise<void>[] = [];
+    const distance = distanceTo(player, parsed); // once, not once per option
     for (const reg of registrations.values()) {
       if (!matches(reg.spec, parsed.hit)) continue;
       for (const opt of reg.options) {
-        checks.push(allowed(opt, contextFor(player, parsed, reg, opt)).then((ok) => {
-          if (!ok) return;
+        const at = slots.push(null) - 1;
+        checks.push(verdict(opt, contextFor(player, parsed, reg, opt, distance)).then((v) => {
+          if (!v.show) return;
           const key = optionKey(reg.id, opt.name);
           keys.add(key);
           // A label can be a locale key (sb.i18n); anything else comes back as written.
-          out.push({ key, label: sb.i18n.t(player.source, opt.label), icon: opt.icon, distance: opt.distance, order: opt.order });
+          const wire: WireOption = { key, label: sb.i18n.t(player.source, opt.label), icon: opt.icon, distance: opt.distance, order: opt.order };
+          if (v.disabled) wire.disabled = v.disabled;
+          slots[at] = wire;
         }));
       }
     }
     await Promise.all(checks);
-    return { options: out, keys };
+    return { options: slots.filter((o): o is WireOption => o !== null), keys };
   };
 
   sb.callbacks.register(EV.hello, (p) => hello(p), { perSecond: 2 });
@@ -241,6 +298,7 @@ export function register(sb: SpellBoxServerApi, options: EyeOptions): ThirdEye {
     const p = (input && typeof input === 'object' ? input : {}) as { seq?: unknown; hit?: unknown };
     const seq = Number.isInteger(p.seq) ? (p.seq as number) : -1;
     if (!s.enabled || seq < 0) return { seq, options: [] };
+    s.lookedAt = Date.now();
     const parsed = parseHit(player, p.hit);
     if (!parsed) { s.last = null; return { seq, options: [] }; }
     const { options: found, keys } = await optionsFor(player, parsed);
@@ -268,7 +326,13 @@ export function register(sb: SpellBoxServerApi, options: EyeOptions): ThirdEye {
     if (!parsed || !matches(reg.spec, parsed.hit)) return fail('gone');
     const ctx = contextFor(player, parsed, reg, opt);
     if (ctx.distance > opt.distance + config.distanceToleranceCm) return fail('tooFar');
-    if (!(await allowed(opt, ctx))) return fail('denied');
+    const v = await verdict(opt, ctx);
+    if (!v.show) return fail('denied');
+    if (v.disabled) {
+      // Greyed out: say why here, so the client needn't guess.
+      player.notify(v.disabled, 'error');
+      return fail('unavailable');
+    }
 
     s.last = null; // one pick per look
     debug(`${player.data.charinfo.firstName} picked ${reg.id}/${opt.name}`);
@@ -289,7 +353,11 @@ export function register(sb: SpellBoxServerApi, options: EyeOptions): ThirdEye {
     sb.emit('3rdeye:selected', ctx);
   };
 
-  options.onResourceStop?.((name) => { if (name !== RESOURCE) removeResource(name); });
+  options.onResourceStop?.((name) => {
+    if (name !== RESOURCE) { removeResource(name); return; }
+    if (invalidating) { clearTimeout(invalidating); invalidating = null; }
+    states.clear();
+  });
 
   /* ---------------- the export ---------------- */
 

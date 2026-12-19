@@ -122,6 +122,33 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
   };
   syncHourglasses();
 
+  /*
+   * Points land in memory (and on the hourglasses) at once; the database gets one write per house
+   * a moment later. A class of forty being dismissed is then a handful of writes, not forty, and
+   * the hourglasses turn once.
+   */
+  const unsaved = new Map<string, number>();
+  let written: Promise<void> = Promise.resolve();
+  let writeQueued = false;
+  let turnQueued = false;
+  const savePoints = () => {
+    if (!turnQueued) {
+      turnQueued = true;
+      queueMicrotask(() => { turnQueued = false; syncHourglasses(); });
+    }
+    if (writeQueued) return;
+    writeQueued = true;
+    // Chained, so writes land in order and anyone waiting on `written` sees every one of them.
+    written = written.then(() => new Promise<void>((r) => setImmediate(r))).then(async () => {
+      writeQueued = false;
+      const batch = [...unsaved].filter(([, n]) => n !== 0);
+      unsaved.clear();
+      await Promise.all(batch.map(([house, n]) => db.updateTable('sb_house_points')
+        .set((eb: any) => ({ points: eb('points', '+', n) })).where('house', '=', house).execute()
+        .catch((e: unknown) => log.error('house points write failed', e))));
+    });
+  };
+
   /* ---- new characters ---- */
   sb.characters.setOption('sorting', config.sorting);
   sb.characters.setOption('allowMatureStudents', config.allowMatureStudents);
@@ -198,9 +225,8 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
       if (house === 'Unaffiliated') return no(player, 'api.notSorted');
       player.updateSchool((s) => { s.housePoints += points; return s; });
       standings[house] = (standings[house] ?? 0) + points;
-      syncHourglasses();
-      db.updateTable('sb_house_points').set((eb: any) => ({ points: eb('points', '+', points) })).where('house', '=', house).execute()
-        .catch((e: unknown) => log.error('house points write failed', e));
+      unsaved.set(house, (unsaved.get(house) ?? 0) + points);
+      savePoints();
       player.notify(player.t(points > 0 ? 'school.points.awarded' : 'school.points.taken', { count: Math.abs(points), house: houseName(player, house), reason }), points > 0 ? 'success' : 'error');
       return { ok: true };
     },
@@ -242,8 +268,9 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
     },
 
     async housePoints() {
-      const rows: { house: string; points: number }[] = await db.selectFrom('sb_house_points').selectAll().execute();
-      return Object.fromEntries(rows.map((r) => [r.house, Number(r.points)]));
+      // The running totals are kept in memory (they drive the hourglasses); let any pending write land first.
+      await written;
+      return { ...standings };
     },
 
     isPrefect(player) {
@@ -344,7 +371,11 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
     const count = (player.metadata.get<number>(YEAR_CLASSES_KEY) ?? 0) + 1;
     player.metadata.set(YEAR_CLASSES_KEY, count);
     const rules = config.progression;
-    if (rules.mode !== 'auto' || count < rules.classesPerYear) return;
+    if (rules.mode !== 'auto') return;
+    if (count < rules.classesPerYear) {
+      player.notify(player.t('school.progress.classCount', { count, total: rules.classesPerYear, year: d.school.year }), 'info');
+      return;
+    }
     const year = d.school.year;
     if (rules.autoExams && year === 5) sitExams(player, 'owl');
     if (year < 7) {
@@ -385,7 +416,7 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
     if (next.now && player.metadata.get(GUIDANCE_KEY) !== false && config.guidance.auto && places.known(next.place)) classes.guide.to(player, next.place, next.label);
   });
 
-  registerCommands(sb, api, config, subjects, classes, cup, places, transcripts, world);
+  registerCommands(sb, api, config, subjects, classes, cup, places, transcripts, world, now);
   log.info(`Hogwarts is open: ${Object.keys(subjects).length} subjects, sorting is ${config.sorting}, school day ${config.day.enabled ? `on (${schoolDay.classesPerCycle} classes a day, ${schoolDay.sections.length} sections)` : 'off'}`);
   return { api, config, allowance, remind: () => classes.remind(), tick };
 }
@@ -433,7 +464,7 @@ function checkSubjects(subjects: Record<string, SubjectDefinition>, sb: SpellBox
   return problems;
 }
 
-function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, config: SchoolConfig, subjects: Record<string, SubjectDefinition>, classes: Classes, cup: HouseCup, places: PlacesApi, transcripts: Transcripts, world?: SchoolWorld): void {
+function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, config: SchoolConfig, subjects: Record<string, SubjectDefinition>, classes: Classes, cup: HouseCup, places: PlacesApi, transcripts: Transcripts, world: SchoolWorld | undefined, now: () => Date): void {
   const say = (source: number, msg: string) => sb.sendChat(source, msg);
   const house = (s: string | undefined) => HOUSES.find((h) => h.toLowerCase() === s?.toLowerCase());
   const report = (source: number, r: Result, okMsg: string) => say(source, r.ok ? okMsg : r.reason);
@@ -476,9 +507,16 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
     if (detention) say(source, tx(source, 'record.detention', { reason: detention.reason }));
     const waiting = classes.learning.waiting(p!);
     if (waiting.length) say(source, tx(source, 'record.toPractise', { spells: waiting.map(([s, id]) => subjects[s]?.lessons.find((l) => l.id === id)?.grantsSpell ?? id).join(', ') }));
-    const rows: { late: number }[] = await sb.database.db.selectFrom('sb_attendance').select('late').where('citizen_id', '=', p!.citizenId).execute();
-    const late = rows.filter((r) => Number(r.late)).length;
-    if (rows.length) say(source, late ? tx(source, 'record.attendedLate', { count: rows.length, late }) : tx(source, 'record.attended', { count: rows.length }));
+    if (config.progression.mode === 'auto') {
+      say(source, tx(source, 'progress.classCount', { count: Math.min(p!.metadata.get<number>(YEAR_CLASSES_KEY) ?? 0, config.progression.classesPerYear), total: config.progression.classesPerYear, year: s.year }));
+    }
+    // Counted by the database rather than fetching every class they ever sat.
+    const [row] = await sb.database.db.selectFrom('sb_attendance')
+      .select((eb: any) => [eb.fn.countAll().as('n'), eb.fn.sum('late').as('late')])
+      .where('citizen_id', '=', p!.citizenId).execute() as { n: number | string; late: number | string | null }[];
+    const count = Number(row?.n ?? 0);
+    const late = Number(row?.late ?? 0);
+    if (count) say(source, late ? tx(source, 'record.attendedLate', { count, late }) : tx(source, 'record.attended', { count }));
   });
 
   sb.commands.register('sort', { help: 'school.help.sort', studentsOnly: true }, (p, args, source) => {
@@ -578,7 +616,7 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
   sb.commands.register('timetable', { help: 'school.help.timetable' }, (p, _a, source) => {
     const d = p!.data;
     const day = school.day();
-    if (day.enabled) say(source, tx(source, 'timetable.now', { time: day.gameTime, what: tx(source, `timetable.kind.${day.kind}`), left: duration(source, Date.parse(day.endsAt) - Date.now()) }));
+    if (day.enabled) say(source, tx(source, 'timetable.now', { time: day.gameTime, what: tx(source, `timetable.kind.${day.kind}`), left: duration(source, Date.parse(day.endsAt) - now().getTime()) }));
     if (d.stage === 'student') {
       const section = classes.sectionOf(p!);
       say(source, tx(source, 'timetable.section', { section: classes.sectionName(p!, section) }));
@@ -602,7 +640,7 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
     }
     const next = classes.nextClass(p!);
     if (!next) return say(source, tx(source, 'route.nothing'));
-    const when = next.now ? tx(source, 'route.onNow') : fromNow(p!, next.start - Date.now());
+    const when = next.now ? tx(source, 'route.onNow') : fromNow(p!, next.start - now().getTime());
     say(source, tx(source, 'route.next', { label: next.label, when, place: room(source, next.place) }));
     const r = school.guide(p!, next.place);
     if (r.ok) say(source, tx(source, 'route.follow'));

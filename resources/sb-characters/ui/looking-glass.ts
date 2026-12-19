@@ -143,8 +143,19 @@ export function lookingGlass(opts: { body: 'male' | 'female'; header: HTMLElemen
   }
   const dice = el('button', { class: 'btn btn-ghost lg-dice', type: 'button', title: t('characters.look.fateTitle') }, glyph('dice'), el('span', {}, t('characters.look.surprise')));
   dice.onclick = () => randomise();
-  toolbar.append(turnBtn('⟲', -6), frameToggle, turnBtn('⟳', 6), dice,
-    el('div', { class: 'hint lg-hint' }, 'Drag to turn · Scroll to look closer · ', el('kbd', {}, 'Q'), ' ', el('kbd', {}, 'E')));
+  // Undo and start over: every pick, a body swap or a roll of the dice can be taken back.
+  const undo = el('button', { class: 'lg-round lg-undo', type: 'button', title: `${t('characters.look.undo')} (Ctrl+Z)`, 'aria-label': t('characters.look.undo'), disabled: '' }, glyph('undo')) as HTMLButtonElement;
+  undo.onclick = () => send('creatorUndo');
+  const restart = el('button', { class: 'lg-round lg-restart', type: 'button', title: t('characters.look.startOver'), 'aria-label': t('characters.look.startOver'), disabled: '' }, glyph('refresh')) as HTMLButtonElement;
+  restart.onclick = () => send('creatorReset');
+  listen('creatorHistory', (h: { undo: number; changed: boolean }) => {
+    undo.disabled = !(h.undo > 0);
+    restart.disabled = !(h.changed || h.undo > 0);
+  });
+  toolbar.append(
+    el('div', { class: 'lg-group' }, turnBtn('⟲', -6), frameToggle, turnBtn('⟳', 6)),
+    el('div', { class: 'lg-group' }, undo, restart, dice),
+    el('div', { class: 'hint lg-hint' }, t('characters.look.dragHint'), ' ', el('kbd', {}, 'Q'), ' ', el('kbd', {}, 'E'), ' · ', el('kbd', {}, 'Ctrl'), '+', el('kbd', {}, 'Z'), ' ', t('characters.look.toUndo')));
 
   /* ---------- painting ---------- */
 
@@ -220,11 +231,13 @@ export function lookingGlass(opts: { body: 'male' | 'female'; header: HTMLElemen
       if (s.followHair) swatches.append(swatch(s.cat, 'hair', t('characters.look.sameAsHair')));
       if (hexOk) {
         for (const c of s.colour === 'eye' ? EYES : HAIR) swatches.append(swatch(s.cat, c));
-        const picker = el('input', { type: 'color', class: 'lg-picker', title: 'Any colour' });
-        picker.oninput = () => choose(s.cat, picker.value);
+        const picker = el('input', { type: 'color', class: 'lg-picker', title: t('characters.look.mixOwn') }) as HTMLInputElement;
+        // Dragging round the colour wheel fires dozens of inputs: send at most one per frame.
+        let hue = 0;
+        picker.oninput = () => { if (!hue) hue = requestAnimationFrame(() => { hue = 0; choose(s.cat, picker.value); }); };
         swatches.append(el('label', { class: 'lg-swatch custom', title: t('characters.look.mixOwn') }, picker, '+'));
       }
-      if (swatches.childElementCount) parts.push(el('div', { class: 'lg-sub' }, 'Or a colour of your own'), swatches);
+      if (swatches.childElementCount) parts.push(el('div', { class: 'lg-sub' }, t('characters.look.orOwnColour')), swatches);
     }
     const sec = el('section', { class: 'lg-section', 'data-cat': s.cat }, ...parts);
     (sec as any).count = count;
@@ -373,7 +386,8 @@ export function lookingGlass(opts: { body: 'male' | 'female'; header: HTMLElemen
     setBody(body) { send('creatorBody', { gender: body }); },
     key(e) {
       if (e.key === 'F7') { toggleTuner(); return true; }
-      if (e.target instanceof HTMLInputElement) return false;
+      if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return false;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { if (!undo.disabled) send('creatorUndo'); return true; }
       const k = e.key.toLowerCase();
       if (k === 'q') { rotate(-12); return true; }
       if (k === 'e') { rotate(12); return true; }

@@ -56,5 +56,11 @@
   "leveling.ui.consulting": "Die Aufzeichnungen werden befragt…",
   "leveling.ui.close": "Schließen",
   "leveling.ui.toClose": "zum Schließen",
-  "leveling.ui.nobody": "Noch niemand auf der Tafel."
+  "leveling.ui.nobody": "Noch niemand auf der Tafel.",
+  "leveling.ui.welcomeBack": "Willkommen zurück · deine Zeit zählt wieder",
+  "leveling.ui.yourPlace": "Dein Platz",
+  "leveling.ui.fameFailed": "Die Aufzeichnungen sind gerade nicht erreichbar. Versuch es gleich noch einmal.",
+  "leveling.ui.justNow": "gerade eben",
+  "leveling.ui.ago": "vor {time}",
+  "leveling.ui.toSwitch": "zum Wechseln der Reiter"
 }

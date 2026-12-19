@@ -42,6 +42,8 @@ export const coreConfigSchema = z.object({
       /** Open connections kept in the pool. 20 comfortably covers a few hundred players. */
       connectionLimit: z.number().int().min(1).max(200).default(20),
     }).prefault({}),
+    /** Warn in the console about any query slower than this (ms). 0 turns the warning off. */
+    slowQueryMs: z.number().int().min(0).default(1000),
   }).prefault({}),
   characters: z.object({
     maxCharacters: z.number().int().min(1).max(10).default(3),

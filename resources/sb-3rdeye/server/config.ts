@@ -14,6 +14,8 @@ export interface EyeConfig {
   defaultDistance: number;
   /** How often the eye looks again while it's open, in ms (16 at the least). */
   traceIntervalMs: number;
+  /** With a still camera the eye only looks again this often, in ms, so nothing is traced twice for nothing. */
+  idleTraceMs: number;
   /** Also trace character bodies. Needed to see players who aren't duelling you. */
   traceCharacters: boolean;
   /** Stop the player walking while the eye is open (casting is always held off). */
@@ -60,6 +62,7 @@ export const DEFAULTS = {
   rayLength: 1500,
   defaultDistance: 300,
   traceIntervalMs: 50,
+  idleTraceMs: 250,
   traceCharacters: true,
   freezeMovement: false,
   zoneGridCm: 25,
@@ -125,6 +128,7 @@ export const eyeSchema: ConfigSchema<EyeConfig> = {
       rayLength: top('rayLength', 100),
       defaultDistance: top('defaultDistance', 10),
       traceIntervalMs: Math.max(16, top('traceIntervalMs', 1)),
+      idleTraceMs: Math.max(16, top('idleTraceMs', 1)),
       traceCharacters: bool(r, d, 'traceCharacters', ['traceCharacters']),
       freezeMovement: bool(r, d, 'freezeMovement', ['freezeMovement']),
       zoneGridCm: top('zoneGridCm', 1),

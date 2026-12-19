@@ -374,3 +374,169 @@ describe('sb-auror: the office and the 3rd eye', () => {
     assert.equal(line!.target, 'Ada Pennyfeather');
   });
 });
+
+describe('sb-auror: records, search and the offline edge cases', () => {
+  it('adds up the whole record, and finds people on file by name or reference', async () => {
+    await start();
+    const a = officer(await adult(1, 'acc-1'), 'auror', 2);
+    const s = await adult(2, 'acc-2');
+    s.money.set('purse', coins(1000), 'test');
+    const first = await auror().charge({ citizenId: s.citizenId, charges: ['hexing'], outcome: 'fine', by: a });
+    assert.ok(first.ok);
+    await auror().charge({ citizenId: s.citizenId, charges: ['disturbance'], outcome: 'caution', by: a });
+    const totals = await w.auror!.store.totals(s.citizenId);
+    assert.deepEqual(totals, { cases: 2, pardoned: 0, azkaban: 0, fined: coins(25), paid: coins(25), owed: 0 });
+
+    const byName = await call(1, 'sb-auror:search', { query: 'penny' });
+    assert.ok(byName.ok);
+    assert.equal(byName.hits.length, 1);
+    assert.equal(byName.hits[0].citizenId, s.citizenId);
+    assert.equal(byName.hits[0].cases, 2);
+    assert.equal(byName.hits[0].online, true);
+    const byRef = await call(1, 'sb-auror:search', { query: first.ok ? first.record.ref.toLowerCase() : '' });
+    assert.equal(byRef.hits[0]?.citizenId, s.citizenId, 'a case reference finds its suspect');
+    const looked = await call(1, 'sb-auror:lookup', { query: first.ok ? first.record.ref : '' });
+    assert.equal(looked.citizenId, s.citizenId);
+    assert.equal((await call(1, 'sb-auror:search', { query: 'nobody-like-this' })).hits.length, 0);
+
+    const rec = await call(1, 'sb-auror:record', { citizenId: s.citizenId });
+    assert.equal(rec.totals.cases, 2);
+    assert.equal(rec.online, true);
+
+    const patrol = officer(await adult(3, 'acc-3'), 'mlep', 0);
+    patrol.setJob('unemployed', 0);
+    assert.equal((await call(3, 'sb-auror:search', { query: 'penny' })).ok, false, 'only officers search the files');
+  });
+
+  it('keeps the wanted list right as warrants come and go', async () => {
+    await start();
+    const senior = officer(await adult(1, 'acc-1'), 'auror', 2);
+    const s = await adult(2, 'acc-2');
+    assert.equal((await auror().wanted()).length, 0);
+    const r = await auror().warrant({ citizenId: s.citizenId, charges: ['theft'], by: senior });
+    assert.ok(r.ok);
+    assert.equal((await auror().wanted()).length, 1);
+    assert.ok((await auror().closeWarrant(r.ok ? r.warrant.ref : '', 'mistake', senior)).ok);
+    assert.equal((await auror().wanted()).length, 0, 'closed warrants drop off at once');
+    assert.ok((await auror().warrant({ citizenId: s.citizenId, charges: ['theft'], by: senior })).ok, 'and a new one can go out');
+    const listed = await auror().wanted();
+    listed[0]!.charges.push('tampered');
+    assert.deepEqual((await auror().wanted())[0]!.charges, ['theft'], 'callers get their own copy');
+  });
+
+  it('splits a fine across purse and vault for someone who is away', async () => {
+    await start();
+    const a = officer(await adult(1, 'acc-1'));
+    const s = await adult(2, 'acc-2');
+    s.money.set('purse', coins(10), 'test');
+    s.money.set('gringotts', coins(10), 'test');
+    const cid = s.citizenId;
+    w.host.leave(2);
+    await flush();
+    const r = await auror().charge({ citizenId: cid, charges: ['hexing'], outcome: 'fine', by: a });
+    assert.ok(r.ok, !r.ok ? r.reason : '');
+    assert.equal(r.record.fine, coins(25));
+    assert.equal(r.record.finePaid, coins(20), 'everything they had, the rest owed');
+    assert.equal((await w.auror!.store.totals(cid)).owed, coins(5));
+    const locked = await auror().charge({ citizenId: cid, charges: ['assault'], outcome: 'azkaban', by: a });
+    assert.equal(locked.ok, false, 'nobody is locked up in their absence');
+  });
+
+  it('lets someone out while they are away, and sorts them out when they come back', async () => {
+    const game = await start();
+    const head = officer(await adult(1, 'acc-owner'), 'auror', 3);
+    const s = await adult(2, 'acc-2');
+    game.at(1, 5000);
+    await w.host.command(1, '/aurorplace azkaban');
+    game.at(1, 9000);
+    await w.host.command(1, '/aurorplace release');
+    game.at(1, 0); game.at(2, 100);
+    await auror().restrain(s, head);
+    assert.ok((await auror().charge({ citizenId: s.citizenId, charges: ['assault'], outcome: 'azkaban', by: head })).ok);
+    const cid = s.citizenId;
+    w.host.leave(2);
+    await flush();
+    assert.ok((await auror().free(cid, head)).ok);
+    assert.equal((await auror().prisoners()).length, 0);
+
+    game.did.length = 0;
+    await w.host.join(2, 'acc-2');
+    await flush();
+    await w.host.command(2, '/play 1');
+    await new Promise((r) => setTimeout(r, 5));
+    const back = w.sb.getPlayer(2)!;
+    assert.equal(auror().custody(back.citizenId), null);
+    assert.ok(game.did.includes('teleport 2 9000'), 'walked out to the release point');
+    assert.equal(auror().hasWand(back), true, 'wand handed back');
+    assert.match(w.host.getPlayer(2)!.pushed('notify').map((n) => n.message).join('\n'), /let out of custody while you were away/);
+    assert.equal(await w.auror!.store.takePending(cid), undefined, 'only once');
+  });
+
+  it('pulls a wandering prisoner back and tells them, without nagging', async () => {
+    const game = await start();
+    const a = officer(await adult(1, 'acc-owner'), 'auror', 1);
+    game.at(1, 2000);
+    await w.host.command(1, '/aurorplace cell cell-1 Cell one');
+    game.at(1, 0);
+    const s = await adult(2, 'acc-2');
+    game.at(2, 100);
+    await auror().restrain(s, a);
+    assert.ok((await auror().charge({ citizenId: s.citizenId, charges: ['disturbance'], outcome: 'cell', by: a })).ok);
+    const told = () => w.host.getPlayer(2)!.pushed('notify').filter((n) => /wards pull you back/.test(n.message)).length;
+    game.at(2, 90_000);
+    game.did.length = 0;
+    await w.auror!.tick();
+    assert.ok(game.did.includes('teleport 2 2000'), 'back in the cell');
+    assert.equal(told(), 1);
+    game.at(2, 90_000);
+    now += 5000;
+    await w.auror!.tick();
+    assert.equal(told(), 1, 'once is enough for a while');
+  });
+});
+
+describe('sb-auror: the head of the force runs personnel from the office', () => {
+  it('promotes, dismisses and recruits, and only for the boss', async () => {
+    await start();
+    const head = officer(await adult(1, 'acc-1'), 'auror', 3);
+    const trainee = officer(await adult(2, 'acc-2'), 'auror', 0);
+    const civvy = await adult(3, 'acc-3');
+    const state = (await call(1, 'sb-auror:office')).state;
+    assert.ok(state.personnel, 'the boss gets the personnel desk');
+    assert.deepEqual(state.personnel.staff.map((x: { citizenId: string }) => x.citizenId), [trainee.citizenId]);
+    assert.ok(state.personnel.grades.every((g: { grade: number }) => g.grade < 3), 'only ranks below their own');
+
+    const sub = (await call(2, 'sb-auror:office')).state;
+    assert.equal(sub.personnel, null, 'nobody else does');
+    assert.equal((await call(2, 'sb-auror:promote', { citizenId: head.citizenId, grade: 0 })).ok, false);
+
+    const up = await call(1, 'sb-auror:promote', { citizenId: trainee.citizenId, grade: 1 });
+    assert.ok(up.ok, up.reason);
+    assert.equal(trainee.data.job.grade, 1);
+    assert.equal(up.state.personnel.staff[0].grade, 1);
+
+    const recruit = async (offered = true) => {
+      const before = w.host.getPlayer(3)!.pushed('ui').length;
+      const offer = await call(1, 'sb-auror:recruit', { citizenId: civvy.citizenId });
+      assert.ok(offer.ok);
+      await flush();
+      const menus = w.host.getPlayer(3)!.pushed('ui');
+      if (!offered) { assert.equal(menus.length, before, 'no offer goes out to someone who does not qualify'); return; }
+      await w.host.callClient(3, 'spellbox:uiResult', { id: menus.at(-1).id, value: 'yes' });
+      await flush();
+    };
+    await recruit(false);
+    assert.notEqual(civvy.data.job.name, 'auror', 'the Office still wants its N.E.W.T.s');
+    assert.match(w.host.getPlayer(1)!.pushed('notify').at(-1)?.message ?? '', /N\.E\.W\.T/, 'and the boss hears why');
+    civvy.updateSchool((x) => ({ ...x, newts: { ...x.newts, defence: 'O', charms: 'O', potions: 'O', transfiguration: 'O' } }));
+    await recruit();
+    assert.equal(civvy.data.job.name, 'auror');
+    assert.match(w.host.getPlayer(1)!.pushed('notify').at(-1)?.message ?? '', /joined the force/);
+    assert.equal(civvy.data.job.grade, 0);
+
+    const out = await call(1, 'sb-auror:dismiss', { citizenId: trainee.citizenId });
+    assert.ok(out.ok, out.reason);
+    assert.notEqual(trainee.data.job.name, 'auror');
+    assert.equal((await call(1, 'sb-auror:dismiss', { citizenId: head.citizenId })).ok, false, 'not themselves');
+  });
+});

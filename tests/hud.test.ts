@@ -7,15 +7,15 @@ import { FakeGame } from './fake-client.js';
 
 async function hudClient() {
   const game = new FakeGame();
-  const me = { hp: 150, sprinting: false, kneeling: false };
+  const me = { hp: 150, sprinting: false, kneeling: false, reads: 0, map: 'hogwarts', mapReads: 0 };
   const sprint: boolean[] = [];
   Object.assign(game.extra, {
     LocalPlayer: {
-      stateInfo: { getHealth: () => me.hp, getMaxHealth: () => 200, isNearDeathKneeling: () => me.kneeling },
+      stateInfo: { getHealth: () => { me.reads++; return me.hp; }, getMaxHealth: () => 200, isNearDeathKneeling: () => me.kneeling },
       isSprinting: () => me.sprinting,
       setSprintEnabled: (on: boolean) => { sprint.push(on); },
     },
-    Minimap: { state: () => ({ map: 'hogwarts', floor: 2, texture: null }) },
+    Minimap: { state: () => { me.mapReads++; return { map: me.map, floor: 2, texture: null }; } },
   });
   await game.start('sb-core');
   await game.start('sb-ui');
@@ -25,7 +25,11 @@ async function hudClient() {
   });
   await game.advance(300);
   const got = (event: string) => game.view('sb-ui').received.filter((r) => r.event === event).map((r) => r.payload);
-  return { game, me, sprint, got };
+  const card = {
+    citizenId: 'C1', charinfo: { firstName: 'Ada', lastName: 'Pennyfeather' }, stage: 'student',
+    school: { house: 'Gryffindor', year: 3 }, money: { purse: 600, gringotts: 0 }, job: { label: 'Student', gradeLabel: 'Student', onDuty: false },
+  };
+  return { game, me, sprint, got, card };
 }
 
 test('HUD: health and where you are come from the game', async () => {
@@ -118,4 +122,76 @@ test('HUD: steps aside while another resource has a screen open, and comes back 
   focus.release(id);
   await game.advance(400);
   assert.deepEqual(got('covered').at(-1), { on: false });
+});
+
+test('HUD: reads the game less often while nothing is happening, and quickly again once something does', async () => {
+  const { game, me } = await hudClient();
+  await game.advance(3000); // breath full, health steady: calm
+  me.reads = 0;
+  await game.advance(2000);
+  const calm = me.reads;
+  assert.ok(calm >= 8 && calm <= 11, `about five reads a second when calm (${calm})`);
+  me.sprinting = true;
+  me.reads = 0;
+  await game.advance(2000);
+  assert.ok(me.reads >= 18, `about ten a second while sprinting (${me.reads})`);
+});
+
+test('HUD: breath follows real time, however often the game is read', async () => {
+  const { game, me, got } = await hudClient();
+  me.sprinting = true;
+  await game.advance(5000);
+  const s = got('vitals').at(-1).stamina;
+  // 12 a second for about five seconds, out of 100 (the first read after the start may only see part of it).
+  assert.ok(s >= 0.38 && s <= 0.44, `about 0.4 left after five seconds of sprinting (${s})`);
+});
+
+test('HUD: player data that changes nothing on the card sends nothing', async () => {
+  const { game, got, card } = await hudClient();
+  const before = got('hud').length;
+  game.push('data', { ...card, inventory: [{ name: 'quill', amount: 1 }] });
+  game.push('data', { ...card, metadata: { hunger: 50 } });
+  await game.advance(200);
+  assert.equal(got('hud').length, before, 'the satchel or a stat changing leaves the card alone');
+  game.push('data', { ...card, money: { purse: 650, gringotts: 0 } });
+  await game.advance(200);
+  assert.equal(got('hud').length, before + 1);
+  assert.equal(got('hud').at(-1).purse, 650);
+});
+
+test('HUD: where you are is sent once per move, from the event or the poll', async () => {
+  const { game, me, got } = await hudClient();
+  const before = got('where').length;
+  await game.advance(3000);
+  assert.equal(got('where').length, before, 'standing still sends nothing');
+  assert.ok(me.mapReads <= 5, `the minimap is asked about once a second (${me.mapReads})`);
+  me.map = 'hogsmeade';
+  (game as any).fire('minimapChanged', null, { map: 'hogsmeade', floor: 2 }); // the game's own event
+  await game.advance(2500);
+  const moves = got('where').slice(before);
+  assert.deepEqual(moves, [{ map: 'hogsmeade', floor: 2 }], 'the event and the next poll agree: one message');
+});
+
+test('HUD: a rebuilt page gets its meters, settings and tracker back', async () => {
+  const { game, got } = await hudClient();
+  game.push('sb-ui:hud', { config: DEFAULTS, session: 3 });
+  game.push('hud:track', { key: 'sb-school:day', title: 'Potions', endsInMs: 600_000 });
+  await game.advance(1500);
+  const old = game.view('sb-ui');
+  // A page that keeps getting keys while closed is thrown away and built again.
+  for (let i = 0; i < 3; i++) game.page(old, 'sb:input', { t: 'a key' });
+  await game.advance(500);
+  const fresh = game.view('sb-ui');
+  assert.notEqual(fresh, old, 'a new page');
+  const events = fresh.received.map((r) => r.event);
+  for (const e of ['hudConfig', 'hud', 'vitals', 'where', 'track']) assert.ok(events.includes(e), `${e} sent again (${events.join(', ')})`);
+  assert.equal(got('track').at(-1).title, 'Potions');
+});
+
+test('HUD config: fadeWhenIdle has a default and a range', () => {
+  assert.equal(DEFAULTS.fadeWhenIdle, 12);
+  const old = hudSchema.safeParse({ health: { show: true, numbers: true, lowAt: 25 } });
+  assert.equal(old.success && old.data.fadeWhenIdle, 12, 'a config written before the setting existed gets the default');
+  assert.equal(hudSchema.safeParse({ fadeWhenIdle: 0 }).success, true, '0 turns it off');
+  assert.equal(hudSchema.safeParse({ fadeWhenIdle: -1 }).success, false);
 });

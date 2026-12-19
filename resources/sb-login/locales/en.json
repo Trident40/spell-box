@@ -1,6 +1,7 @@
 {
   "login.opening": "Opening the gates…",
   "login.showPassword": "Show password",
+  "login.hidePassword": "Hide password",
   "login.capsLock": "Caps Lock is on",
   "login.strength.1": "Flimsy",
   "login.strength.2": "Sturdy",
@@ -9,6 +10,7 @@
   "login.back": "Back",
   "login.backToPin": "Back to PIN",
   "login.didNotWork": "That did not work.",
+  "login.retryIn": "Try again in {time}",
   "login.step1": "Step I of II",
   "login.step2": "Step II of II",
   "login.field.accountName": "Account name",
@@ -43,6 +45,7 @@
   "login.credentials.badName": "Account names are 3 to 20 letters, numbers, dots, dashes or underscores.",
   "login.credentials.shortPassword": "Passwords need at least {count} characters.",
   "login.credentials.mismatch": "Those passwords don't match.",
+  "login.credentials.matches": "The passwords match",
 
   "login.pin.title": "Your PIN",
   "login.pin.newTitle": "A new PIN",

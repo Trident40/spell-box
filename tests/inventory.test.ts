@@ -3,6 +3,7 @@ import { afterEach, describe, it } from 'node:test';
 import type { InventoryGame } from '../resources/sb-inventory/server/register.js';
 import type { ClothSlot, Spot, Worn } from '../resources/sb-inventory/server/game.js';
 import { boot, flush, playable, type World } from './harness.js';
+import { applyDelta, learnIcons } from '../resources/sb-inventory/server/delta.js';
 
 let w: World;
 afterEach(async () => { await w?.stop(); });
@@ -346,5 +347,197 @@ describe('satchel: stashes', () => {
     const c = w.host.players.get(1)!;
     await inv.openStash(w.sb.getPlayer(1)!, 'vault');
     assert.equal(c.pushed('inventory').at(-1).side.label, 'Gringotts Vault');
+  });
+});
+
+describe('satchel: changes only', () => {
+  const settle = () => new Promise((r) => setTimeout(r, 120));
+
+  it('answers a screen that asks for changes with only what changed, which adds up to the whole view', async () => {
+    const game = new FakeGame();
+    await start(game);
+    await join(game, 1, 'acc-1', at(0), { back: 'Back_001', outfit: 'Outfit_002_Basic' });
+    const p = w.sb.getPlayer(1)!;
+    p.items.add('butterbeer', 6);
+    p.items.add('cloak_school', 1);
+    const first = await call(1, 'sb-inventory:open', { diff: true });
+    assert.equal(typeof first.rev, 'number');
+    const icons = new Map<string, string[]>();
+    learnIcons(first, icons);
+
+    const r = await call(1, 'sb-inventory:move', { from: { in: 'satchel', slot: 1 }, to: { in: 'satchel', slot: 9 }, count: 2 });
+    assert.equal(r.ok, true, r.reason);
+    assert.equal(r.view, undefined, 'no whole view');
+    assert.deepEqual(r.delta.items.set.map((i: any) => [i.slot, i.count]), [[1, 4], [9, 2]]);
+    assert.equal(r.delta.equipment, undefined, 'nothing worn changed, so nothing worn is sent');
+    assert.equal(r.delta.items.set[0].icons, undefined, 'pictures the screen already has are left off');
+    const merged = applyDelta(first, r.delta, icons)!;
+
+    const wear = await call(1, 'sb-inventory:move', { from: { in: 'satchel', slot: 2 }, to: { in: 'gear', slot: 'back' } });
+    assert.equal(wear.ok, true, wear.reason);
+    assert.deepEqual(Object.keys(wear.delta.equipment), ['back']);
+    const after = applyDelta(merged, wear.delta, icons)!;
+
+    const fresh = await call(1, 'sb-inventory:open', { diff: true });
+    const strip = (v: any) => ({ ...v, rev: 0 });
+    assert.deepEqual(strip(after), strip(fresh), 'the merged changes equal a fresh whole view');
+    assert.equal(applyDelta(first, wear.delta, icons), null, 'a change that does not follow on is refused, so the screen asks again');
+  });
+
+  it('keeps whole views for anyone that did not ask for changes', async () => {
+    const game = new FakeGame();
+    await start(game);
+    await join(game, 1, 'acc-1');
+    w.sb.getPlayer(1)!.items.add('quill', 1);
+    const r = await call(1, 'sb-inventory:move', { from: { in: 'satchel', slot: 1 }, to: { in: 'satchel', slot: 3 } });
+    assert.equal(r.view.satchel.items[0].slot, 3);
+    assert.equal(r.delta, undefined);
+  });
+
+  it('shows someone looking into the same chest what another person just put in, and a gift as it arrives', async () => {
+    const game = new FakeGame();
+    await start(game);
+    await join(game, 1, 'acc-owner', at(0));
+    const cb = await join(game, 2, 'acc-2', at(50));
+    await w.host.command(1, '/stash add pantry 10 shared Pantry');
+    const a = w.sb.getPlayer(1)!;
+    a.items.add('butterbeer', 2);
+    a.items.add('quill', 1);
+    await call(1, 'sb-inventory:open', { diff: true });
+    await call(2, 'sb-inventory:open', { diff: true });
+    await call(1, 'sb-inventory:side', 'stash:pantry');
+    await call(2, 'sb-inventory:side', 'stash:pantry');
+    const before = cb.pushed('inventory:delta').length;
+    await call(1, 'sb-inventory:quick', { from: { in: 'satchel', slot: 1 }, side: 'stash:pantry' });
+    await settle();
+    const seen = cb.pushed('inventory:delta').slice(before);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].sideItems.set[0].name, 'butterbeer');
+
+    const sessionOf2 = w.sb.accounts.get(2)?.sessionId ?? 2;
+    const gave = await call(1, 'sb-inventory:give', { slot: 2, count: 1, to: sessionOf2 });
+    assert.equal(gave.ok, true, gave.reason);
+    await settle();
+    const gift = cb.pushed('inventory:delta').at(-1);
+    assert.equal(gift.items.set[0].name, 'quill');
+
+    await call(2, 'sb-inventory:close');
+    const quiet = cb.pushed('inventory:delta').length;
+    await call(1, 'sb-inventory:quick', { from: { in: 'side', slot: 1 }, side: 'stash:pantry' });
+    await settle();
+    assert.equal(cb.pushed('inventory:delta').length, quiet, 'nothing is pushed once the screen is closed');
+  });
+});
+
+describe('satchel: tidying up', () => {
+  it('joins stacks and puts the satchel in order, leaving the hotbar alone', async () => {
+    const game = new FakeGame();
+    await start(game);
+    await join(game, 1, 'acc-1');
+    const p = w.sb.getPlayer(1)!;
+    p.items.put({ name: 'quill', count: 1 }, 2);
+    p.items.put({ name: 'parchment', count: 3 }, 30);
+    p.items.put({ name: 'butterbeer', count: 2 }, 12);
+    p.items.put({ name: 'parchment', count: 4 }, 8);
+    p.items.put({ name: 'butterbeer', count: 1 }, 20);
+    const before = p.items.list().reduce((n, s) => n + s.count, 0);
+    const r = await call(1, 'sb-inventory:sort', { where: 'satchel' });
+    assert.equal(r.ok, true, r.reason);
+    assert.equal(p.items.at(2)!.name, 'quill', 'the hotbar stays as it was');
+    const rest = p.items.list().filter((s) => s.slot > 5);
+    assert.deepEqual(rest.map((s) => [s.slot, s.name, s.count]), [[6, 'butterbeer', 3], [7, 'parchment', 7]]);
+    assert.equal(p.items.list().reduce((n, s) => n + s.count, 0), before, 'nothing gained or lost');
+  });
+
+  it('takes everything from the ground it can carry, and part of a stack when the whole is too heavy', async () => {
+    const game = new FakeGame();
+    await start(game, { maxWeight: 2000 });
+    await join(game, 1, 'acc-1', at(0));
+    const p = w.sb.getPlayer(1)!;
+    const each = w.sb.items.get('butterbeer')!.weight;
+    p.items.add('butterbeer', 10);
+    p.items.add('quill', 2);
+    await call(1, 'sb-inventory:drop', { from: { in: 'satchel', slot: 1 } });
+    const dropped = await call(1, 'sb-inventory:drop', { from: { in: 'satchel', slot: 2 } });
+    assert.equal(dropped.view.side.items.length, 2);
+    const r = await call(1, 'sb-inventory:takeAll', { side: dropped.view.side.key });
+    const carried = p.items.count('butterbeer');
+    assert.equal(p.items.count('quill'), 2, 'the light things all come');
+    assert.ok(carried >= 1 && carried < 10, `as many butterbeers as fit (${carried})`);
+    assert.ok(carried * each + p.items.count('quill') * w.sb.items.get('quill')!.weight <= 2000);
+    assert.equal(r.ok, false, 'says some was left');
+    assert.equal(r.moved, 2);
+    assert.equal(r.view.side.items[0].count, 10 - carried, 'the rest stays on the ground');
+  });
+
+  it('stows what a trunk already holds a stack of, but not what is on the hotbar', async () => {
+    const game = new FakeGame();
+    await start(game);
+    await join(game, 1, 'acc-owner', at(0));
+    await w.host.command(1, '/stash add trunk 10 personal Trunk');
+    const p = w.sb.getPlayer(1)!;
+    p.items.put({ name: 'parchment', count: 2 }, 7);
+    await call(1, 'sb-inventory:quick', { from: { in: 'satchel', slot: 7 }, side: 'stash:trunk' });
+    p.items.put({ name: 'parchment', count: 5 }, 9);
+    p.items.put({ name: 'parchment', count: 1 }, 1);
+    p.items.put({ name: 'quill', count: 1 }, 10);
+    const r = await call(1, 'sb-inventory:stow', { side: 'stash:trunk' });
+    assert.equal(r.ok, true, r.reason);
+    assert.equal(r.view.side.items[0].count, 7);
+    assert.equal(p.items.at(1)!.count, 1, 'the hotbar keeps its parchment');
+    assert.equal(p.items.at(10)!.name, 'quill', 'nothing new goes in');
+    const none = await call(1, 'sb-inventory:stow', { side: 'stash:trunk' });
+    assert.equal(none.ok, false);
+  });
+});
+
+describe('satchel: saving trunks', () => {
+  it('gathers a burst of changes into few writes and still saves the last state', async () => {
+    const game = new FakeGame();
+    await start(game);
+    await join(game, 1, 'acc-owner', at(0));
+    await w.host.command(1, '/stash add chest 20 shared Chest');
+    const p = w.sb.getPlayer(1)!;
+    p.items.add('parchment', 12);
+    const db = w.sb.database.db as any;
+    let writes = 0;
+    const update = db.updateTable.bind(db);
+    db.updateTable = (t: string) => { if (t === 'sb_stash_items') writes++; return update(t); };
+    await call(1, 'sb-inventory:move', { from: { in: 'satchel', slot: 1 }, to: { in: 'side', slot: 1 }, count: 1, side: 'stash:chest' });
+    for (let i = 0; i < 6; i++) await call(1, 'sb-inventory:move', { from: { in: 'satchel', slot: 1 }, to: { in: 'side', slot: 1 }, count: 1, side: 'stash:chest' });
+    db.updateTable = update;
+    await (w.exports['sb-inventory']!.inventory as any).flush();
+    assert.ok(writes <= 2, `${writes} writes for 6 quick changes after the first`);
+    const row = await db.selectFrom('sb_stash_items').selectAll().where('stash_id', '=', 'chest').executeTakeFirst();
+    assert.equal(JSON.parse(row.items)[0].count, 7);
+  });
+
+  it('lets go of a personal trunk once its owner has left, and loads it again next time', async () => {
+    const game = new FakeGame();
+    await start(game);
+    await join(game, 1, 'acc-owner', at(0));
+    await w.host.command(1, '/stash add trunk 10 personal Trunk');
+    const p = w.sb.getPlayer(1)!;
+    const cid = p.citizenId;
+    p.items.add('quill', 3);
+    await call(1, 'sb-inventory:quick', { from: { in: 'satchel', slot: 1 }, side: 'stash:trunk' });
+    w.host.leave(1);
+    await flush();
+    await new Promise((r) => setTimeout(r, 50));
+    const row = await (w.sb.database.db as any).selectFrom('sb_stash_items').selectAll().where('stash_id', '=', 'trunk').where('owner', '=', cid).executeTakeFirst();
+    assert.equal(JSON.parse(row.items)[0].count, 3);
+  });
+});
+
+describe('satchel: the give command', () => {
+  it('turns down a count that is not a whole number', async () => {
+    const game = new FakeGame();
+    await start(game);
+    const c = await join(game, 1, 'acc-1', at(0));
+    await join(game, 2, 'acc-2', at(10));
+    w.sb.getPlayer(1)!.items.add('quill', 2);
+    await w.host.command(1, '/give 2 1 abc');
+    assert.match(c.chat.at(-1)!, /\/give <id> <slot> \[count\]/);
+    assert.equal(w.sb.getPlayer(1)!.items.count('quill'), 2);
   });
 });

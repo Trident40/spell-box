@@ -1,6 +1,6 @@
 {
   "name": "sb-billboards",
-  "version": "0.2.34",
+  "version": "0.2.35",
   "private": true,
   "description": "Spell-Box billboards: staff put up signs, posters, notices and live boards anywhere in the world, placed with a ghost outline.",
   "license": "MIT",

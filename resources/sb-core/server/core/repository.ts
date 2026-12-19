@@ -1,8 +1,38 @@
 import type { CharacterSummary, CharInfo, PlayerData } from '@spellbox/sdk';
 import { sanitizeLook } from './appearance.js';
-import type { CharactersTable, DB, Dialect } from '../kernel/db.js';
+import type { CharactersTable, DB, Dialect, MoneyLogTable } from '../kernel/db.js';
+import { Batcher } from '../kernel/batch.js';
 
 const now = () => new Date().toISOString();
+
+/** The parts of a character row that change while it is played, as they are stored. */
+export interface CharacterColumns {
+  charinfo: string;
+  stage: string;
+  school: string;
+  job: string;
+  gang: string;
+  money: string;
+  items: string;
+  metadata: string;
+  appearance: string | null;
+}
+export const COLUMN_NAMES = ['charinfo', 'stage', 'school', 'job', 'gang', 'money', 'items', 'metadata', 'appearance'] as const;
+
+/** The stored columns of a row, as a starting point for working out what changed since. */
+export function rowColumns(row: CharactersTable): CharacterColumns {
+  return {
+    charinfo: row.charinfo, stage: row.stage, school: row.school, job: row.job, gang: row.gang,
+    money: row.money, items: row.items, metadata: row.metadata, appearance: row.appearance ?? null,
+  };
+}
+
+interface PendingSave { citizenId: string; columns: Partial<CharacterColumns> }
+
+/** Saves going out together share a transaction: one commit for the lot instead of one each. */
+const SAVE_CHUNK = 50;
+/** Money log rows per insert. */
+const LOG_CHUNK = 250;
 
 export function rowToData(row: CharactersTable, source: number): PlayerData {
   return {
@@ -22,7 +52,23 @@ export function rowToData(row: CharactersTable, source: number): PlayerData {
 }
 
 export class CharacterRepository {
-  constructor(private readonly db: DB, private readonly dialect: Dialect) {}
+  private readonly saves: Batcher<PendingSave>;
+  private readonly moneyLog: Batcher<Omit<MoneyLogTable, 'id'>>;
+
+  constructor(private readonly db: DB, private readonly dialect: Dialect) {
+    this.saves = new Batcher((list) => this.writeSaves(list), { max: SAVE_CHUNK, parallel: 3 });
+    this.moneyLog = new Batcher((rows) => this.writeMoneyLog(rows), { max: LOG_CHUNK, parallel: 1 });
+  }
+
+  /** What the save and money log queues have done so far (for the console). */
+  stats() {
+    return { saves: { ...this.saves.stats, pending: this.saves.pending }, moneyLog: { ...this.moneyLog.stats, pending: this.moneyLog.pending } };
+  }
+
+  /** Waits for every queued save and money log row to be written. */
+  async flush(): Promise<void> {
+    await Promise.all([this.saves.flush(), this.moneyLog.flush()]);
+  }
 
   /** One upsert, so two joins racing each other can't trip over the primary key. */
   async touchAccount(accountId: string, nickname: string): Promise<void> {
@@ -56,8 +102,36 @@ export class CharacterRepository {
     await this.db.insertInto('sb_characters').values({ ...this.columns(data), citizen_id: data.citizenId, account_id: data.accountId, slot, created_at: t, updated_at: t, deleted_at: null }).execute();
   }
 
+  /** Writes a whole character now, on its own. */
   async save(data: PlayerData): Promise<void> {
     await this.db.updateTable('sb_characters').set({ ...this.columns(data), updated_at: now() }).where('citizen_id', '=', data.citizenId).execute();
+  }
+
+  /**
+   * Writes the given columns of a character. Saves queued in the same moment are written together
+   * in one transaction; the promise settles when this one is in.
+   */
+  saveColumns(citizenId: string, columns: Partial<CharacterColumns>): Promise<void> {
+    return this.saves.add({ citizenId, columns });
+  }
+
+  private async writeSaves(list: PendingSave[]): Promise<(Error | undefined)[]> {
+    const t = now();
+    const one = (db: DB, s: PendingSave) => db.updateTable('sb_characters').set({ ...s.columns, updated_at: t }).where('citizen_id', '=', s.citizenId).execute();
+    if (list.length === 1) { await one(this.db, list[0]!); return [undefined]; }
+    // Same order every time, so two transactions can never wait on each other's rows.
+    const order = list.map((s, i) => ({ s, i })).sort((a, b) => (a.s.citizenId < b.s.citizenId ? -1 : 1));
+    try {
+      await this.db.transaction().execute(async (trx) => { for (const { s } of order) await one(trx, s); });
+      return list.map(() => undefined);
+    } catch {
+      // One bad row shouldn't sink everyone else's save: try them one at a time.
+      const out: (Error | undefined)[] = [];
+      for (const s of list) {
+        try { await one(this.db, s); out.push(undefined); } catch (e) { out.push(e instanceof Error ? e : new Error(String(e))); }
+      }
+      return out;
+    }
   }
 
   async softDelete(accountId: string, citizenId: string): Promise<boolean> {
@@ -66,11 +140,27 @@ export class CharacterRepository {
     return Number(r.numUpdatedRows) > 0;
   }
 
-  logMoney(citizenId: string, account: string, delta: number, balance: number, reason: string): Promise<unknown> {
-    return this.db.insertInto('sb_money_log').values({ citizen_id: citizenId, account, delta, balance, reason: reason.slice(0, 255), created_at: now() }).execute();
+  /** Queues a money log row. Rows from the same moment go out as one insert. */
+  logMoney(citizenId: string, account: string, delta: number, balance: number, reason: string): Promise<void> {
+    return this.moneyLog.add({ citizen_id: citizenId, account, delta, balance, reason: String(reason ?? '').slice(0, 255), created_at: now() });
+  }
+
+  private async writeMoneyLog(rows: Omit<MoneyLogTable, 'id'>[]): Promise<(Error | undefined)[]> {
+    try {
+      await this.db.insertInto('sb_money_log').values(rows).execute();
+      return rows.map(() => undefined);
+    } catch {
+      const out: (Error | undefined)[] = [];
+      for (const r of rows) {
+        try { await this.db.insertInto('sb_money_log').values(r).execute(); out.push(undefined); } catch (e) { out.push(e instanceof Error ? e : new Error(String(e))); }
+      }
+      return out;
+    }
   }
 
   async moneyHistory(citizenId: string, limit: number): Promise<{ account: string; delta: number; balance: number; reason: string; at: string }[]> {
+    // Anything still queued belongs in the answer.
+    await this.moneyLog.flush();
     const rows = await this.db.selectFrom('sb_money_log').selectAll().where('citizen_id', '=', citizenId)
       .orderBy('id', 'desc').limit(limit).execute();
     return rows.map((r) => ({ account: r.account, delta: Number(r.delta), balance: Number(r.balance), reason: r.reason, at: r.created_at }));
@@ -105,7 +195,8 @@ export class CharacterRepository {
     return null;
   }
 
-  private columns(d: PlayerData) {
+  /** A character as it is stored. */
+  columns(d: PlayerData): CharacterColumns {
     return {
       charinfo: JSON.stringify(d.charinfo),
       stage: d.stage,

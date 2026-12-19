@@ -113,7 +113,7 @@ if (typeof Events !== 'undefined') {
   });
 }
 
-const ALLOWED = new Set(['office', 'charge', 'warrant', 'closeWarrant', 'record', 'lookup', 'free', 'pardon', 'backup']);
+const ALLOWED = new Set(['office', 'charge', 'warrant', 'closeWarrant', 'record', 'lookup', 'search', 'free', 'pardon', 'backup', 'promote', 'dismiss', 'recruit']);
 view.on('call', async (p: { id?: number; name?: string; input?: unknown }) => {
   if (typeof p?.id !== 'number' || !ALLOWED.has(String(p.name))) return;
   let result: unknown;

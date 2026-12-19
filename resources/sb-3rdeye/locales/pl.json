@@ -68,5 +68,15 @@
   "eye.client.gone": "Już tego tam nie ma.",
   "eye.client.failed": "Nie udało się. Spróbuj ponownie.",
   "eye.ui.hintMenu": "<b>Kliknij</b> lub <b>1–{n}</b> &nbsp;·&nbsp; <b>Esc</b>, aby zamknąć",
-  "eye.ui.hintPick": "<b>Kliknij</b>, aby wybrać"
+  "eye.ui.hintPick": "<b>Kliknij</b>, aby wybrać",
+  "eye.kind.player": "Czarownica lub czarodziej",
+  "eye.kind.npc": "Miejscowy",
+  "eye.kind.beast": "Magiczne stworzenie",
+  "eye.kind.worldObject": "Przedmiot",
+  "eye.kind.character": "Postać",
+  "eye.kind.levelObject": "Coś tutaj",
+  "eye.kind.place": "To miejsce",
+  "eye.ui.drawNearer": "Podejdź bliżej",
+  "eye.ui.closer": "Jeszcze około {m} m",
+  "eye.ui.hintKeys": "Działają też <b>↑ ↓</b> i <b>Enter</b>"
 }

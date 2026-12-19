@@ -56,5 +56,11 @@
   "leveling.ui.consulting": "Przeglądamy archiwa…",
   "leveling.ui.close": "Zamknij",
   "leveling.ui.toClose": "aby zamknąć",
-  "leveling.ui.nobody": "Nikogo jeszcze nie ma na tablicy."
+  "leveling.ui.nobody": "Nikogo jeszcze nie ma na tablicy.",
+  "leveling.ui.welcomeBack": "Witaj z powrotem · twój czas znów się liczy",
+  "leveling.ui.yourPlace": "Twoje miejsce",
+  "leveling.ui.fameFailed": "Kronik nie da się teraz przejrzeć. Spróbuj ponownie za chwilę.",
+  "leveling.ui.justNow": "przed chwilą",
+  "leveling.ui.ago": "{time} temu",
+  "leveling.ui.toSwitch": "aby przełączać karty"
 }

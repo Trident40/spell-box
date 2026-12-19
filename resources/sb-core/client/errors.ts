@@ -34,6 +34,8 @@ export interface ErrorCenterDeps {
   clipboard(text: string): boolean;
   keyLabel(): string;
   random?: () => number;
+  /** The log closed by itself (the server switched errors off while it was open): give input back. */
+  closed?(): void;
 }
 
 const MAX_LOG = 50;
@@ -67,12 +69,24 @@ export function createErrorCenter(deps: ErrorCenterDeps) {
   });
   const redraw = () => deps.draw(state());
 
-  const sweep = () => {
+  // One timer for the next box due to fade, not one per report: an error thrown every frame
+  // would otherwise leave thousands of timers queued behind it.
+  let sweepAt = Infinity;
+  const plan = () => {
+    let next = Infinity;
+    for (const at of toasts.values()) if (at < next) next = at;
+    if (next === Infinity || next >= sweepAt) return;
+    sweepAt = next;
+    deps.later(sweep, Math.max(0, next - deps.now()) + 50);
+  };
+  function sweep() {
+    sweepAt = Infinity;
     const now = deps.now();
     let changed = false;
     for (const [k, at] of toasts) if (at <= now) { toasts.delete(k); changed = true; }
+    plan();
     if (changed) redraw();
-  };
+  }
 
   const toast = (key: string) => {
     if (!show() || open) return;
@@ -81,7 +95,7 @@ export function createErrorCenter(deps: ErrorCenterDeps) {
     const seconds = fade();
     toasts.set(key, seconds > 0 ? deps.now() + seconds * 1000 : Infinity);
     while (toasts.size > max()) toasts.delete(toasts.keys().next().value!);
-    if (seconds > 0) deps.later(sweep, seconds * 1000 + 50);
+    plan();
   };
 
   const add = (e: ErrorEntry): ErrorEntry => {
@@ -98,7 +112,11 @@ export function createErrorCenter(deps: ErrorCenterDeps) {
   const forward = (e: ErrorEntry) => {
     const now = deps.now();
     let s = sent.get(e.key);
-    if (!s) sent.set(e.key, (s = { at: 0, unsent: 0, waiting: false }));
+    if (!s) {
+      // Errors with ever-changing text (an id in the message) each get an entry; old quiet ones go.
+      if (sent.size >= 200) for (const [k, v] of sent) if (!v.waiting && v.unsent === 0 && now - v.at >= RESEND_MS) sent.delete(k);
+      sent.set(e.key, (s = { at: 0, unsent: 0, waiting: false }));
+    }
     s.unsent++;
     const go = () => {
       const t = deps.now();
@@ -156,8 +174,11 @@ export function createErrorCenter(deps: ErrorCenterDeps) {
       setup = s;
       // Errors from before we knew (loading in) get their boxes now, if they're recent.
       if (first && s.show) for (const e of log.slice(0, max()).reverse()) if (deps.now() - e.last < 20_000) toast(e.key);
-      if (!s.show) { toasts.clear(); if (open) open = false; }
+      let closedNow = false;
+      if (!s.show) { toasts.clear(); if (open) { open = false; closedNow = true; } }
       redraw();
+      // The log was open and holding the mouse: it can't be seen any more, so it must let go.
+      if (closedNow) deps.closed?.();
     },
 
     /** Returns false when the log can't open for this player (switched off, or staff only). */

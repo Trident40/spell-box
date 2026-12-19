@@ -309,10 +309,17 @@ describe('the school day on the HUD', () => {
     const c = await playable(w);
     const line = c.pushed('hud:track').at(-1);
     assert.equal(line.key, 'sb-school:day');
-    assert.equal(line.icon, 'book', 'a class is on');
+    assert.equal(line.icon, 'pin', 'a class is on, and they are not there yet');
+    assert.match(line.detail, /^Head to /);
     assert.ok(line.endsInMs > 0 && line.endsInMs <= 15 * MIN);
     const clock = c.pushed('hud:clock').at(-1);
     assert.equal(clock.minute, 8 * 60, 'the clock they see is the school day\'s');
+
+    s.world.positions.set(1, spotOf(getSchool()!.nextClass(w.sb.getPlayer(1)!)!.place));
+    s.at(T0 + 1 * MIN);
+    const seated = c.pushed('hud:track').at(-1);
+    assert.equal(seated.icon, 'book', 'seated: the card shows the lesson');
+    assert.match(seated.detail, /^In your seat · /);
 
     s.at(T0 + 75 * MIN);
     const lunch = c.pushed('hud:track').at(-1);
@@ -328,5 +335,96 @@ describe('the school day on the HUD', () => {
     p.setStage('graduate');
     await flush();
     assert.deepEqual(c.pushed('hud:track').at(-1), { key: 'sb-school:day', off: true });
+  });
+});
+
+describe('what comes next', () => {
+  it('tells a student between lessons what is next, in castle time', async () => {
+    const s = await school();
+    const c = await playable(w);
+    s.at(T0 + 180 * MIN); // free time after the last lesson
+    const line = c.pushed('hud:track').at(-1);
+    assert.equal(line.title, 'Free time');
+    assert.match(line.detail, /^Next: .+ at \d\d:\d\d$/, 'their next class, at the time the castle clock will show');
+  });
+
+  it('marks the slot that is on now in /timetable', async () => {
+    await school();
+    const c = await playable(w);
+    await w.host.command(1, '/timetable');
+    const lines = c.chat.filter((l) => /^(» )?\d\d:\d\d /.test(l));
+    assert.equal(lines.length, 6);
+    assert.match(lines[0]!, /^» 08:00 /);
+    assert.ok(lines.slice(1).every((l) => !l.startsWith('»')));
+  });
+
+  it('counts classes towards the end of the year', async () => {
+    const s = await school({ school: { learning: { practice: false } } });
+    const c = await playable(w);
+    const p = w.sb.getPlayer(1)!;
+    s.world.positions.set(1, spotOf(getSchool()!.nextClass(p)!.place));
+    for (let m = 1; m <= 15; m++) s.at(T0 + m * MIN);
+    await flush();
+    assert.ok(c.pushed('notify').some((n) => n.message === '1 of 4 classes done in year 1.'));
+    await w.host.command(1, '/school');
+    assert.ok(c.chat.includes('1 of 4 classes done in year 1.'), '/school shows it too');
+    assert.ok(c.chat.includes('Classes attended: 1'));
+  });
+
+  it('lets night class students walk back to bed before they count as out of it', async () => {
+    const s = await school({ school: { curfew: { graceMinutes: 5, autoPoints: 10 } } });
+    const c = await playable(w);
+    const p = w.sb.getPlayer(1)!;
+    const day = createDay(schoolConfigSchema.parse(defaultSchool).day, subjectsSchema.parse(defaultSubjects) as any);
+    const night = day.nightPlan(day.at(T0 + 210 * MIN).cycle)!;
+    p.updateSchool((x) => { x.year = night.year; if (!x.enrolled.includes(night.subject)) x.enrolled.push(night.subject); return x; });
+    s.at(T0 + 210 * MIN);
+    s.world.positions.set(1, spotOf(night.subject));
+    for (let m = 211; m <= 225; m++) s.at(T0 + m * MIN);
+    assert.match(c.pushed('notify').map((n) => n.message).join('\n'), /Straight back to/);
+    assert.equal(c.pushed('sb-school:guide').at(-1).on, true, 'routed home');
+    s.at(T0 + 227 * MIN);
+    assert.equal(p.data.school.housePoints, 5, 'still walking home: attendance points, no fine');
+    s.at(T0 + 231 * MIN);
+    assert.equal(p.data.school.housePoints, -5, 'dawdling after that is out of bed');
+  });
+
+  it('clears a route for someone who is not a student once they arrive', async () => {
+    const s = await school();
+    const c = await playable(w);
+    const p = w.sb.getPlayer(1)!;
+    p.setStage('graduate');
+    await flush();
+    assert.equal(getSchool()!.guide(p, 'library').ok, true);
+    s.world.positions.set(1, spotOf('library'));
+    s.at(T0 + 1 * MIN);
+    assert.equal(c.pushed('sb-school:guide').at(-1).on, false);
+    assert.match(c.pushed('notify').at(-1).message, /arrived/);
+  });
+});
+
+describe('house points in bulk', () => {
+  it('turns the hourglasses once and writes each house once', async () => {
+    const s = await school();
+    await playable(w);
+    const p = w.sb.getPlayer(1)!;
+    const house = p.data.school.house;
+    const turns = s.world.hourglasses.length;
+    for (let i = 0; i < 10; i++) getSchool()!.awardPoints(p, 3, 'quick answers');
+    assert.equal((await getSchool()!.housePoints())[house], 30);
+    assert.equal(s.world.hourglasses.length - turns, 1, 'one turn for ten awards');
+    assert.equal(s.world.hourglasses.at(-1)![house], 30);
+    const rows = await w.sb.database.db.selectFrom('sb_house_points').selectAll().where('house', '=', house).execute() as { points: number }[];
+    assert.equal(Number(rows[0]!.points), 30, 'the database caught up');
+  });
+});
+
+describe('the timetable, quickly', () => {
+  const day = createDay(schoolConfigSchema.parse(defaultSchool).day, subjectsSchema.parse(defaultSubjects) as any);
+
+  it('remembers plans, and finds anyone a section', () => {
+    assert.equal(day.plan(12), day.plan(12), 'the same plan, not worked out twice');
+    assert.equal(day.sectionOf('Unaffiliated', 2).key, '2A', 'unsorted students join the first group');
+    assert.equal(day.sectionOf('Hufflepuff', 7).key, '7B');
   });
 });

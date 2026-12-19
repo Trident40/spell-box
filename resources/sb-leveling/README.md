@@ -6,16 +6,18 @@ Each minute Spell-Box checks whether you were really around for it, and if you w
 
 When you level up you get a proper moment for it: a gold sigil draws itself across the screen, the number lands with a burst of sparks and a little glass-bell chime, the camera glows gold for a second, and everyone standing near you sees a burst of magic go off around you. Every tenth level is a milestone and goes bigger (with your house colours in the light). Hitting a new title (Novice, Apprentice, Adept and so on) gets its own stamp.
 
-Type `/level` for your own page: your level, title, how far to the next one, how long you've played, the title ladder and a Hall of Fame.
+Type `/level` for your own page: your level, title, how far to the next one, how long you've played, what you've earned this visit, the title ladder and a Hall of Fame (with titles, and your own place even when you're not in the top ten). Keys `1` `2` `3` (or the arrow keys) switch tabs, `Esc` closes it. The page keeps itself up to date while it's open.
 
 ## How AFK farming is stopped
 
 This was the important bit. Every minute is judged on two kinds of signal:
 
-- **Real ones**: talking on voice, a chat line, a command, casting, a Spell-Box keybind, using an item, opening a door, looting, a lesson, a fight. A mouse jiggler can't fake these.
+- **Real ones**: talking on voice, a chat line, a command, casting, using an item, opening a door or chest, looting, an emote, brewing, tending a herb plot, reading a letter, a lesson, a fight, and typing or clicking in any Spell-Box screen (the satchel, a shop, a menu). A mouse jiggler can't fake these.
 - **Light ones**: walking about (the server checks your position itself) and looking around (the camera turning).
 
 A minute with a real signal always counts. A minute with only light signals counts as long as you've done something real in the last 15 minutes (`afk.proofMinutes`). So someone flying around exploring keeps earning, but auto-walk into a wall, running in circles, a weighted key or a jiggler stops paying after a few minutes. Three quiet minutes (`afk.awayAfterMinutes`) and you're marked **away**, which shows on your XP bar. Do anything real and you're back instantly.
+
+Voice has one exception: a mic left open next to a television or music talks for the whole minute, every minute, with nothing else going on. After `afk.proofMinutes` of that in a row the voice stops counting, until they do anything else. Ordinary conversation, with its pauses, is never affected.
 
 The client sends a small report once a minute (look, movement, voice, actions), but movement only counts when the server saw you move too, numbers are clamped, and reports are rate-limited. Commands, item use, lessons and the game's own events (doors, loot, casts, fights) are seen by the server directly.
 
@@ -83,6 +85,8 @@ Any job or gang in sb-core's `jobs.json` can ask for one:
 ## For developers
 
 The level is stored on the character (metadata key `leveling`: `{ level, xp, minutes }`), and there's a leaderboard table `sb_leveling` for lookups and the Hall of Fame.
+
+To keep the once-a-minute check cheap, time XP goes onto the character every five minutes rather than every minute (rewriting the character re-sends all of it to their client and queues a save). A level change, XP from `addXp` and staff changes go on at once, so `level` in metadata is always current for job requirements. The leaderboard row is written when they leave and the next load takes whichever is further along, so logging out between batches loses nothing. Always read XP through `getLeveling().get(player)`, not from metadata.
 
 ```ts
 import { getLeveling } from '@spellbox/sdk';

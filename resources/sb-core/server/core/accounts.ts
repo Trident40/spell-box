@@ -195,9 +195,11 @@ export class Accounts {
   async profile(spellboxId: string): Promise<SpellBoxAccountProfile | undefined> {
     const u = await this.user(spellboxId.trim().toUpperCase());
     if (!u) return undefined;
-    const devices = await this.db.selectFrom('sb_user_devices').selectAll().where('spellbox_id', '=', u.spellbox_id).execute();
-    const chars = await this.db.selectFrom('sb_characters').select(['citizen_id', 'charinfo', 'stage', 'job', 'created_at', 'updated_at', 'deleted_at'])
-      .where('account_id', '=', u.spellbox_id).execute();
+    const [devices, chars] = await Promise.all([
+      this.db.selectFrom('sb_user_devices').selectAll().where('spellbox_id', '=', u.spellbox_id).execute(),
+      this.db.selectFrom('sb_characters').select(['citizen_id', 'charinfo', 'stage', 'job', 'created_at', 'updated_at', 'deleted_at'])
+        .where('account_id', '=', u.spellbox_id).execute(),
+    ]);
     const online = this.online.get(u.spellbox_id);
     return {
       spellboxId: u.spellbox_id, username: u.username, createdAt: u.created_at, lastLogin: u.last_login,
@@ -220,19 +222,33 @@ export class Accounts {
     if (q.length < 2) return [];
     const like = `%${q.replace(/[%_\\]/g, '')}%`;
     const ids = new Set<string>();
-    const byUser = await this.db.selectFrom('sb_users').select('spellbox_id')
-      .where((eb) => eb.or([eb('spellbox_id', 'like', like.toUpperCase()), eb('username_key', 'like', like.toLowerCase())])).limit(limit).execute();
+    const [byUser, byDevice, byChar] = await Promise.all([
+      this.db.selectFrom('sb_users').select('spellbox_id')
+        .where((eb) => eb.or([eb('spellbox_id', 'like', like.toUpperCase()), eb('username_key', 'like', like.toLowerCase())])).limit(limit).execute(),
+      this.db.selectFrom('sb_user_devices').select('spellbox_id').where('arcane_id', '=', q).execute(),
+      this.db.selectFrom('sb_characters').select(['account_id', 'citizen_id'])
+        .where((eb) => eb.or([eb('charinfo', 'like', like), eb('citizen_id', '=', q.toUpperCase())])).limit(limit).execute(),
+    ]);
     for (const r of byUser) ids.add(r.spellbox_id);
-    const byDevice = await this.db.selectFrom('sb_user_devices').select('spellbox_id').where('arcane_id', '=', q).execute();
     for (const r of byDevice) ids.add(r.spellbox_id);
-    const byChar = await this.db.selectFrom('sb_characters').select(['account_id', 'citizen_id'])
-      .where((eb) => eb.or([eb('charinfo', 'like', like), eb('citizen_id', '=', q.toUpperCase())])).limit(limit).execute();
     for (const r of byChar) ids.add(r.account_id);
-    const out = [];
-    for (const id of [...ids].slice(0, limit)) {
-      const p = await this.profile(id);
-      if (p) out.push({ spellboxId: p.spellboxId, username: p.username, lastLogin: p.lastLogin, characters: p.characters.filter((c) => !c.deleted).map((c) => c.name), online: !!p.online });
+    // Two queries for the whole page of results, not three per account.
+    const wanted = [...ids].slice(0, limit);
+    if (!wanted.length) return [];
+    const [users, chars] = await Promise.all([
+      this.db.selectFrom('sb_users').select(['spellbox_id', 'username', 'last_login']).where('spellbox_id', 'in', wanted).execute(),
+      this.db.selectFrom('sb_characters').select(['account_id', 'citizen_id', 'charinfo']).where('account_id', 'in', wanted).where('deleted_at', 'is', null).orderBy('slot').execute(),
+    ]);
+    const names = new Map<string, string[]>();
+    for (const c of chars) {
+      let name = c.citizen_id;
+      try { const i = JSON.parse(c.charinfo) as { firstName?: string; lastName?: string }; name = `${i.firstName ?? ''} ${i.lastName ?? ''}`.trim() || name; } catch { /* keep the id */ }
+      const list = names.get(c.account_id);
+      if (list) list.push(name); else names.set(c.account_id, [name]);
     }
+    const out = users.map((u) => ({
+      spellboxId: u.spellbox_id, username: u.username, lastLogin: u.last_login, characters: names.get(u.spellbox_id) ?? [], online: this.online.has(u.spellbox_id),
+    }));
     return out.sort((a, b) => (b.lastLogin ?? '').localeCompare(a.lastLogin ?? ''));
   }
 
@@ -253,8 +269,9 @@ export class Accounts {
       connectedAt: now(),
     };
     this.sessions.set(raw.id, s);
-    const device = await this.db.selectFrom('sb_user_devices').select('spellbox_id').where('arcane_id', '=', s.arcaneId).executeTakeFirst();
-    const user = device ? await this.user(device.spellbox_id) : undefined;
+    // The PC and its account in one query: this runs for every join.
+    const user = await this.db.selectFrom('sb_user_devices as d').innerJoin('sb_users as u', 'u.spellbox_id', 'd.spellbox_id')
+      .selectAll('u').where('d.arcane_id', '=', s.arcaneId).executeTakeFirst() as UsersTable | undefined;
     if (this.sessions.get(raw.id) !== s) return; // left already
     s.linked = user?.spellbox_id ?? null;
     s.username = user?.username ?? null;
@@ -302,7 +319,11 @@ export class Accounts {
     this.sessions.delete(raw.id);
     this.i18n.drop(raw.id);
     if (s.timer) clearTimeout(s.timer);
-    this.limiter.forget(`${raw.id}:auth`);
+    // Everything this connection was rate limited on (sign-in, error reports, focus checks), not just sign-in:
+    // players who leave from the login screen used to leave their buckets behind.
+    this.limiter.forget(`${raw.id}:`);
+    const minutes = Math.round((Date.now() - Date.parse(s.connectedAt)) / 60_000);
+    this.log.info(`[${s.sessionId}] ${raw.nickname} left${s.signedIn ? ` (${s.spellboxId})` : ' from the login screen'} after ${minutes < 1 ? 'under a minute' : `${minutes} min`}`);
     if (!s.signedIn) return;
     if (this.online.get(s.spellboxId!) === s) this.online.delete(s.spellboxId!);
     for (const h of this.left) {
@@ -359,9 +380,10 @@ export class Accounts {
     };
     this.perms.alias(spellboxId, s.arcaneId);
     const t = now();
-    this.db.updateTable('sb_users').set({ last_login: t, failed_attempts: 0, lock_level: 0, locked_until: null }).where('spellbox_id', '=', spellboxId).execute()
-      .then(() => this.db.updateTable('sb_user_devices').set({ last_seen: t }).where('arcane_id', '=', s.arcaneId).execute())
-      .catch((e) => this.log.error('could not record the sign-in', e));
+    Promise.all([
+      this.db.updateTable('sb_users').set({ last_login: t, failed_attempts: 0, lock_level: 0, locked_until: null }).where('spellbox_id', '=', spellboxId).execute(),
+      this.db.updateTable('sb_user_devices').set({ last_seen: t }).where('arcane_id', '=', s.arcaneId).execute(),
+    ]).catch((e) => this.log.error('could not record the sign-in', e));
     // Sent with the login screen off too: sb-login veils the game while the join settles.
     this.show(s, 'done');
     this.log.info(`[${s.sessionId}] ${raw.nickname} signed in as ${spellboxId}${username ? ` (${username})` : ''}`);

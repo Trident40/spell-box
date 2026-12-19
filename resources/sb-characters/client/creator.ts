@@ -73,6 +73,28 @@ const safe = <T>(what: string, fn: () => T, fallback: T): T => {
 };
 
 export function createCreator(emit: Emit) {
+  /*
+   * Undo: the look as it stood before each change, newest last. "Start over" goes back to the
+   * look the mirror opened with. Looks are the game's own export, so undo is exact.
+   */
+  const HISTORY = 40;
+  let history: string[] = [];
+  let first: string | null = null;
+  const snapshot = (): string | null => {
+    const look = safe('exportLook', () => Creator.exportLook(), null);
+    return look ? JSON.stringify(look) : null;
+  };
+  const tellHistory = () => emit('creatorHistory', { undo: history.length, changed: history.length > 0 || (first !== null && snapshot() !== first) });
+  /** Notes the look before a change, skipping repeats (cycling fast can ask twice before the game has caught up). */
+  const remember = () => {
+    const now = snapshot();
+    if (!now || history[history.length - 1] === now) return;
+    history.push(now);
+    if (history.length > HISTORY) history.shift();
+    emit('creatorHistory', { undo: history.length, changed: true });
+  };
+  const restore = (look: string) => { safe('importLook', () => Creator.importLook(look), false); };
+
   const sendSchema = () => {
     const schema = safe('getSchema', () => Creator.getSchema(), null);
     const state = safe('getState', () => Creator.getState(), null);
@@ -103,6 +125,8 @@ export function createCreator(emit: Emit) {
       }
       holding = true;
       framing = 'body';
+      history = [];
+      first = snapshot();
       aim(FRAMES.body);
       hideHud();
       safe('freeze', () => CreatorPreview.freeze(false), undefined);
@@ -120,7 +144,25 @@ export function createCreator(emit: Emit) {
       if (!holding) return;
       const clean: Record<string, string> = {};
       for (const [k, v] of Object.entries(patch ?? {})) if (typeof k === 'string' && typeof v === 'string') clean[k] = v;
+      if (!Object.keys(clean).length) return;
+      remember();
       safe('applyPatch', () => Creator.applyPatch(clean), 0);
+    },
+
+    /** One step back. */
+    undo() {
+      if (!holding) return;
+      const look = history.pop();
+      if (look) restore(look);
+      tellHistory();
+    },
+
+    /** Back to the look the mirror opened with. Undo brings the new one back. */
+    reset() {
+      if (!holding || !first) return;
+      remember();
+      restore(first);
+      emit('creatorHistory', { undo: history.length, changed: false });
     },
 
     /** Switches the body. The option lists are per body, so the page gets a fresh schema after. */
@@ -128,6 +170,7 @@ export function createCreator(emit: Emit) {
       if (!holding) return;
       const look = safe('exportLook', () => Creator.exportLook(), null);
       if (!look || look.gender === gender) return;
+      remember();
       // The other body's presets don't fit this one, so let the game pick its defaults for them.
       safe('importLook', () => Creator.importLook({ ...look, gender, presets: {}, facialHair: '' }), false);
     },
@@ -164,6 +207,7 @@ export function createCreator(emit: Emit) {
 
     voice(v: { tone?: number; pitch?: number }) {
       if (!holding) return;
+      remember();
       safe('setVoice', () => Creator.setVoice(v), false);
       safe('previewVoice', () => Creator.previewVoice(), false);
     },
@@ -189,6 +233,7 @@ export function createCreator(emit: Emit) {
     close(keep: boolean) {
       if (!holding) return;
       holding = false;
+      history = []; first = null;
       safe(keep ? 'commit' : 'cancel', () => (keep ? Creator.commit() : Creator.cancel()), false);
       safe('restoreCamera', () => CreatorPreview.restoreCamera(), undefined);
       showHud();

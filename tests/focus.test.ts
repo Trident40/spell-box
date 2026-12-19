@@ -115,6 +115,36 @@ test('focus manager: a character in play takes input back from login and charact
   assert.equal(select.focused, true);
 });
 
+test('focus manager: going back to character select closes a screen left open from play', () => {
+  const { m, view, calls } = manager();
+  const select = view('select', 10);
+  const satchel = view('satchel', 50);
+  m.setInPlay(true);
+  satchel.take('screen', 'satchel');
+  assert.equal(satchel.focused, true);
+  m.setInPlay(false);
+  assert.equal(satchel.focused, false, 'the satchel lets go on the way out');
+  assert.ok(calls.includes('satchel:off:revoked'), 'and is told to close');
+  assert.equal(m.report().owner, null);
+  // Character select opens under where the satchel was, and gets the mouse despite its lower rank.
+  select.take('gate');
+  assert.equal(select.focused, true);
+  // A screen opened at character select (the error log, say) is still allowed.
+  satchel.take('screen', 'error log');
+  assert.equal(satchel.focused, true);
+});
+
+test('focus manager: leaving play with nothing open changes nothing', () => {
+  const { m, view, calls } = manager();
+  const select = view('select', 10);
+  m.setInPlay(true);
+  calls.length = 0;
+  m.setInPlay(false);
+  assert.deepEqual(calls, [], 'no needless unfocus sweep before character select claims');
+  select.take('gate');
+  assert.equal(select.focused, true);
+});
+
 test('focus manager: a menu opened while playing survives the character data refreshing', () => {
   const { m, view } = manager();
   const hud = view('hud', 20);
@@ -271,6 +301,23 @@ test('client: logout brings character select back with the mouse, and playing ag
     game.page(select, 'selectCharacter', { citizenId: lastPayload(select, 'characters').characters[0].citizenId });
     await game.advance(6000);
     assert.deepEqual(game.captured(), []);
+  } finally { await w.stop(); }
+});
+
+test('client: a satchel left open at /logout lets go, and character select gets the mouse', async () => {
+  const { w, game } = await world({ login: false });
+  try {
+    await game.advance(5000);
+    await createAndPlay(game);
+    game.pressKeybind('satchel');
+    await game.advance(100);
+    const satchel = game.view('sb-inventory');
+    assert.equal(satchel.focus, 1);
+    await w.host.command(1, '/logout');
+    await game.advance(100);
+    assert.equal(satchel.focus, 0, 'the satchel no longer holds the mouse');
+    assert.ok(game.view('sb-characters').focus > 0, 'character select has it');
+    assert.equal(game.captured().length, 1);
   } finally { await w.stop(); }
 });
 

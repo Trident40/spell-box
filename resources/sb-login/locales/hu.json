@@ -1,6 +1,7 @@
 {
   "login.opening": "Nyílnak a kapuk…",
   "login.showPassword": "Jelszó megjelenítése",
+  "login.hidePassword": "Jelszó elrejtése",
   "login.capsLock": "A Caps Lock be van kapcsolva",
   "login.strength.1": "Gyenge",
   "login.strength.2": "Erős",
@@ -9,6 +10,7 @@
   "login.back": "Vissza",
   "login.backToPin": "Vissza a PIN-kódhoz",
   "login.didNotWork": "Ez nem sikerült.",
+  "login.retryIn": "Próbáld újra ennyi idő múlva: {time}",
   "login.step1": "I. lépés / II",
   "login.step2": "II. lépés / II",
   "login.field.accountName": "Fióknév",
@@ -40,6 +42,7 @@
   "login.credentials.badName": "A fióknév 3–20 betű, szám, pont, kötőjel vagy aláhúzás lehet.",
   "login.credentials.shortPassword": "A jelszónak legalább {count} karakterből kell állnia.",
   "login.credentials.mismatch": "A két jelszó nem egyezik.",
+  "login.credentials.matches": "A jelszavak egyeznek",
   "login.pin.title": "A PIN-kódod",
   "login.pin.newTitle": "Új PIN-kód",
   "login.pin.ledeExact": "{count} számjegy. Minden alkalommal meg kell adnod, amikor erről a gépről lépsz be. Semmi 1234 vagy 0000.",

@@ -12,6 +12,12 @@ export interface BillboardWorld {
    */
   spawn(key: string, model: BoardModel, pose: Pose, scale: number, opts: { area: string; streamRange: number; drawDistance: number; collision: boolean; onlyFor?: number }): number;
   destroy(key: string): void;
+  /**
+   * Moves (and rescales) a mesh spawned earlier under this key without respawning it, so its
+   * network id stays the same and players' games keep the picture they already painted on it.
+   * Returns false when it can't (no such mesh, or the game said no); the caller respawns then.
+   */
+  move?(key: string, pose: Pose, scale: number): boolean;
   /** Where a player stands, and the map they're on. */
   where(source: number): { area: string; x: number; y: number; z: number } | null;
   name(source: number): string;
@@ -148,8 +154,31 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
     if (!m || !b.entity) return null;
     return { id: b.id, entity: b.entity, slot: m.slot, parameter: m.parameter, content: b.content, centre: info(b).centre, area: b.area };
   };
-  const everyone = (event: string, payload: unknown) => { for (const s of sb.getConnected()) sb.push(s, event, payload); };
-  const sendAll = (source: number) => sb.push(source, 'sb-billboards:all', { boards: [...boards.values()].map(forClient).filter(Boolean), live, webRange: config.webRange });
+  /*
+   * Players get the whole list once, then only what changes. `rev` counts changes; `sentRev`
+   * remembers which revision each player's game is on, so a player who already has the latest
+   * list (they asked for it while loading, then the load event fires) isn't sent it twice.
+   */
+  let rev = 1;
+  const sentRev = new Map<number, number>();
+  const everyone = (event: string, payload: Record<string, unknown>) => {
+    const was = rev++;
+    for (const s of sb.getConnected()) {
+      if (sentRev.get(s) === was) sentRev.set(s, rev);
+      sb.push(s, event, { ...payload, rev });
+    }
+  };
+  /** The parts of the config the players' games need to stream boards in and out. */
+  const streaming = () => ({
+    webRange: config.webRange,
+    imageRange: config.drawDistance > 0 ? Math.min(config.drawDistance, config.streamRange) : config.streamRange,
+    budget: config.clientBudget,
+    maxLive: config.maxLivePages,
+  });
+  const sendAll = (source: number) => {
+    sentRev.set(source, rev);
+    sb.push(source, 'sb-billboards:all', { boards: [...boards.values()].map(forClient).filter(Boolean), live, rev, ...streaming() });
+  };
   const announce = (b: Board) => { const c = forClient(b); if (c) everyone('sb-billboards:set', { board: c }); };
 
   const spawn = (b: Board) => {
@@ -165,14 +194,29 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
     if (!b.entity) log.warn(`the game wouldn't spawn board ${b.id} (model ${b.model}, ${m.mesh})`);
   };
 
+  /** Boards that already have a row, so saving is one query, not a look-up and then a write. */
+  const stored = new Set<string>();
   const save = async (b: Board) => {
     const row = {
       model: b.model, label: b.label, area: b.area, x: b.pose.x, y: b.pose.y, z: b.pose.z, yaw: b.pose.yaw, scale: b.scale,
       content: JSON.stringify(b.content), created_by: b.createdBy, updated_at: b.updatedAt,
     };
-    const exists = await db.selectFrom('sb_billboards').select('id').where('id', '=', b.id).executeTakeFirst();
-    if (exists) await db.updateTable('sb_billboards').set(row).where('id', '=', b.id).execute();
-    else await db.insertInto('sb_billboards').values({ id: b.id, ...row }).execute();
+    if (stored.has(b.id)) await db.updateTable('sb_billboards').set(row).where('id', '=', b.id).execute();
+    else { await db.insertInto('sb_billboards').values({ id: b.id, ...row }).execute(); stored.add(b.id); }
+  };
+
+  /**
+   * Moves a board's mesh in place when the game can (same map, already spawned), so players keep
+   * the picture they painted and nothing flickers; otherwise spawns it afresh.
+   */
+  const reposition = (b: Board, sameArea: boolean) => {
+    const m = model(b.model);
+    if (m && world?.move && b.entity && sameArea) {
+      let moved = false;
+      try { moved = world.move(KEY(b.id), b.pose, b.scale); } catch { moved = false; }
+      if (moved) return;
+    }
+    spawn(b);
   };
 
   for (const r of await db.selectFrom('sb_billboards').selectAll().execute() as Record<string, any>[]) {
@@ -187,6 +231,7 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
       pose: { x: Number(r.x), y: Number(r.y), z: Number(r.z), yaw: Number(r.yaw) },
     };
     if (!model(b.model)) log.warn(`board ${b.id} uses model "${b.model}", which doesn't exist any more. It stays saved but hidden until the model is back.`);
+    stored.add(b.id);
     boards.set(b.id, b);
     spawn(b);
   }
@@ -196,8 +241,33 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
 
   type Fail = { ok: false; reason: string };
   const fail = (reason: string): Fail => ({ ok: false, reason });
+  type By = { source: number; name: string };
 
-  const create = async (input: { model: string; centre: Vec3; facing: number; scale?: number; content: unknown; label?: string; area?: string }, by: { source: number; name: string }): Promise<{ ok: true; id: string } | Fail> => {
+  /*
+   * Undo. Each staff member gets their own short list of what they did (put up, changed, moved,
+   * took down), newest last, and can step back through it. Changes made by resources or the
+   * console aren't recorded. Lives in memory only: a restart forgets it.
+   */
+  interface Snapshot { id: string; model: string; label: string; area: string; pose: Pose; scale: number; content: BoardContent; createdBy: string }
+  type UndoStep =
+    | { kind: 'created'; id: string; what: string }
+    | { kind: 'changed'; before: Snapshot; what: string }
+    | { kind: 'removed'; before: Snapshot; what: string };
+  const undoLists = new Map<number, UndoStep[]>();
+  const snap = (b: Board): Snapshot => ({
+    id: b.id, model: b.model, label: b.label, area: b.area, pose: { ...b.pose }, scale: b.scale,
+    content: JSON.parse(JSON.stringify(b.content)) as BoardContent, createdBy: b.createdBy,
+  });
+  const remember = (by: By, step: UndoStep) => {
+    if (by.source <= 0 || config.undoSteps <= 0) return;
+    const list = undoLists.get(by.source) ?? [];
+    list.push(step);
+    while (list.length > config.undoSteps) list.shift();
+    undoLists.set(by.source, list);
+  };
+  const lastUndo = (source: number) => undoLists.get(source)?.at(-1)?.what ?? null;
+
+  const create = async (input: { model: string; centre: Vec3; facing: number; scale?: number; content: unknown; label?: string; area?: string }, by: By): Promise<{ ok: true; id: string } | Fail> => {
     const m = model(input.model);
     if (!m) return fail(`There's no board model called "${input.model}".`);
     if (boards.size >= config.maxBoards) return fail(`The server is at its limit of ${config.maxBoards} boards (maxBoards).`);
@@ -216,12 +286,13 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
     boards.set(id, b);
     spawn(b);
     announce(b);
+    remember(by, { kind: 'created', id, what: `put up "${b.label}"` });
     log.info(`${by.name} put up board ${id} (${b.model}) "${b.label}"`);
     sb.emit('billboards:placed', info(b), by.source);
     return { ok: true, id };
   };
 
-  const update = async (id: string, changes: { content?: unknown; label?: string; scale?: number; centre?: Vec3; facing?: number; area?: string }, by: { source: number; name: string }): Promise<{ ok: true } | Fail> => {
+  const update = async (id: string, changes: { content?: unknown; label?: string; scale?: number; centre?: Vec3; facing?: number; area?: string }, by: By): Promise<{ ok: true } | Fail> => {
     const b = boards.get(id);
     if (!b) return fail(`There's no board ${id}.`);
     const m = model(b.model);
@@ -234,35 +305,83 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
     }
     const scale = changes.scale ?? b.scale;
     if (!num(scale, 0.05, 50)) return fail('Size is 0.05 to 50.');
+    const before = snap(b);
     // Resizing keeps the picture's middle where it was.
     const was = centreOf(m, b.scale, b.pose);
     const centre = changes.centre ?? was.centre;
     const facing = changes.facing ?? was.facing;
-    const moved = changes.centre !== undefined || changes.facing !== undefined || scale !== b.scale || (changes.area !== undefined && changes.area !== b.area);
+    const sameArea = changes.area === undefined || changes.area === b.area;
+    const pose = poseFor(m, scale, centre, norm(facing));
+    const moved = !sameArea || scale !== b.scale || pose.x !== b.pose.x || pose.y !== b.pose.y || pose.z !== b.pose.z || pose.yaw !== b.pose.yaw;
+    const contentChanged = JSON.stringify(content) !== JSON.stringify(b.content);
     b.content = content;
     b.scale = scale;
-    b.pose = poseFor(m, scale, centre, norm(facing));
+    b.pose = pose;
     if (changes.area) b.area = changes.area;
     if (changes.label !== undefined) b.label = changes.label.trim().slice(0, 60) || describeContent(content).slice(0, 60);
     b.updatedAt = new Date().toISOString();
     await save(b);
-    if (moved) spawn(b);
-    announce(b);
+    if (moved) reposition(b, sameArea);
+    // A new name alone changes nothing anyone's game draws.
+    if (moved || contentChanged) announce(b);
+    remember(by, { kind: 'changed', before, what: `${moved ? 'moved' : 'changed'} "${before.label}"` });
     log.info(`${by.name} ${moved ? 'moved' : 'changed'} board ${id}`);
     sb.emit('billboards:placed', info(b), by.source);
     return { ok: true };
   };
 
-  const remove = async (id: string, by: { source: number; name: string }) => {
+  const remove = async (id: string, by: By, record = true) => {
     const b = boards.get(id);
     if (!b) return false;
     boards.delete(id);
+    stored.delete(id);
     await db.deleteFrom('sb_billboards').where('id', '=', id).execute();
     try { world?.destroy(KEY(id)); } catch { /* already gone */ }
     everyone('sb-billboards:remove', { id });
+    if (record) remember(by, { kind: 'removed', before: snap(b), what: `took down "${b.label}"` });
     log.info(`${by.name} took down board ${id} "${b.label}"`);
     sb.emit('billboards:removed', id, by.source);
     return true;
+  };
+
+  /** Steps back the staff member's last change. Says what it undid, or why it couldn't. */
+  const undo = async (by: By): Promise<{ ok: true; message: string } | Fail> => {
+    const list = undoLists.get(by.source);
+    const step = list?.pop();
+    if (!step) return fail('Nothing to undo.');
+    if (step.kind === 'created') {
+      if (!boards.has(step.id)) return { ok: true, message: `Undid: ${step.what} (it was already down).` };
+      await remove(step.id, by, false);
+      return { ok: true, message: `Undid: ${step.what}.` };
+    }
+    const s = step.before;
+    const m = model(s.model);
+    if (!m) { list!.push(step); return fail(`Can't undo that: the model "${s.model}" is gone.`); }
+    if (step.kind === 'changed') {
+      const b = boards.get(s.id);
+      if (!b) return fail(`Can't undo that: board ${s.id} has been taken down since.`);
+      const sameArea = b.area === s.area;
+      const moved = !sameArea || b.scale !== s.scale || b.pose.x !== s.pose.x || b.pose.y !== s.pose.y || b.pose.z !== s.pose.z || b.pose.yaw !== s.pose.yaw;
+      b.label = s.label; b.area = s.area; b.pose = { ...s.pose }; b.scale = s.scale; b.content = s.content;
+      b.updatedAt = new Date().toISOString();
+      await save(b);
+      if (moved) reposition(b, sameArea);
+      announce(b);
+      log.info(`${by.name} undid a change to board ${b.id}`);
+      sb.emit('billboards:placed', info(b), by.source);
+      return { ok: true, message: `Undid: ${step.what}.` };
+    }
+    // Taken down: put it back exactly as it was, same id.
+    if (boards.has(s.id)) return fail(`Can't undo that: there's already a board ${s.id}.`);
+    if (boards.size >= config.maxBoards) { list!.push(step); return fail(`The server is at its limit of ${config.maxBoards} boards (maxBoards).`); }
+    const b: Board = { ...s, pose: { ...s.pose }, updatedAt: new Date().toISOString(), entity: 0 };
+    await save(b);
+    boards.set(b.id, b);
+    spawn(b);
+    announce(b);
+    log.info(`${by.name} put board ${b.id} back up`);
+    sb.emit('billboards:placed', info(b), by.source);
+    return { ok: true, message: `Undid: ${step.what}.` };
   };
 
   const saveModel = async (name: string, raw: unknown): Promise<{ ok: true } | Fail> => {
@@ -277,13 +396,17 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
     const before = saved.get(name);
     saved.set(name, ok.model);
     // Boards on this model take the change: same middle and facing, new mesh details.
+    // Only a new mesh or material needs a respawn; the rest is a move or just a new texture slot.
+    const newMesh = !before || before.mesh !== ok.model.mesh || before.material !== ok.model.material;
+    const touched: Board[] = [];
     for (const b of boards.values()) {
       if (b.model !== name) continue;
       if (before) { const at = centreOf(before, b.scale, b.pose); b.pose = poseFor(ok.model, b.scale, at.centre, at.facing); }
-      spawn(b);
+      if (newMesh || !b.entity) spawn(b); else reposition(b, true);
       announce(b);
-      await save(b);
+      touched.push(b);
     }
+    await Promise.all(touched.map(save));
     return { ok: true };
   };
 
@@ -316,19 +439,27 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
 
   /* ---------------- players ---------------- */
 
-  sb.callbacks.registerPreLogin('sb-billboards:all', (source) => { sendAll(source); return true; }, { perSecond: 1 });
-  sb.on('player:loaded', (p) => sendAll(p.source));
+  // The game asks while it loads (passing the revision it has, 0 at first); the load event is the
+  // fallback for a game that didn't ask. Either way nobody gets the same list twice.
+  sb.callbacks.registerPreLogin('sb-billboards:all', (source, input) => {
+    const has = (input as { rev?: unknown } | undefined)?.rev;
+    if (has !== rev || sentRev.get(source) !== rev) sendAll(source);
+    return true;
+  }, { perSecond: 1 });
+  sb.on('player:loaded', (p) => { if (sentRev.get(p.source) !== rev) sendAll(p.source); });
+  sb.on('account:disconnected', (source: number) => { sentRev.delete(source); });
 
   /* ---------------- staff ---------------- */
 
   const staff = (source: number) => sb.permissions.has(source, PERMISSION);
   const who = (source: number) => ({ source, name: world?.name(source) ?? `player ${source}` });
-  const ghosts = new Set<number>();
+  /** Each placing staff member's ghost mesh: what it was spawned as, so moving it is just a move. */
+  const ghosts = new Map<number, { model: string; area: string; entity: number }>();
   const dropGhost = (source: number) => {
     if (!ghosts.delete(source)) return;
     try { world?.destroy(GHOST(source)); } catch { /* gone */ }
   };
-  sb.on('account:disconnected', (source: number) => dropGhost(source));
+  sb.on('account:disconnected', (source: number) => { dropGhost(source); undoLists.delete(source); });
 
   /** Everything the panel shows. Nearest boards first. */
   const panel = (source: number, lookingAt?: number) => {
@@ -350,6 +481,7 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
       ghostMesh: config.ghostMesh,
       lookingAt: looked,
       area: here?.area ?? null,
+      undo: lastUndo(source),
     };
   };
 
@@ -377,11 +509,31 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
     return create({ model: String(input.model ?? ''), centre, facing: input.facing as number, scale: scale ?? 1, content: input.content, label: typeof input.label === 'string' ? input.label : '', area }, who(source));
   }), { perSecond: 4 });
 
-  sb.callbacks.register('sb-billboards:edit', guard(async (source, input: { id?: string; content?: unknown; label?: string; scale?: number }) => update(String(input.id ?? ''), {
-    ...(input.content !== undefined ? { content: input.content } : {}),
-    ...(typeof input.label === 'string' ? { label: input.label } : {}),
-    ...(num(input.scale, 0.05, 50) ? { scale: input.scale } : {}),
-  }, who(source))), { perSecond: 4 });
+  sb.callbacks.register('sb-billboards:edit', guard(async (source, input: { id?: string; content?: unknown; label?: string; scale?: number; turn?: number; lift?: number; facing?: number }) => {
+    const id = String(input.id ?? '');
+    // Turning and raising from the panel: relative to where the board is now.
+    let at: { centre?: Vec3; facing?: number } = {};
+    const b = boards.get(id);
+    const m = b && model(b.model);
+    if (b && m && (num(input.turn, -360, 360) || num(input.lift, -10000, 10000) || num(input.facing, -360, 360))) {
+      const now = centreOf(m, b.scale, b.pose);
+      at = {
+        facing: num(input.facing, -360, 360) ? norm(input.facing as number) : norm(now.facing + (num(input.turn, -360, 360) ? input.turn as number : 0)),
+        ...(num(input.lift, -10000, 10000) ? { centre: { ...now.centre, z: now.centre.z + (input.lift as number) } } : {}),
+      };
+    }
+    return update(id, {
+      ...(input.content !== undefined ? { content: input.content } : {}),
+      ...(typeof input.label === 'string' ? { label: input.label } : {}),
+      ...(num(input.scale, 0.05, 50) ? { scale: input.scale } : {}),
+      ...at,
+    }, who(source));
+  }), { perSecond: 8 });
+
+  sb.callbacks.register('sb-billboards:undo', guard(async (source) => {
+    const r = await undo(who(source));
+    return { ...r, undo: lastUndo(source) };
+  }), { perSecond: 8 });
 
   sb.callbacks.register('sb-billboards:remove', guard(async (source, input: { id?: string }) => {
     const ok = await remove(String(input.id ?? ''), who(source));
@@ -404,12 +556,18 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
     if (!m || !centre || !num(input.facing, -100000, 100000)) return { entity: 0 };
     const scale = num(input.scale, 0.05, 50) ? input.scale as number : 1;
     const area = world.where(source)?.area ?? 'Overland';
+    const pose = poseFor(m, scale, centre, norm(input.facing as number));
+    // Same model on the same map: slide the one we have rather than spawning a new one each time.
+    const had = ghosts.get(source);
+    if (had && had.model === input.model && had.area === area && world.move) {
+      try { if (world.move(GHOST(source), pose, scale)) return { entity: had.entity }; } catch { /* respawn below */ }
+    }
     try {
-      const entity = world.spawn(GHOST(source), m, poseFor(m, scale, centre, norm(input.facing as number)), scale, { area, streamRange: 20000, drawDistance: 0, collision: false, onlyFor: source });
-      if (entity) ghosts.add(source);
+      const entity = world.spawn(GHOST(source), m, pose, scale, { area, streamRange: 20000, drawDistance: 0, collision: false, onlyFor: source });
+      if (entity) ghosts.set(source, { model: String(input.model), area, entity }); else ghosts.delete(source);
       return { entity };
     } catch { return { entity: 0 }; }
-  }), { perSecond: 12 });
+  }), { perSecond: 15 });
 
   const open = (_p: unknown, _args: string[], source: number) => { sb.push(source, 'sb-billboards:panel', {}); };
   for (const name of ['billboard', 'billboards', 'bb']) {

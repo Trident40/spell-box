@@ -7,9 +7,13 @@ import { register, type BillboardWorld } from './register.js';
 const resourceDir = path.resolve(__dirname, '..');
 const imagesDir = path.join(resourceDir, 'images');
 
+/** The meshes we spawned, by key, so a board or the ghost can be moved without respawning it. */
+const spawned = new Map<string, { obj: WorldObject; yaw: number }>();
+
 /** The game, as sb-billboards sees it. */
 const world: BillboardWorld = {
   spawn(key, model, pose, scale, opts) {
+    spawned.delete(key);
     const obj = WorldObject.create(key, model.mesh, {
       x: pose.x, y: pose.y, z: pose.z, pitch: 0, yaw: pose.yaw, roll: 0,
       scale, collision: opts.collision, streamRange: opts.streamRange, drawDistance: opts.drawDistance,
@@ -24,10 +28,24 @@ const world: BillboardWorld = {
       const p = PlayerManager.getById(opts.onlyFor);
       if (p) obj.setVisibleTo(p);
     }
+    spawned.set(key, { obj, yaw: pose.yaw });
     return obj.id;
   },
   destroy(key) {
+    spawned.delete(key);
     WorldObject.destroy(key);
+  },
+  move(key, pose, scale) {
+    const had = spawned.get(key);
+    // A turn goes through a respawn: the spawn options take yaw in the game's own terms, which
+    // keeps the facing exact. Sliding and resizing are a plain move.
+    if (!had || Math.abs(had.yaw - pose.yaw) > 0.01) return false;
+    const { obj } = had;
+    const at = obj.position;
+    at.set(pose.x, pose.y, pose.z);
+    obj.position = at;
+    if (Math.abs(obj.scale - scale) > 1e-4) obj.setScale(scale);
+    return true;
   },
   where(source) {
     const loc = PlayerManager.getById(source)?.location();

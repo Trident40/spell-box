@@ -1,5 +1,5 @@
 import { catchErrors, createManagedView, focusProblems, SOURCE_LANGUAGE, type ErrorInput, type LanguageState, type PlayerData, type SpellBoxClientApi, type Unsubscribe } from '@spellbox/sdk';
-import { createErrorCenter, type ErrorCenter } from './errors.js';
+import { createErrorCenter, type ErrorCenter, type ErrorViewState } from './errors.js';
 import { createFocusManager } from './focus.js';
 
 // First thing: errors in this script from here on land in the red error box.
@@ -200,11 +200,36 @@ const keyLabel = () => {
   } catch { return 'F10'; }
 };
 
+// The page gets the newest state at most once a frame. A script throwing on every tick would
+// otherwise send the whole log (stacks and all, while it's open) to the page hundreds of times a second.
+// The first change goes straight through, and so does the log opening or closing (that's the
+// player pressing a key); the rest within the same frame are folded into one.
+const DRAW_GAP_MS = 16;
+let drawPending: ErrorViewState | null = null;
+let drawTimer: ReturnType<typeof setTimeout> | null = null;
+let drawnAt = -Infinity;
+let drawnOpen = false;
+const drawNow = (state: ErrorViewState) => {
+  if (drawTimer !== null) { clearTimeout(drawTimer); drawTimer = null; }
+  drawPending = null;
+  drawnAt = Date.now();
+  drawnOpen = state.open;
+  errorView.emit('state', state);
+};
+const drawSoon = (state: ErrorViewState) => {
+  const wait = drawnAt + DRAW_GAP_MS - Date.now();
+  if (wait <= 0 || state.open !== drawnOpen) { drawNow(state); return; }
+  drawPending = state;
+  if (drawTimer !== null) return;
+  drawTimer = setTimeout(() => { drawTimer = null; if (drawPending) drawNow(drawPending); }, wait);
+};
+
 errorCenter = createErrorCenter({
   now: () => Date.now(),
   later: (fn, ms) => { setTimeout(fn, ms); },
   toServer: (report) => { try { Events.emitServer('spellbox:error', report); } catch { /* not connected */ } },
-  draw: (state) => errorView.emit('state', state),
+  draw: drawSoon,
+  closed: () => { errorView.give(); holdPauseMenu(false); },
   clipboard: (text) => { try { return Game.setClipboard(text) !== false; } catch { return false; } },
   keyLabel,
 });
@@ -231,13 +256,20 @@ const holdPauseMenu = (hold: boolean) => {
   }, 400);
 };
 
+// The page closes itself on the same key that opens it, and the game may also report that key
+// as a keybind press. Whichever arrives second must not undo the first.
+let toggledAt = -Infinity;
+const TOGGLE_GAP_MS = 250;
+
 function openErrorLog() {
   if (!errorCenter || errorCenter.isOpen) return;
   if (!errorCenter.open()) return;
+  toggledAt = Date.now();
   holdPauseMenu(true);
   errorView.take('screen', 'error log');
 }
 function closeErrorLog() {
+  if (errorCenter?.isOpen) toggledAt = Date.now();
   errorCenter?.close();
   errorView.give();
   holdPauseMenu(false);
@@ -281,6 +313,7 @@ if (typeof Keybinds !== 'undefined') {
     Keybinds.define('errors', { label: 'Open error log', category: 'Spell-Box', key: 'f10' });
     Events.on('keybindPressed', (id: string) => {
       if (id !== 'errors') return;
+      if (Date.now() - toggledAt < TOGGLE_GAP_MS) return;
       if (errorCenter?.isOpen) closeErrorLog(); else openErrorLog();
     });
   } catch (e) { console.warn('[sb-core] could not set up the error log key', e); }

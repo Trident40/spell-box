@@ -63,21 +63,23 @@ export const stashMigrations: Record<string, Migration> = {
   },
 };
 
-interface Loaded { list: SlotList; exists: boolean; saving: Promise<void>; dirty: boolean }
+interface Loaded { list: SlotList; exists: boolean; saving: Promise<void>; dirty: boolean; timer: ReturnType<typeof setTimeout> | null; lastWrite: number }
 
 /**
- * Stash contents live in the database and in memory once opened. Every change is written straight
- * away, one write after another per stash, so a newer state can never be overwritten by an older one.
+ * Stash contents live in the database and in memory once opened. Writes go one after another per
+ * stash, so a newer state can never be overwritten by an older one. The first change is written
+ * straight away; changes that follow quickly (someone emptying a trunk slot by slot) are gathered
+ * into one write a moment later instead of one write each.
  */
-export function createStashes(db: any, def: (name: string) => ItemDefinition | undefined, log: { error(m: string, e?: unknown): void }) {
+export function createStashes(db: any, def: (name: string) => ItemDefinition | undefined, log: { error(m: string, e?: unknown): void }, gather = 750) {
   const defs = new Map<string, StashDef>();
   const open = new Map<string, Loaded>();
   const loading = new Map<string, Promise<Loaded>>();
 
   const key = (id: string, owner: string) => `${id}|${owner}`;
 
-  const save = (id: string, owner: string, l: Loaded) => {
-    l.dirty = true;
+  const write = (id: string, owner: string, l: Loaded) => {
+    l.lastWrite = Date.now();
     l.saving = l.saving.then(async () => {
       if (!l.dirty) return;
       l.dirty = false;
@@ -95,6 +97,22 @@ export function createStashes(db: any, def: (name: string) => ItemDefinition | u
         log.error(`saving stash ${id} failed`, e);
       }
     });
+  };
+
+  const save = (id: string, owner: string, l: Loaded) => {
+    l.dirty = true;
+    if (l.timer) return; // already gathering: the write at the end of the moment takes this change too
+    const wait = l.lastWrite + gather - Date.now();
+    if (wait <= 0) { write(id, owner, l); return; }
+    l.timer = setTimeout(() => { l.timer = null; write(id, owner, l); }, wait);
+    (l.timer as { unref?: () => void }).unref?.();
+  };
+
+  /** Writes anything waiting right now instead of at the end of the moment. */
+  const settle = (id: string, owner: string, l: Loaded) => {
+    if (l.timer) { clearTimeout(l.timer); l.timer = null; }
+    if (l.dirty) write(id, owner, l);
+    return l.saving;
   };
 
   return {
@@ -137,7 +155,7 @@ export function createStashes(db: any, def: (name: string) => ItemDefinition | u
           const row = await db.selectFrom('sb_stash_items').select('items').where('stash_id', '=', id).where('owner', '=', owner).executeTakeFirst();
           let items: ItemSlot[] = [];
           try { items = row ? JSON.parse(row.items) : []; } catch { log.error(`stash ${id} had unreadable contents, starting it empty`); }
-          const l: Loaded = { exists: !!row, saving: Promise.resolve(), dirty: false, list: null as unknown as SlotList };
+          const l: Loaded = { exists: !!row, saving: Promise.resolve(), dirty: false, timer: null, lastWrite: 0, list: null as unknown as SlotList };
           l.list = new SlotList(items, d?.slots ?? 40, d?.maxWeight ?? 0, def, () => save(id, owner, l));
           open.set(k, l);
           return l;
@@ -146,10 +164,25 @@ export function createStashes(db: any, def: (name: string) => ItemDefinition | u
       }
       return (await p).list;
     },
-    /** Waits for every pending write (shutdown, tests). */
+    /** Writes everything still waiting and waits for it (shutdown, tests). */
     async flush(): Promise<void> {
-      await Promise.all([...open.values()].map((l) => l.saving));
+      await Promise.all([...open.entries()].map(([k, l]) => { const [id, owner] = k.split('|') as [string, string]; return settle(id, owner, l); }));
     },
+    /**
+     * Lets go of one character's personal trunks once they're saved (they logged off), so memory
+     * doesn't fill up with every trunk anyone has ever opened. They load again on the next open.
+     */
+    async release(owner: string): Promise<void> {
+      if (!owner) return;
+      const mine = [...open.entries()].filter(([k]) => k.endsWith(`|${owner}`));
+      await Promise.all(mine.map(async ([k, l]) => {
+        const [id] = k.split('|') as [string];
+        await settle(id, owner, l);
+        if (!l.dirty && !l.timer && open.get(k) === l) open.delete(k);
+      }));
+    },
+    /** How many stash contents are held in memory right now. */
+    loaded: () => open.size,
   };
 }
 export type Stashes = ReturnType<typeof createStashes>;

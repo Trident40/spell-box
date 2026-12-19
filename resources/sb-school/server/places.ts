@@ -9,13 +9,32 @@ export interface Spot { x: number; y: number; z: number; yaw?: number; region?: 
 /** Slack around a room's box, in centimetres, so standing in the doorway or on a desk still counts. */
 const VOLUME_SLACK = 150;
 
+type Volume = NonNullable<Place['volume']>;
+
+/** A box's turn, worked out once: every student is checked against their room every few seconds. */
+const turns = new WeakMap<Volume, { cos: number; sin: number; reach: number }>();
+const turnOf = (v: Volume) => {
+  let t = turns.get(v);
+  if (!t) {
+    const a = (-v.yaw * Math.PI) / 180;
+    // Nothing further than this from the centre (on the floor plan) can be inside, however it's turned.
+    t = { cos: Math.cos(a), sin: Math.sin(a), reach: Math.hypot(v.extent.x, v.extent.y) };
+    turns.set(v, t);
+  }
+  return t;
+};
+
 /** Is a spot inside a turned box (centre, half-size, yaw in degrees)? */
-export function inVolume(v: NonNullable<Place['volume']>, at: Spot, slack = VOLUME_SLACK): boolean {
-  const dx = at.x - v.center.x, dy = at.y - v.center.y, dz = at.z - v.center.z;
-  const a = (-v.yaw * Math.PI) / 180;
-  const lx = dx * Math.cos(a) - dy * Math.sin(a);
-  const ly = dx * Math.sin(a) + dy * Math.cos(a);
-  return Math.abs(lx) <= v.extent.x + slack && Math.abs(ly) <= v.extent.y + slack && Math.abs(dz) <= v.extent.z + slack;
+export function inVolume(v: Volume, at: Spot, slack = VOLUME_SLACK): boolean {
+  const dz = at.z - v.center.z;
+  if (Math.abs(dz) > v.extent.z + slack) return false;
+  const dx = at.x - v.center.x, dy = at.y - v.center.y;
+  const t = turnOf(v);
+  const reach = t.reach + slack * 1.5;
+  if (dx * dx + dy * dy > reach * reach) return false; // nowhere near: skip the turn
+  const lx = dx * t.cos - dy * t.sin;
+  const ly = dx * t.sin + dy * t.cos;
+  return Math.abs(lx) <= v.extent.x + slack && Math.abs(ly) <= v.extent.y + slack;
 }
 
 /**
