@@ -5,9 +5,9 @@
 import { el, glyph, on, onLanguage, send, t, useLocales } from '@spellbox/ui-kit';
 import { locales } from '../locales/index.js';
 import {
-  activityScreen, btn, dialogOpen, historyScreen, icon, playerScreen, playersScreen, reportsScreen, serverScreen, told, toast, listsFrom, type ServerState,
+  activityScreen, ago, btn, dialogOpen, historyScreen, icon, playerScreen, playersScreen, reportsScreen, serverScreen, told, toast, listsFrom, type ServerState,
 } from '../shared/screens.js';
-import type { Backend, Context, Lists, PlayerRow } from '../shared/types.js';
+import type { Backend, Context, Lists, PlayerRow, ReportRecord } from '../shared/types.js';
 
 useLocales(locales);
 
@@ -45,10 +45,11 @@ const copy = (text: string) => send('copy', { text });
  * ===================================================================================== */
 
 interface MenuState {
-  me: { name: string; source: number; perms: string[]; self: { noclip: boolean; invisible: boolean; god: boolean; ids: boolean; spectating: number | null } };
+  me: { name: string; source: number; perms: string[]; self: SelfState };
   players: PlayerRow[];
   server: { version: string; uptimeSeconds: number; players: number; peak: number; restart: { in: number; reason: string } | null };
   reports: number;
+  latestReports?: ReportRecord[];
   durations?: string[];
   weather?: string[];
   clock?: ServerState['clock'];
@@ -63,6 +64,8 @@ interface MenuState {
   features?: Lists['features'];
   web?: boolean;
 }
+type SelfState = { noclip: boolean; invisible: boolean; god: boolean; ids: boolean; spectating: number | null };
+type Toggle = 'noclip' | 'invisible' | 'god' | 'ids';
 
 const menu = document.getElementById('staff')!;
 let ctx: Context | null = null;
@@ -82,14 +85,16 @@ const tabs = el('nav', { class: 'adm-tabs' });
 const homeBox = el('section', { class: 'sbx-screen adm-home' });
 let poll = 0;
 
-const TABS: [string, string, string, string | null][] = [
-  ['home', 'home', 'Main', null],
-  ['players', 'users', 'Players', 'admin.players'],
-  ['reports', 'flag', 'Reports', 'admin.reports'],
-  ['history', 'clock', 'History', 'admin.history'],
-  ['activity', 'wand', 'Log', 'admin.panel'],
-  ['server', 'server', 'Server', null],
+const TABS: [id: string, icon: string, label: string, perm: string | null][] = [
+  ['home', 'home', 'admin.menu.tab.home', null],
+  ['players', 'users', 'admin.menu.tab.players', 'admin.players'],
+  ['reports', 'flag', 'admin.menu.tab.reports', 'admin.reports'],
+  ['history', 'clock', 'admin.menu.tab.history', 'admin.history'],
+  ['activity', 'wand', 'admin.menu.tab.activity', 'admin.panel'],
+  ['server', 'server', 'admin.menu.tab.server', null],
 ];
+/** The tabs this staff member can open, in order: number keys 1-6 pick from these. */
+let visibleTabs: string[] = [];
 
 function build(s: MenuState) {
   const perms = new Set(s.me.perms);
@@ -103,32 +108,46 @@ function build(s: MenuState) {
     server: serverScreen(ctx, () => void refresh()),
     activity: activityScreen(ctx),
   };
-  tabs.replaceChildren(...TABS.filter(([, , , p]) => !p || perms.has(p)).map(([id, ic, label]) => {
-    const b = el('button', { type: 'button', class: `adm-tab${id === tab ? ' on' : ''}`, 'data-tab': id }, icon(ic), el('span', {}, label), id === 'reports' ? el('i', { class: 'badge sb-seal', hidden: '' }) : null);
+  const shown = TABS.filter(([, , , p]) => !p || perms.has(p));
+  visibleTabs = shown.map(([id]) => id);
+  if (!visibleTabs.includes(tab)) tab = 'home';
+  tabs.replaceChildren(...shown.map(([id, ic, key], i) => {
+    const b = el('button', { type: 'button', class: `adm-tab${id === tab ? ' on' : ''}`, 'data-tab': id, title: `${t(key)} (${i + 1})` },
+      icon(ic), el('span', {}, t(key)), id === 'reports' ? el('i', { class: 'badge sb-seal', hidden: '' }) : null);
     b.addEventListener('click', () => show(id));
     return b;
   }));
-  const close = btn('', { icon: 'close', kind: 'quiet', title: 'Close (Esc)', onClick: () => send('close') });
+  const close = btn('', { icon: 'close', kind: 'quiet', title: t('admin.menu.close'), onClick: () => send('close') });
   menu.replaceChildren(
     el('div', { class: 'adm-panel frame' },
       el('header', { class: 'adm-head' },
         el('div', { class: 'adm-mark' }, glyph('shield', 'ic', true)),
-        el('div', { class: 'adm-title' }, el('b', {}, 'Staff'), el('small', {}, s.me.name)),
+        el('div', { class: 'adm-title' }, el('b', {}, t('admin.menu.title')), el('small', {}, s.me.name)),
+        headOnline,
         close),
       tabs, body),
     cardBox);
   cardBox.hidden = true;
+  playersSig = '';
+  buildHome(s);
   paint(s);
   show(tab);
 }
 
+/** Players, the badge, the front page: everything the five-second poll can change. */
+let playersSig = '';
+const headOnline = el('span', { class: 'adm-online' });
 function paint(s: MenuState) {
   state = { ...state, ...s } as MenuState;
   if (!ctx || !screens) return;
-  screens.players.set(s.players);
+  // Redrawing an unchanged list throws away hover and scroll for nothing; only redraw on a change.
+  const sig = JSON.stringify(s.players);
+  if (sig !== playersSig) { playersSig = sig; screens.players.set(s.players); }
   screens.server.set({ restart: s.server.restart, clock: state.clock ?? null });
   const badge = tabs.querySelector('.badge') as HTMLElement | null;
-  if (badge) { badge.hidden = !s.reports; badge.textContent = String(s.reports); }
+  if (badge) { badge.hidden = !s.reports; badge.textContent = s.reports > 99 ? '99+' : String(s.reports); }
+  headOnline.replaceChildren(glyph('flame', 'sb-lamp green'), el('span', {}, String(s.server.players)));
+  headOnline.title = t('admin.menu.stat.online');
   paintHome();
 }
 
@@ -157,67 +176,141 @@ function openCard(q: { source?: number; accountId?: string }) {
 }
 function closeCard() { cardBox.hidden = true; }
 
-async function refresh() {
+/** One poll at a time: a slow server shouldn't pile requests up behind each other. */
+let refreshing: Promise<void> | null = null;
+function refresh(): Promise<void> {
+  refreshing ??= (async () => {
+    try {
+      const s = await call<MenuState>('refresh');
+      if (s && 'me' in s && !menu.hidden) paint(s);
+    } catch { /* the next tick tries again */ } finally { refreshing = null; }
+  })();
+  return refreshing;
+}
+
+/* ---------- the Main tab ---------- *
+ * Built once when the menu opens, then only the numbers, switches and reports are updated, so
+ * whatever staff are typing in the teleport or announce boxes survives the poll.
+ */
+
+const home = {
+  stats: el('div', { class: 'adm-stats' }),
+  restart: el('div', { class: 'sbx-callout warn adm-restart', hidden: '' }),
+  toggles: el('div', { class: 'adm-toggles' }),
+  quick: el('div', { class: 'sbx-btns adm-quick' }),
+  reports: el('div', { class: 'adm-reports' }),
+  footer: el('p', { class: 'sbx-hint adm-foot' }),
+};
+const toggleEls = new Map<Toggle, HTMLButtonElement>();
+let spectateBtn: HTMLElement | null = null;
+
+const TOGGLES: [Toggle, string, string][] = [
+  ['noclip', 'wand', 'admin.noclip'], ['invisible', 'ghost', 'admin.ghost'], ['god', 'shield', 'admin.ghost'], ['ids', 'hash', 'admin.ids'],
+];
+
+function buildHome(s: MenuState) {
+  const can = (p: string) => !!ctx?.perms.has(p);
+  toggleEls.clear();
+  home.toggles.replaceChildren(...TOGGLES.filter(([, , perm]) => can(perm)).map(([id, ic]) => {
+    const b = el('button', { type: 'button', class: 'adm-toggle', 'aria-pressed': 'false' },
+      el('span', { class: 'adm-toggle-ic' }, icon(ic)),
+      el('span', { class: 'adm-toggle-text' }, el('b', {}, t(`admin.menu.${id}`)), el('small', {}, t(`admin.menu.${id}.hint`))),
+      el('span', { class: 'adm-switch' }, el('i'))) as HTMLButtonElement;
+    b.addEventListener('click', () => void flip(id, b));
+    toggleEls.set(id, b);
+    return b;
+  }));
+
+  spectateBtn = btn(t('admin.menu.stopSpectating'), { icon: 'eye', kind: 'gold', onClick: async () => { told(await backend.act('spectate', { target: 'stop' })); void refresh(); } });
+  home.quick.replaceChildren(...[
+    can('admin.heal') ? btn(t('admin.menu.healMe'), { icon: 'heart', onClick: async () => { told(await backend.act('heal', { target: 'me' })); } }) : null,
+    can('admin.teleport') ? btn(t('admin.menu.toMarker'), { icon: 'pin', onClick: () => send('tpm') }) : null,
+    can('admin.getloc') ? btn(t('admin.menu.copyPos'), { icon: 'copy', onClick: () => send('getloc') }) : null,
+    s.web ? btn(t('admin.menu.webLink'), { icon: 'link', onClick: async () => { const r = await call<{ ok: boolean; message?: string; error?: string }>('panel'); told(r.ok ? { ok: true, message: t('admin.menu.webLinkCopied') } : r); } }) : null,
+    spectateBtn,
+  ].filter(Boolean) as HTMLElement[]);
+
+  homeBox.replaceChildren(...([
+    home.stats,
+    home.restart,
+    can('admin.reports') ? el('div', { class: 'sbx-block' }, el('div', { class: 'sbx-row-head' }, el('h3', {}, t('admin.menu.reportsTitle')),
+      el('button', { type: 'button', class: 'sbx-link adm-more' }, t('admin.menu.reportsAll'))), home.reports) : null,
+    home.toggles.childElementCount ? el('h3', {}, t('admin.menu.you')) : null,
+    home.toggles.childElementCount ? home.toggles : null,
+    home.quick,
+    can('admin.teleport') ? el('div', { class: 'sbx-block' }, el('h3', {}, t('admin.menu.tpTitle')), coordsForm()) : null,
+    can('admin.announce') ? el('div', { class: 'sbx-block' }, el('h3', {}, t('admin.menu.announceTitle')), announceForm()) : null,
+    home.footer,
+  ].filter(Boolean) as Node[]));
+  homeBox.querySelector('.adm-more')?.addEventListener('click', () => show('reports'));
+}
+
+/** A switch on the Main tab. Locked while the server answers, and set to what the server says. */
+async function flip(id: Toggle, b: HTMLButtonElement) {
+  if (!state || b.classList.contains('busy')) return;
+  const want = !state.me.self[id];
+  b.classList.add('busy');
   try {
-    const s = await call<MenuState>('refresh');
-    if (s && 'me' in s) paint(s);
-  } catch { /* the next tick tries again */ }
+    const r = await backend.act(id, { on: want });
+    if (told(r)) {
+      const on = r.ok ? (r.data as { on?: unknown } | undefined)?.on : undefined;
+      state.me.self[id] = typeof on === 'boolean' ? on : want;
+      paintHome();
+      if (id === 'noclip' && state.me.self.noclip) send('close');
+    }
+  } finally { b.classList.remove('busy'); }
 }
 
-/* ---------- the Main tab ---------- */
-
-function toggleCard(id: 'noclip' | 'invisible' | 'god' | 'ids', label: string, hint: string, ic: string, perm: string) {
-  if (!ctx?.perms.has(perm) || !state) return null;
-  const onNow = state.me.self[id];
-  const b = el('button', { type: 'button', class: `adm-toggle${onNow ? ' on' : ''}` },
-    el('span', { class: 'adm-toggle-ic' }, icon(ic)),
-    el('span', { class: 'adm-toggle-text' }, el('b', {}, label), el('small', {}, hint)),
-    el('span', { class: 'adm-switch' }, el('i')));
-  b.addEventListener('click', async () => {
-    const r = await backend.act(id, { on: !state!.me.self[id] });
-    if (told(r)) { state!.me.self[id] = !state!.me.self[id]; paintHome(); if (id === 'noclip' && state!.me.self.noclip) send('close'); }
-  });
-  return b;
-}
+const uptime = (up: number) => (up >= 3600 ? `${Math.floor(up / 3600)}h ${Math.floor((up % 3600) / 60)}m` : `${Math.floor(up / 60)}m`);
 
 function paintHome() {
   if (!ctx || !state) return;
   const s = state;
-  const up = s.server.uptimeSeconds;
-  const stat = (n: string | number, l: string) => el('div', { class: 'adm-stat' }, el('b', {}, String(n)), el('small', {}, l));
-  const can = (p: string) => ctx!.perms.has(p);
-  const quick = [
-    can('admin.heal') ? btn('Heal me', { icon: 'heart', onClick: async () => { told(await backend.act('heal', { target: 'me' })); } }) : null,
-    can('admin.teleport') ? btn('To map marker', { icon: 'pin', onClick: () => send('tpm') }) : null,
-    can('admin.getloc') ? btn('Copy my position', { icon: 'copy', onClick: () => send('getloc') }) : null,
-    s.web ? btn('Web panel link', { icon: 'link', onClick: async () => { const r = await call<{ ok: boolean; message?: string; error?: string }>('panel'); told(r.ok ? { ok: true, message: 'Login link copied. Paste it in your browser (works once, 5 minutes).' } : r); } }) : null,
-    s.me.self.spectating !== null ? btn('Stop spectating', { icon: 'eye', kind: 'gold', onClick: async () => { told(await backend.act('spectate', { target: 'stop' })); void refresh(); } }) : null,
-  ].filter(Boolean) as HTMLElement[];
+  const stat = (n: string | number, key: string, ic: string, hot = false) =>
+    el('div', { class: `adm-stat${hot ? ' hot' : ''}` }, icon(ic), el('b', {}, String(n)), el('small', {}, t(key)));
+  home.stats.replaceChildren(
+    stat(s.server.players, 'admin.menu.stat.online', 'users'), stat(s.server.peak, 'admin.menu.stat.peak', 'star'),
+    stat(uptime(s.server.uptimeSeconds), 'admin.menu.stat.uptime', 'clock'), stat(s.reports, 'admin.menu.stat.reports', 'flag', s.reports > 0));
 
-  homeBox.replaceChildren(...([
-    el('div', { class: 'adm-stats' },
-      stat(s.server.players, 'online'), stat(s.server.peak, 'peak'),
-      stat(up >= 3600 ? `${Math.floor(up / 3600)}h ${Math.floor((up % 3600) / 60)}m` : `${Math.floor(up / 60)}m`, 'uptime'),
-      stat(s.reports, 'open reports')),
-    s.server.restart ? el('div', { class: 'sbx-callout warn' }, icon('power'), el('span', {}, `Restart in ${Math.ceil(s.server.restart.in / 60)} min · ${s.server.restart.reason}`)) : null,
-    el('h3', {}, 'You'),
-    el('div', { class: 'adm-toggles' },
-      toggleCard('noclip', 'Noclip', 'Fly through walls, unseen', 'wand', 'admin.noclip'),
-      toggleCard('invisible', 'Invisible', 'Nobody else can see you', 'ghost', 'admin.ghost'),
-      toggleCard('god', 'God mode', 'Nothing can hurt you', 'shield', 'admin.ghost'),
-      toggleCard('ids', 'Show IDs', 'Session numbers over heads', 'hash', 'admin.ids')),
-    quick.length ? el('div', { class: 'sbx-btns adm-quick' }, ...quick) : null,
-    can('admin.teleport') ? el('div', { class: 'sbx-block' }, el('h3', {}, 'Teleport to coordinates'), coordsForm()) : null,
-    can('admin.announce') ? el('div', { class: 'sbx-block' }, el('h3', {}, 'Announce'), announceForm()) : null,
-    el('p', { class: 'sbx-hint' }, `Spell-Box ${s.server.version}. Esc closes, /admin or your staff key opens.`),
-  ].filter(Boolean) as Node[]));
+  home.restart.hidden = !s.server.restart;
+  if (s.server.restart) home.restart.replaceChildren(icon('power'), el('span', {}, t('admin.menu.restart', { minutes: Math.ceil(s.server.restart.in / 60), reason: s.server.restart.reason })));
+
+  for (const [id, b] of toggleEls) {
+    const on = s.me.self[id];
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+  if (spectateBtn) spectateBtn.hidden = s.me.self.spectating === null;
+  home.footer.textContent = t('admin.menu.footer', { version: s.server.version });
+  paintReports(s.latestReports ?? []);
+}
+
+let reportsSig = '';
+function paintReports(list: ReportRecord[]) {
+  const sig = JSON.stringify(list.map((r) => [r.ref, r.status, r.handlerName]));
+  if (sig === reportsSig && home.reports.childElementCount) return;
+  reportsSig = sig;
+  if (!list.length) { home.reports.replaceChildren(el('div', { class: 'sbx-empty adm-calm' }, t('admin.menu.reportsNone'))); return; }
+  home.reports.replaceChildren(...list.map((r) => {
+    const who = r.targetName ? `${r.reporterName} → ${r.targetName}` : r.reporterName;
+    const take = r.status === 'open' && ctx?.perms.has('admin.reports')
+      ? btn(t('admin.menu.reportTake'), { icon: 'flag', kind: 'quiet', onClick: async () => { if (told(await backend.act('report', { ref: r.ref, status: 'claimed' }))) void refresh(); } })
+      : el('small', { class: 'sbx-dim' }, t('admin.menu.reportTaken', { name: r.handlerName ?? '?' }));
+    const row = el('div', { class: `adm-report ${r.status}` },
+      el('div', { class: 'adm-report-main' },
+        el('div', { class: 'adm-report-top' }, el('code', {}, r.ref), el('b', {}, who), el('span', { class: 'sbx-dim' }, ago(r.createdAt))),
+        el('div', { class: 'adm-report-msg' }, r.message)),
+      take);
+    row.querySelector('.adm-report-main')!.addEventListener('click', () => show('reports'));
+    return row;
+  }));
 }
 
 function coordsForm() {
-  const x = el('input', { type: 'text', placeholder: 'x   y   z  (paste from /getloc works too)' }) as HTMLInputElement;
-  const go = btn('Go', { icon: 'pin', onClick: async () => {
+  const x = el('input', { type: 'text', placeholder: t('admin.menu.tpPlaceholder') }) as HTMLInputElement;
+  const go = btn(t('admin.menu.tpGo'), { icon: 'pin', onClick: async () => {
     const n = (x.value.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
-    if (n.length < 3) return toast('Three numbers: x y z.', false);
+    if (n.length < 3) return toast(t('admin.menu.tpNeed'), false);
     told(await backend.act('tp', { x: n[0], y: n[1], z: n[2], ...(n[3] !== undefined ? { yaw: n[3] } : {}) }));
   } });
   x.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
@@ -225,8 +318,13 @@ function coordsForm() {
 }
 
 function announceForm() {
-  const tx = el('input', { type: 'text', maxlength: '400', placeholder: 'Everyone sees this on screen' }) as HTMLInputElement;
-  const go = btn('Send', { icon: 'megaphone', onClick: async () => { if (tx.value.trim() && told(await backend.act('announce', { text: tx.value }))) tx.value = ''; } });
+  const tx = el('input', { type: 'text', maxlength: '400', placeholder: t('admin.menu.announcePlaceholder') }) as HTMLInputElement;
+  let sending = false;
+  const go = btn(t('admin.menu.announceSend'), { icon: 'megaphone', onClick: async () => {
+    if (sending || !tx.value.trim()) return;
+    sending = true; go.disabled = true;
+    try { if (told(await backend.act('announce', { text: tx.value }))) tx.value = ''; } finally { sending = false; go.disabled = false; }
+  } });
   tx.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
   return el('div', { class: 'sbx-inline' }, tx, go);
 }
@@ -247,12 +345,41 @@ on('menu-close', () => {
   document.querySelectorAll('.sbx-veil').forEach((v) => v.remove());
 });
 
+const typing = (e: KeyboardEvent) => {
+  const tg = e.target as HTMLElement | null;
+  return !!tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT' || tg.isContentEditable);
+};
+
 window.addEventListener('keydown', (e) => {
   // F7 closes it from inside too: while the page has the keyboard, the game's keybind can't fire.
   if (e.key === 'F7' && !menu.hidden) { e.preventDefault(); send('close'); return; }
-  if (e.key !== 'Escape' || menu.hidden || dialogOpen()) return;
-  e.preventDefault();
-  if (!cardBox.hidden) closeCard(); else send('close');
+  if (menu.hidden || dialogOpen()) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    // In a box: the first Esc leaves the box, the next one closes.
+    if (typing(e)) { (e.target as HTMLElement).blur(); return; }
+    if (!cardBox.hidden) closeCard(); else send('close');
+    return;
+  }
+  if (typing(e) || e.ctrlKey || e.altKey || e.metaKey) return;
+  // 1-6: jump between tabs. "/": find a player.
+  if (/^[1-9]$/.test(e.key)) {
+    const id = visibleTabs[Number(e.key) - 1];
+    if (id) { e.preventDefault(); show(id); }
+    return;
+  }
+  if (e.key === '/' && visibleTabs.includes('players') && screens) {
+    e.preventDefault();
+    show('players');
+    (screens.players.root.querySelector('input[type=search]') as HTMLInputElement | null)?.focus();
+  }
+});
+
+// A new report while the menu is open: the badge and the front page catch up straight away.
+on('notice', (n: { kind?: string }) => {
+  if (n?.kind !== 'report' || menu.hidden) return;
+  void refresh();
+  if (tab === 'reports') screens?.reports.load();
 });
 
 /* =====================================================================================
@@ -262,13 +389,18 @@ window.addEventListener('keydown', (e) => {
 const notices = document.getElementById('notices')!;
 const ICON_FOR: Record<string, string> = { announce: 'megaphone', dm: 'mail', restart: 'power', report: 'flag', info: 'shield' };
 
-on('notice', (n: { kind: string; title?: string; text: string; by?: string; seconds?: number }) => {
-  if (!n?.text) return;
-  const card = el('div', { class: `notice ${n.kind}` },
+on('notice', (n: { kind: string; title?: string; text?: string; key?: string; by?: string; seconds?: number }) => {
+  // The client script sends its own lines as a key, so they come out in the player's language.
+  const text = n?.key ? t(n.key) : n?.text;
+  if (!text) return;
+  // The same line twice in a row (a double click, a key held down) just restarts the one on screen.
+  const same = Array.from(notices.children).find((c) => !c.classList.contains('out') && (c as HTMLElement).dataset.text === `${n.kind}|${text}`) as HTMLElement | undefined;
+  same?.remove();
+  const card = el('div', { class: `notice ${n.kind}`, 'data-text': `${n.kind}|${text}` },
     el('div', { class: 'notice-ic' }, icon(ICON_FOR[n.kind] ?? 'shield')),
     el('div', { class: 'notice-body' },
       n.title ? el('div', { class: 'notice-title' }, n.title, n.by ? el('span', {}, ` · ${n.by}`) : null) : null,
-      el('div', { class: 'notice-text' }, n.text)),
+      el('div', { class: 'notice-text' }, text)),
     el('div', { class: 'notice-bar' }));
   const ms = Math.max(3, Math.min(n.seconds ?? 8, 120)) * 1000;
   (card.querySelector('.notice-bar') as HTMLElement).style.animationDuration = `${ms}ms`;
@@ -329,11 +461,15 @@ const toastPlayer = (text: string) => {
 const specBox = document.getElementById('spectate')!;
 on('spectate', ({ on: isOn, label }: { on: boolean; label?: string }) => {
   specBox.hidden = !isOn;
-  if (isOn) specBox.replaceChildren(icon('eye'), el('span', {}, 'Spectating ', el('b', {}, label ?? '')), el('kbd', {}, 'Backspace'), el('span', { class: 'dim' }, 'to stop'));
+  if (isOn) specBox.replaceChildren(icon('eye'), el('span', {}, t('admin.spectate.watching'), ' ', el('b', {}, label ?? '')), el('kbd', {}, 'Backspace'), el('span', { class: 'dim' }, t('admin.spectate.stop')));
 });
 
 // Text that changes with the language (the warning screen is the only long-lived bit).
-onLanguage(() => { if (!warnBox.hidden && warnQueue.length) nextWarn(); });
+onLanguage(() => {
+  if (!warnBox.hidden && warnQueue.length) nextWarn();
+  // The menu's own words: build it again in the new language, keeping the tab.
+  if (!menu.hidden && state) build(state);
+});
 
 // Tell the client script we're listening; until then everything it sends is held back.
 send('ready');
