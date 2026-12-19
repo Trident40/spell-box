@@ -142,7 +142,7 @@ export function createAdmin(sb: SpellBoxServerApi, store: AdminStore, config: Ad
   const listeners = new Set<(a: Activity) => void>();
   const frozen = new Set<number>();
   const ghosts = { invisible: new Set<number>(), god: new Set<number>() };
-  const spectators = new Map<number, { target: number; back: Spot | null }>();
+  const spectators = new Map<number, { target: number; back: Spot | null; area?: string; last?: Spot; label: string }>();
   const restart = { at: null as number | null, reason: '' };
 
   const say = (source: number, msg: string) => sb.sendChat(source, msg);
@@ -271,8 +271,9 @@ export function createAdmin(sb: SpellBoxServerApi, store: AdminStore, config: Ad
     frozen.delete(source);
     ghosts.invisible.delete(source);
     ghosts.god.delete(source);
-    const s = spectators.get(source);
-    if (s) spectators.delete(source);
+    spectators.delete(source);
+    // The next player to get this source number shouldn't be "sent back" to someone else's spot.
+    lastSpot.delete(source);
     for (const [who, st] of spectators) if (st.target === source) stopSpectate(who, true);
   });
 
@@ -293,10 +294,23 @@ export function createAdmin(sb: SpellBoxServerApi, store: AdminStore, config: Ad
   }
 
   sb.every(250, () => {
+    if (!spectators.size) return;
+    // Several staff can watch the same player: read each target once per tick.
+    const seen = new Map<number, Spot | null>();
     for (const [source, s] of spectators) {
-      const at = world?.where(s.target);
+      if (!seen.has(s.target)) seen.set(s.target, world?.where(s.target) ?? null);
+      const at = seen.get(s.target);
       if (!at) continue;
-      sb.push(source, 'sb-admin:spectate', { on: true, target: s.target, at, label: label(s.target) });
+      // They took a floo or a portkey to another map: follow them there, the camera can't cross maps.
+      if (s.area && at.area !== s.area) {
+        world?.teleport(source, at, false);
+        s.label = label(s.target);
+      }
+      s.area = at.area;
+      // Standing still: nothing new to send.
+      if (s.last && s.last.x === at.x && s.last.y === at.y && s.last.z === at.z && s.last.yaw === at.yaw) continue;
+      s.last = at;
+      sb.push(source, 'sb-admin:spectate', { on: true, target: s.target, at, label: s.label });
     }
   });
 
@@ -422,8 +436,9 @@ export function createAdmin(sb: SpellBoxServerApi, store: AdminStore, config: Ad
     if (t.source !== undefined) sb.accounts.kick(t.source, banScreen(t.source, ban));
     // Anyone else online on the same PC or account goes too.
     for (const s of [...sb.getConnected()]) {
+      if (s === t.source) continue;
       const d = sb.accounts.details(s);
-      if (d && s !== t.source && store.findBan(d.spellboxId, matchIds(d))?.id === ban.id) sb.accounts.kick(s, banScreen(s, ban));
+      if (d && store.covers(ban, d.spellboxId, matchIds(d))) sb.accounts.kick(s, banScreen(s, ban));
     }
     record(actor, 'banned', `${t.name}${t.accountId ? ` (${t.accountId})` : ''}`, `${formatDuration(ms)}: ${reason} [${ban.ref}]`);
     return ok(`Banned ${t.name} ${ms > 0 ? `for ${formatDuration(ms)}` : 'permanently'} (${ban.ref}).`, ban);
@@ -559,9 +574,10 @@ export function createAdmin(sb: SpellBoxServerApi, store: AdminStore, config: Ad
     noclip.delete(me);
     if (mine && mine.area !== at.area) world?.teleport(me, at, false);
     const back = spectators.get(me)?.back ?? mine ?? null;
-    spectators.set(me, { target: s, back });
+    const name = label(s);
+    spectators.set(me, { target: s, back, area: at.area, last: at, label: name });
     world?.setGhost(me, true);
-    sb.push(me, 'sb-admin:spectate', { on: true, target: s, at, label: label(s) });
+    sb.push(me, 'sb-admin:spectate', { on: true, target: s, at, label: name });
     record(actor, 'is spectating', label(s), '');
     return ok(`Spectating ${label(s)}. Press Backspace (or /spectate) to stop.`);
   });
@@ -670,15 +686,21 @@ export function createAdmin(sb: SpellBoxServerApi, store: AdminStore, config: Ad
   action('report', 'admin.reports', async (actor, input) => {
     const ref = clean(input.ref, 16);
     const status = input.status === 'closed' || input.status === 'claimed' || input.status === 'open' ? input.status : 'claimed';
+    const before = await store.report(ref);
+    if (!before) return no(`No report ${ref || '?'}.`);
+    // Closing twice would tell the player twice; taking your own report again changes nothing.
+    if (status === 'closed' && before.status === 'closed') return no(`${before.ref} is already closed${before.handlerName ? ` (by ${before.handlerName})` : ''}.`);
+    if (status === 'claimed' && before.status === 'claimed' && before.handlerId === actor.accountId) return ok(`You already have ${before.ref}.`, before);
     const r = await store.updateReport(ref, { status, handlerId: actor.accountId, handlerName: actor.name, ...(input.note !== undefined ? { note: clean(input.note, 500) } : {}) });
     if (!r) return no(`No report ${ref || '?'}.`);
-    if (status === 'closed') {
-      const who = sb.accounts.resolve(r.reporterId);
-      if (who !== undefined) sb.push(who, 'sb-admin:notice', { kind: 'info', text: tr(who, 'admin.report.closed', { ref: r.ref, note: r.note || '-' }), seconds: 10 });
-    }
+    const who = sb.accounts.resolve(r.reporterId);
+    if (who !== undefined && status === 'closed') sb.push(who, 'sb-admin:notice', { kind: 'info', text: tr(who, 'admin.report.closed', { ref: r.ref, note: r.note || '-' }), seconds: 10 });
+    // The first time someone picks it up, the player hears their report is being looked at.
+    if (who !== undefined && status === 'claimed' && before.status === 'open') sb.push(who, 'sb-admin:notice', { kind: 'info', text: tr(who, 'admin.report.claimed', { ref: r.ref }), seconds: 6 });
     record(actor, `${status === 'closed' ? 'closed' : status === 'claimed' ? 'took' : 'reopened'} report`, r.ref, r.note ?? '');
     notifyReports(r);
-    return ok(`Report ${r.ref} ${status}.`, r);
+    const from = status === 'claimed' && before.status === 'claimed' && before.handlerName ? ` (taken over from ${before.handlerName})` : '';
+    return ok(`Report ${r.ref} ${status}${from}.`, r);
   });
 
   action('role', 'admin.roles', async (actor, input) => {
@@ -714,16 +736,34 @@ export function createAdmin(sb: SpellBoxServerApi, store: AdminStore, config: Ad
     const a = actorFor(source);
     record(a, on ? 'noclip on' : 'noclip off', null, '');
   }
-  sb.on('account:disconnected', (source: number) => { noclip.delete(source); showingIds.delete(source); });
+  sb.on('account:disconnected', (source: number) => { noclip.delete(source); showingIds.delete(source); sentIds.delete(source); });
 
   /* ---------------- session numbers over heads ---------------- */
 
   const showingIds = new Set<number>();
-  function pushIds(source: number) {
-    const list = players().filter((r) => r.source !== source).map((r) => ({ id: r.source, text: `[${r.session}] ${r.character?.name ?? r.nickname}` }));
+  /** What each staff member was last sent, so a quiet server doesn't re-send the same labels every few seconds. */
+  const sentIds = new Map<number, string>();
+  const idLabels = () => sb.getConnected().map((s) => {
+    const d = sb.accounts.details(s);
+    if (!d) return null;
+    const data = sb.getPlayer(s)?.data;
+    const name = data ? `${data.charinfo.firstName} ${data.charinfo.lastName}`.trim() : d.nickname;
+    return { id: s, text: `[${d.sessionId}] ${name}` };
+  }).filter((x): x is { id: number; text: string } => !!x);
+  function pushIds(source: number, all = idLabels(), force = true) {
+    const list = all.filter((r) => r.id !== source);
+    const sig = JSON.stringify(list);
+    // The client keeps a label 20 seconds, so an unchanged list is still sent again every 12 or so.
+    const key = `${sig}|${Math.floor(clock() / 12_000)}`;
+    if (!force && sentIds.get(source) === key) return;
+    sentIds.set(source, key);
     sb.push(source, 'sb-admin:ids', { on: true, list });
   }
-  sb.every(4_000, () => { for (const s of showingIds) pushIds(s); });
+  sb.every(4_000, () => {
+    if (!showingIds.size) return;
+    const all = idLabels();
+    for (const s of showingIds) pushIds(s, all, false);
+  });
 
   /* ---------------- reports from players ---------------- */
 
@@ -781,13 +821,15 @@ export function createAdmin(sb: SpellBoxServerApi, store: AdminStore, config: Ad
     let source = q.source;
     let accountId = q.accountId ?? null;
     if (source !== undefined) accountId = sb.accounts.details(source)?.spellboxId ?? accountId;
-    else if (accountId) source = (await sb.accounts.profile(accountId))?.online?.source;
+    // The profile, the record and the roles don't depend on each other: ask for all three at once
+    // (and the profile only once, it also says whether they're online).
+    const [profile, history, roles] = accountId
+      ? await Promise.all([sb.accounts.profile(accountId), store.history({ accountId, limit: 100 }).then((h) => h.rows), sb.permissions.rolesOf(accountId)])
+      : [undefined, [] as ActionRecord[], [] as string[]];
+    if (source === undefined) source = profile?.online?.source;
     const live = source !== undefined ? row(source) : undefined;
     const conn = source !== undefined ? sb.accounts.details(source) : undefined;
     const p = source !== undefined ? sb.getPlayer(source) : undefined;
-    const profile = accountId ? await sb.accounts.profile(accountId) : undefined;
-    const history = accountId ? (await store.history({ accountId, limit: 100 })).rows : [];
-    const roles = accountId ? await sb.permissions.rolesOf(accountId) : [];
     return {
       live: live ?? null,
       connection: conn ? { ping: conn.ping, connectedAt: conn.connectedAt, discord: conn.discordName || conn.discordId || '', steam: conn.steamId, epic: conn.epicId, arcaneId: conn.arcaneId, ip: conn.ip, hardwareId: conn.hardwareId } : null,

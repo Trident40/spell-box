@@ -517,3 +517,109 @@ describe('sb-admin character editing', () => {
     assert.ok(Array.isArray(d.character.spells));
   });
 });
+
+describe('sb-admin store and staff workflow', () => {
+  it('finds bans by account or identifier, lets expired and lifted ones go, and learns new PCs', async () => {
+    let now = Date.parse('2026-06-01T12:00:00Z');
+    w = await boot({ adminWorld: fakeWorld().world, clock: () => now });
+    const store = w.admin!.admin.store;
+    const base = { citizenId: null, reason: 'test', authorId: 'console', authorName: 'Console' } as const;
+    // A pile of bans, so the lookups have something to search through.
+    for (let i = 0; i < 60; i++) await store.add({ ...base, kind: 'ban', accountId: `SB-F${String(i).padStart(5, '0')}`, targetName: `filler ${i}`, ids: [`arcane:f${i}`], expiresAt: null });
+    const short = await store.add({ ...base, kind: 'ban', accountId: 'SB-SHORT1', targetName: 'Short', ids: ['hwid:short'], expiresAt: new Date(now + 60_000).toISOString() });
+    const perm = await store.add({ ...base, kind: 'ban', accountId: 'SB-PERM01', targetName: 'Perm', ids: ['arcane:perm'], expiresAt: null });
+    assert.match(perm.ref, /^B-/);
+    assert.ok(perm.id > short.id, 'the new row knows its id');
+
+    assert.equal(store.findBan('SB-SHORT1', [])?.ref, short.ref);
+    assert.equal(store.findBan(null, ['hwid:short'])?.ref, short.ref);
+    assert.equal(store.findBan('SB-NOBODY', ['arcane:perm', 'ip:1.2.3.4'])?.ref, perm.ref);
+    assert.equal(store.findBan('SB-NOBODY', ['arcane:nope']), undefined);
+    assert.equal(store.activeBans().length, 62);
+
+    now += 2 * 60_000;
+    assert.equal(store.findBan('SB-SHORT1', ['hwid:short']), undefined, 'expired');
+    assert.equal(store.activeBans().length, 61);
+
+    await store.addBanIds(perm, ['arcane:newpc']);
+    assert.equal(store.findBan(null, ['arcane:newpc'])?.ref, perm.ref, 'a new PC is caught too');
+
+    const lifted = await store.revoke(perm.ref, 'Console', 'appeal');
+    assert.equal(lifted?.revokedBy, 'Console');
+    assert.equal(store.findBan('SB-PERM01', ['arcane:newpc']), undefined);
+    assert.equal(await store.revoke(perm.ref, 'Console', 'again'), undefined, 'only once');
+
+    // Read back from the database the way a restart would, the index comes out the same.
+    await store.load();
+    assert.equal(store.activeBans().length, 60);
+    assert.equal(store.findBan(null, ['arcane:f7'])?.targetName, 'filler 7');
+  });
+
+  it('counts history once it runs past a page, and not before', async () => {
+    const { adaId } = await two();
+    for (let i = 0; i < 3; i++) await w.host.command(1, `/note 2 note ${i}`);
+    const small = await w.admin!.admin.store.history({ accountId: adaId, limit: 50 });
+    assert.deepEqual([small.rows.length, small.total], [3, 3]);
+    const paged = await w.admin!.admin.store.history({ accountId: adaId, limit: 2 });
+    assert.deepEqual([paged.rows.length, paged.total], [2, 3]);
+    const next = await w.admin!.admin.store.history({ accountId: adaId, limit: 2, offset: 2 });
+    assert.deepEqual([next.rows.length, next.total, next.rows[0]!.reason], [1, 3, 'note 0']);
+    assert.deepEqual(await w.admin!.admin.store.counts(adaId), { ban: 0, warn: 0, kick: 0, note: 3, edit: 0 });
+  });
+
+  it('reports: the player hears when someone takes it, a close only lands once, and the menu shows the newest', async () => {
+    const { ada } = await two();
+    const mod = await playable(w, 3, 'acc-3');
+    await w.host.consoleCommand('sbadmin role add 3 admin');
+    await w.host.command(2, '/report the door is stuck');
+    const menu = await call(1, 'sb-admin:open');
+    assert.equal(menu.reports, 1);
+    assert.equal(menu.latestReports[0].message, 'the door is stuck');
+    const ref = menu.latestReports[0].ref;
+    const modNotices = mod.pushed('sb-admin:notice').length;
+
+    const took = await call(1, 'sb-admin:act', { action: 'report', ref, status: 'claimed' });
+    assert.equal(took.ok, true);
+    assert.match(ada.pushed('sb-admin:notice').at(-1).text, new RegExp(`looking into your report ${ref}`));
+    const again = await call(1, 'sb-admin:act', { action: 'report', ref, status: 'claimed' });
+    assert.match(again.message, /already have/);
+    const over = await call(3, 'sb-admin:act', { action: 'report', ref, status: 'claimed' });
+    assert.match(over.message, /taken over from/);
+    assert.equal(mod.pushed('sb-admin:notice').length, modNotices, 'taking it over sends no notice to staff');
+
+    const noticesBefore = ada.pushed('sb-admin:notice').length;
+    assert.equal((await call(3, 'sb-admin:act', { action: 'report', ref, status: 'closed', note: 'Fixed' })).ok, true);
+    const twice = await call(1, 'sb-admin:act', { action: 'report', ref, status: 'closed', note: 'Fixed too' });
+    assert.equal(twice.ok, false);
+    assert.match(twice.error, /already closed/);
+    assert.equal(ada.pushed('sb-admin:notice').length, noticesBefore + 1, 'told once');
+
+    const after = await call(1, 'sb-admin:refresh');
+    assert.equal(after.reports, 0);
+    assert.deepEqual(after.latestReports, []);
+    assert.equal((await w.admin!.admin.store.reports('all')).length, 1);
+  });
+
+  it("doesn't send a newcomer back to the spot of whoever had their session before", async () => {
+    const { moves, staff } = await two();
+    await w.host.command(1, '/bring 2');
+    w.host.leave(2);
+    await flush();
+    await playable(w, 2, 'acc-9');
+    const before = moves.length;
+    await w.host.command(1, '/sendback 2');
+    assert.match(staff.chat.at(-1)!, /Nowhere to send them back to/);
+    assert.equal(moves.length, before);
+  });
+
+  it('opens the card of an offline account with its record', async () => {
+    const { adaId } = await two();
+    await w.host.command(1, '/warn 2 Mind the stairs');
+    w.host.leave(2);
+    await flush();
+    const d = await call(1, 'sb-admin:details', { accountId: adaId });
+    assert.equal(d.live, null);
+    assert.equal(d.account.spellboxId, adaId);
+    assert.equal(d.history[0].reason, 'Mind the stairs');
+  });
+});

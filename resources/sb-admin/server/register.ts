@@ -76,6 +76,8 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
       players: perms.includes('admin.players') ? admin.players() : [],
       server: { ...stats.snapshot(), chart: undefined, restart: admin.restart.at ? { in: Math.max(0, Math.round((admin.restart.at - clock()) / 1000)), reason: admin.restart.reason } : null },
       reports: perms.includes('admin.reports') ? await store.openReportCount() : 0,
+      // The newest few, for the front page of the menu (kept in memory, so the poll costs nothing).
+      latestReports: perms.includes('admin.reports') ? await store.latestOpenReports(3) : [],
       ...(full ? {
         durations: config.bans.durations,
         weather: config.world.weather,

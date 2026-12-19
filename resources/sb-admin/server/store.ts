@@ -78,8 +78,15 @@ export interface HistoryQuery { kind?: ActionKind | 'all'; accountId?: string; s
 
 export class AdminStore {
   private readonly db: any;
-  /** Bans still in force, for the join check. */
-  private bans: ActionRecord[] = [];
+  /**
+   * Bans still in force, for the join check. Kept by id with two lookups beside them (account and
+   * identifier), so a join costs a couple of map reads however many bans the server has collected.
+   */
+  private bans = new Map<number, ActionRecord>();
+  private bansByAccount = new Map<string, Set<number>>();
+  private bansByIdent = new Map<string, Set<number>>();
+  /** Open + taken reports: the menu asks every few seconds, the table only changes through here. */
+  private openReports: ReportRecord[] | null = null;
 
   constructor(sb: SpellBoxServerApi, private readonly clock: () => number) {
     this.db = sb.database.db;
@@ -137,8 +144,44 @@ export class AdminStore {
   private now(): string { return new Date(this.clock()).toISOString(); }
 
   async load(): Promise<void> {
-    const rows = await this.db.selectFrom('sb_admin_actions').selectAll().where('kind', '=', 'ban').where('revoked_at', 'is', null).execute();
-    this.bans = rows.map(toAction).filter((b: ActionRecord) => this.inForce(b));
+    const rows = await this.db.selectFrom('sb_admin_actions').selectAll().where('kind', '=', 'ban').where('revoked_at', 'is', null)
+      .where((eb: any) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', this.now())])).execute();
+    this.bans.clear(); this.bansByAccount.clear(); this.bansByIdent.clear();
+    for (const r of rows) { const b = toAction(r); if (this.inForce(b)) this.index(b); }
+  }
+
+  private static link(map: Map<string, Set<number>>, key: string, id: number) {
+    let set = map.get(key);
+    if (!set) map.set(key, (set = new Set()));
+    set.add(id);
+  }
+
+  private static unlink(map: Map<string, Set<number>>, key: string, id: number) {
+    const set = map.get(key);
+    if (!set) return;
+    set.delete(id);
+    if (!set.size) map.delete(key);
+  }
+
+  private index(b: ActionRecord) {
+    this.bans.set(b.id, b);
+    if (b.accountId) AdminStore.link(this.bansByAccount, b.accountId, b.id);
+    for (const i of b.ids) AdminStore.link(this.bansByIdent, i, b.id);
+  }
+
+  private drop(id: number) {
+    const b = this.bans.get(id);
+    if (!b) return;
+    this.bans.delete(id);
+    if (b.accountId) AdminStore.unlink(this.bansByAccount, b.accountId, id);
+    for (const i of b.ids) AdminStore.unlink(this.bansByIdent, i, id);
+  }
+
+  /** The live ban with this id, if it's still in force (an expired one is let go on the way). */
+  private live(id: number): ActionRecord | undefined {
+    const b = this.bans.get(id);
+    if (b && !this.inForce(b)) { this.drop(id); return undefined; }
+    return b;
   }
 
   inForce(b: ActionRecord): boolean {
@@ -147,14 +190,29 @@ export class AdminStore {
 
   /** The ban (if any) that matches any of these: a Spell-Box id or identifiers like "arcane:<id>". */
   findBan(accountId: string | null, ids: string[]): ActionRecord | undefined {
-    this.bans = this.bans.filter((b) => this.inForce(b));
-    const want = new Set(ids.filter(Boolean));
-    return this.bans.find((b) => (accountId && b.accountId === accountId) || b.ids.some((i) => want.has(i)));
+    // Oldest ban first, the same answer the old list scan gave when two bans match.
+    let best: ActionRecord | undefined;
+    const consider = (set: Set<number> | undefined) => {
+      if (!set) return;
+      for (const id of [...set]) {
+        const b = this.live(id);
+        if (b && (!best || b.id < best.id)) best = b;
+      }
+    };
+    if (accountId) consider(this.bansByAccount.get(accountId));
+    for (const i of ids) if (i) consider(this.bansByIdent.get(i));
+    return best;
+  }
+
+  /** Does this one ban cover a player with this account and these identifiers? */
+  covers(ban: ActionRecord, accountId: string | null, ids: string[]): boolean {
+    if (!this.live(ban.id)) return false;
+    return (!!accountId && ban.accountId === accountId) || ids.some((i) => !!i && ban.ids.includes(i));
   }
 
   activeBans(): ActionRecord[] {
-    this.bans = this.bans.filter((b) => this.inForce(b));
-    return this.bans.map((b) => ({ ...b, ids: [...b.ids] }));
+    for (const id of [...this.bans.keys()]) this.live(id);
+    return [...this.bans.values()].sort((a, b) => a.id - b.id).map((b) => ({ ...b, ids: [...b.ids] }));
   }
 
   async add(a: Omit<ActionRecord, 'id' | 'ref' | 'createdAt' | 'revokedAt' | 'revokedBy' | 'revokeReason' | 'ackedAt'> & { ackedAt?: string | null }): Promise<ActionRecord> {
@@ -164,10 +222,12 @@ export class AdminStore {
       ids: JSON.stringify(a.ids.slice(0, 50)), reason: a.reason.slice(0, 500), author_id: a.authorId.slice(0, 32), author_name: a.authorName.slice(0, 80),
       created_at: this.now(), expires_at: a.expiresAt, revoked_at: null, revoked_by: null, revoke_reason: null, acked_at: a.ackedAt ?? null,
     };
-    await this.db.insertInto('sb_admin_actions').values(row).execute();
-    const saved = await this.byRef(row.ref);
-    if (saved?.kind === 'ban' && this.inForce(saved)) this.bans.push(saved);
-    return saved!;
+    const res = await this.db.insertInto('sb_admin_actions').values(row).executeTakeFirst();
+    // The new row's id comes back with the insert on MySQL and SQLite; only read it back if it didn't.
+    const id = Number(res?.insertId ?? NaN);
+    const saved = Number.isFinite(id) && id > 0 ? toAction({ ...row, id }) : (await this.byRef(row.ref))!;
+    if (saved.kind === 'ban' && this.inForce(saved)) this.index(saved);
+    return saved;
   }
 
   async byRef(ref: string): Promise<ActionRecord | undefined> {
@@ -179,9 +239,12 @@ export class AdminStore {
   async revoke(ref: string, by: string, reason: string): Promise<ActionRecord | undefined> {
     const a = await this.byRef(ref);
     if (!a || a.revokedAt || (a.kind !== 'ban' && a.kind !== 'warn')) return undefined;
-    await this.db.updateTable('sb_admin_actions').set({ revoked_at: this.now(), revoked_by: by.slice(0, 80), revoke_reason: reason.slice(0, 500) }).where('id', '=', a.id).execute();
-    this.bans = this.bans.filter((b) => b.id !== a.id);
-    return this.byRef(a.ref);
+    const change = { revoked_at: this.now(), revoked_by: by.slice(0, 80), revoke_reason: reason.slice(0, 500) };
+    // "revoked_at is null" too, so two staff lifting the same ban at once can't both win.
+    const r = await this.db.updateTable('sb_admin_actions').set(change).where('id', '=', a.id).where('revoked_at', 'is', null).executeTakeFirst();
+    if (r && r.numUpdatedRows !== undefined && Number(r.numUpdatedRows) === 0) return undefined;
+    this.drop(a.id);
+    return { ...a, revokedAt: change.revoked_at, revokedBy: change.revoked_by, revokeReason: change.revoke_reason };
   }
 
   /** A banned player came back on another PC: remember it on the ban too. */
@@ -189,8 +252,12 @@ export class AdminStore {
     const merged = [...new Set([...ban.ids, ...ids.filter(Boolean)])].slice(0, 50);
     if (merged.length === ban.ids.length) return;
     await this.db.updateTable('sb_admin_actions').set({ ids: JSON.stringify(merged) }).where('id', '=', ban.id).execute();
-    const live = this.bans.find((b) => b.id === ban.id);
-    if (live) live.ids = merged;
+    const live = this.bans.get(ban.id);
+    if (live) {
+      for (const i of live.ids) AdminStore.unlink(this.bansByIdent, i, live.id);
+      live.ids = merged;
+      for (const i of merged) AdminStore.link(this.bansByIdent, i, live.id);
+    }
   }
 
   async ack(ref: string, accountId: string): Promise<boolean> {
@@ -223,16 +290,20 @@ export class AdminStore {
       }
       return x;
     };
-    const rows = await filter(this.db.selectFrom('sb_admin_actions').selectAll()).orderBy('id', 'desc').limit(limit).offset(Math.max(0, q.offset ?? 0)).execute();
+    const offset = Math.max(0, Math.floor(Number(q.offset) || 0));
+    const rows = (await filter(this.db.selectFrom('sb_admin_actions').selectAll()).orderBy('id', 'desc').limit(limit).offset(offset).execute()).map(toAction);
+    // A first page that isn't full already says how many there are: no need to count them again.
+    if (offset === 0 && rows.length < limit) return { rows, total: rows.length };
     const count = await filter(this.db.selectFrom('sb_admin_actions').select((eb: any) => eb.fn.countAll().as('n'))).executeTakeFirst();
-    return { rows: rows.map(toAction), total: Number(count?.n ?? 0) };
+    return { rows, total: Number(count?.n ?? 0) };
   }
 
   /** How many of each kind an account has (revoked ones left out). */
   async counts(accountId: string): Promise<Record<ActionKind, number>> {
-    const rows = await this.db.selectFrom('sb_admin_actions').select(['kind']).where('account_id', '=', accountId).where('revoked_at', 'is', null).execute();
+    const rows = await this.db.selectFrom('sb_admin_actions').select((eb: any) => ['kind', eb.fn.countAll().as('n')])
+      .where('account_id', '=', accountId).where('revoked_at', 'is', null).groupBy('kind').execute();
     const out: Record<ActionKind, number> = { ban: 0, warn: 0, kick: 0, note: 0, edit: 0 };
-    for (const r of rows) out[r.kind as ActionKind] = (out[r.kind as ActionKind] ?? 0) + 1;
+    for (const r of rows) out[r.kind as ActionKind] = (out[r.kind as ActionKind] ?? 0) + Number(r.n);
     return out;
   }
 
@@ -243,8 +314,10 @@ export class AdminStore {
       ref: newRef('R'), reporter_id: r.reporterId, reporter_name: r.reporterName.slice(0, 80), target_id: r.targetId, target_name: r.targetName?.slice(0, 80) ?? null,
       message: r.message.slice(0, 1000), status: 'open', handler_id: null, handler_name: null, note: null, created_at: this.now(), closed_at: null,
     };
-    await this.db.insertInto('sb_admin_reports').values(row).execute();
-    return (await this.report(row.ref))!;
+    const res = await this.db.insertInto('sb_admin_reports').values(row).executeTakeFirst();
+    this.openReports = null;
+    const id = Number(res?.insertId ?? NaN);
+    return Number.isFinite(id) && id > 0 ? toReport({ ...row, id }) : (await this.report(row.ref))!;
   }
 
   async report(ref: string): Promise<ReportRecord | undefined> {
@@ -253,15 +326,31 @@ export class AdminStore {
   }
 
   async reports(status: 'open' | 'all' = 'open', limit = 100): Promise<ReportRecord[]> {
-    let q = this.db.selectFrom('sb_admin_reports').selectAll();
-    if (status === 'open') q = q.where('status', '!=', 'closed');
-    const rows = await q.orderBy('id', 'desc').limit(Math.min(limit, 200)).execute();
+    const max = Math.max(1, Math.min(limit, 200));
+    if (status === 'open') return (await this.open()).slice(0, max).map((r) => ({ ...r }));
+    const rows = await this.db.selectFrom('sb_admin_reports').selectAll().orderBy('id', 'desc').limit(max).execute();
     return rows.map(toReport);
   }
 
+  /** Reports nobody has closed yet, newest first. Read once, then kept until one changes. */
+  private async open(): Promise<ReportRecord[]> {
+    if (this.openReports) return this.openReports;
+    // "in" rather than "!=" so the (status, created_at) index does the work.
+    const rows = await this.db.selectFrom('sb_admin_reports').selectAll().where('status', 'in', ['open', 'claimed']).orderBy('id', 'desc').limit(200).execute();
+    this.openReports = rows.map(toReport);
+    return this.openReports!;
+  }
+
   async openReportCount(): Promise<number> {
-    const r = await this.db.selectFrom('sb_admin_reports').select((eb: any) => eb.fn.countAll().as('n')).where('status', '!=', 'closed').executeTakeFirst();
+    const open = await this.open();
+    if (open.length < 200) return open.length;
+    const r = await this.db.selectFrom('sb_admin_reports').select((eb: any) => eb.fn.countAll().as('n')).where('status', 'in', ['open', 'claimed']).executeTakeFirst();
     return Number(r?.n ?? 0);
+  }
+
+  /** The newest few reports nobody has closed, for the menu's front page. */
+  async latestOpenReports(n = 3): Promise<ReportRecord[]> {
+    return (await this.open()).slice(0, Math.max(0, n)).map((r) => ({ ...r }));
   }
 
   async updateReport(ref: string, change: { status: 'claimed' | 'closed' | 'open'; handlerId: string; handlerName: string; note?: string }): Promise<ReportRecord | undefined> {
@@ -271,6 +360,7 @@ export class AdminStore {
       status: change.status, handler_id: change.handlerId.slice(0, 32), handler_name: change.handlerName.slice(0, 80),
       note: change.note !== undefined ? change.note.slice(0, 500) : r.note, closed_at: change.status === 'closed' ? this.now() : null,
     }).where('id', '=', r.id).execute();
+    this.openReports = null;
     return this.report(ref);
   }
 }
