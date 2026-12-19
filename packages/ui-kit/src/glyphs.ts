@@ -28,10 +28,23 @@ export function glyphMarkup(name: string, cls = '', detail = false): string {
     (tone ? `<path class="tone" d="${tone}"/>` : '') + `<path d="${ink}"/></svg>`;
 }
 
+// Parsing SVG markup is the slow part of a glyph, and pages redraw the same few dozen over and
+// over, so each one is parsed once and cloned after that (cloning is a plain node copy).
+const parsed = new Map<string, SVGElement>();
+const MAX_PARSED = 400;
+
 export function glyph(name: string, cls = '', detail = false): SVGElement {
-  const t = document.createElement('template');
-  t.innerHTML = glyphMarkup(name, cls, detail);
-  return t.content.firstElementChild as SVGElement;
+  const key = `${name}|${cls}|${detail ? 1 : 0}`;
+  let master = parsed.get(key);
+  if (!master) {
+    const t = document.createElement('template');
+    t.innerHTML = glyphMarkup(name, cls, detail);
+    master = t.content.firstElementChild as SVGElement;
+    // A page that builds class names on the fly can't grow this forever.
+    if (parsed.size >= MAX_PARSED) parsed.delete(parsed.keys().next().value!);
+    parsed.set(key, master);
+  }
+  return master.cloneNode(true) as SVGElement;
 }
 
 /** The divider under a title: two hairlines and a pen-drawn lozenge between them. */

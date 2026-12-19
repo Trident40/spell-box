@@ -7,8 +7,12 @@ export const send = (name: string, payload: unknown = {}) => {
   try { callEvent(name, JSON.stringify(payload)); } catch { /* running in a normal browser */ }
 };
 
-/** Listen for an event the client script sent with Web.emit. */
-export const on = (name: string, fn: (detail: any) => void) => window.addEventListener(name, (e) => fn((e as CustomEvent).detail));
+/** Listen for an event the client script sent with Web.emit. Returns a function that stops listening. */
+export const on = (name: string, fn: (detail: any) => void): (() => void) => {
+  const handler = (e: Event) => fn((e as CustomEvent).detail);
+  window.addEventListener(name, handler);
+  return () => window.removeEventListener(name, handler);
+};
 
 /*
  * Every page does two things for the client's focus manager, without being asked:
@@ -41,6 +45,18 @@ if (typeof window !== 'undefined') {
     const r = e.reason as Error | undefined;
     report(r && typeof r === 'object' && 'message' in r ? `Unhandled promise rejection: ${r.message}` : `Unhandled promise rejection: ${String(r)}`, (r as Error)?.stack ?? '');
   });
+  // The browser only fetches a web font once something laid out needs it, which for most pages is
+  // after app.js has drawn: text shows in Georgia for a frame, then jumps. Asking for the faces
+  // we always use right away starts them loading in parallel with the script instead.
+  try {
+    const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
+    if (fonts?.load) {
+      for (const face of ['500 1em Cinzel', '700 1em Cinzel', '500 1em "Cormorant Garamond"', 'italic 500 1em "Cormorant Garamond"', '600 1em "Cormorant Garamond"']) {
+        fonts.load(face).catch(() => { /* the fallback fonts are fine */ });
+      }
+      fonts.ready.then(() => document.documentElement.classList.add('sb-fonts')).catch(() => {});
+    }
+  } catch { /* an old engine without the font loading API */ }
   window.addEventListener('sb:blur', () => {
     const active = document.activeElement as HTMLElement | null;
     if (active && active !== document.body) active.blur?.();

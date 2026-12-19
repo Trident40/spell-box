@@ -7,7 +7,8 @@ import type { FocusKind, FocusOrder, FocusReport, FocusViewDetails, FocusViewInf
  *  - only one view is ever focused, so two screens can't fight over the cursor
  *  - input always comes back: closing the last screen unfocuses every view we know, then does it
  *    again a few times in case the game missed it
- *  - a character in play beats any login or character screen, even one that forgot to close
+ *  - a character in play beats any login or character screen, even one that forgot to close, and
+ *    going back to character select closes any menu left open from play
  *  - a page that still gets keys or clicks after it closed is caught, named and dealt with
  */
 
@@ -45,7 +46,10 @@ const STRAYS_PER_RESET = 3;
 const MAX_RESETS = 2;
 
 export interface FocusManager extends SpellBoxFocusApi {
-  /** A character loaded (true) or the player is back at a pre-game screen (false). */
+  /**
+   * A character loaded (true): pre-game screens lose input. Back at a pre-game screen (false):
+   * screens left open from play lose it.
+   */
   setInPlay(on: boolean): void;
 }
 
@@ -199,17 +203,24 @@ export function createFocusManager(deps: FocusDeps): FocusManager {
     setInPlay(on) {
       if (inPlay === on) return;
       inPlay = on;
-      if (!on) return;
+      // A character loaded: login and character screens have no business holding input. Back at a
+      // pre-game screen (logout): a menu or satchel left open from play would sit over character
+      // select and keep the mouse from it, so those go instead.
+      const stale: FocusKind = on ? 'gate' : 'screen';
       let revoked = false;
+      let closed = 0;
       for (const v of views.values()) {
-        if (v.kind !== 'gate' || !v.wants) continue;
-        note(`${label(v)} was still open when the character loaded: closed`);
+        if (v.kind !== stale || !v.wants) continue;
+        note(on ? `${label(v)} was still open when the character loaded: closed` : `${label(v)} was still open on the way back to character select: closed`);
         const had = v.granted;
         v.granted = false;
         drop(v);
         call(v, false, 'revoked');
+        closed++;
         if (had) revoked = true;
       }
+      // Leaving play with nothing left open: the pre-game screen will claim input on its own.
+      if (!on && !closed) return;
       if (revoked) owner = null;
       // Even with nothing to revoke: a character just loaded, so make sure the game has input.
       const next = pick();

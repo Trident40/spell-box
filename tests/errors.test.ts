@@ -71,7 +71,9 @@ function center(setup: Record<string, unknown> = {}) {
   const sent: any[] = [];
   const drawn: any[] = [];
   let clip = '';
+  let closed = 0;
   const c = createErrorCenter({
+    closed: () => { closed++; },
     now: () => now,
     later: (fn, ms) => { timers.push({ at: now + ms, fn }); },
     toServer: (r) => sent.push(r),
@@ -82,7 +84,7 @@ function center(setup: Record<string, unknown> = {}) {
   });
   c.setup({ show: true, staff: false, version: '0.2.0', hostVersion: 'test', session: 2, spellboxId: 'SB-AAAAAA', citizenId: null, fadeSeconds: 10, maxOnScreen: 3, ...setup });
   const advance = (ms: number) => { now += ms; for (const t of timers.splice(0)) { if (t.at <= now) t.fn(); else timers.push(t); } };
-  return { c, sent, last: () => drawn.at(-1), advance, clip: () => clip };
+  return { c, sent, last: () => drawn.at(-1), advance, clip: () => clip, timers, closed: () => closed };
 }
 
 test('error log: repeats are counted, boxes fade, and the server hears once per 30 seconds', () => {
@@ -111,6 +113,27 @@ test('error log: only a few boxes at once, newest on top; opening the log clears
   assert.match(clip(), /SB-AAAAAA/);
   c.copyAll();
   assert.match(clip(), /sb-a broke[\s\S]*sb-e broke|sb-e broke[\s\S]*sb-a broke/);
+});
+
+test('error log: an error every frame leaves one fade timer waiting, not thousands', () => {
+  const { c, timers, last, advance } = center();
+  for (let i = 0; i < 2000; i++) { c.report({ resource: 'sb-ui', message: `hud broke in ${['north', 'east', 'west'][i % 3]} wing` }); advance(16); }
+  assert.ok(timers.length <= 6, `${timers.length} timers queued`);
+  assert.equal(last().toasts.length, 3);
+  advance(11_000);
+  assert.equal(last().toasts.length, 0, 'and the boxes still fade on time');
+});
+
+test('error log: errors switched off while the log is open close it and hand the mouse back', () => {
+  const { c, last, closed } = center();
+  c.report({ resource: 'sb-ui', message: 'hud broke' });
+  assert.equal(c.open(), true);
+  c.setup({ show: false, staff: false, fadeSeconds: 10, maxOnScreen: 3 });
+  assert.equal(c.isOpen, false);
+  assert.equal(last().open, false);
+  assert.equal(closed(), 1, 'sb-core is told, so it gives input back');
+  c.setup({ show: false, staff: false, fadeSeconds: 10, maxOnScreen: 3 });
+  assert.equal(closed(), 1, 'only once');
 });
 
 test('error log: switched off (or staff only) means no boxes and no log', () => {
@@ -273,6 +296,40 @@ test('in game: errors from any Spell-Box resource land in one red box, and F10 o
   await game.advance(500);
   assert.equal(game.pauseHolds.size, 0, "then the pause menu works again");
   assert.equal(game.pressKey('w'), 'game');
+  await w.stop();
+});
+
+test('in game: F10 caught by both the page and the game closes the log once, and it stays closed', async () => {
+  const { w, game } = await client();
+  await w.host.command(1, '/testerror');
+  await game.advance(100);
+  game.pressKeybind('errors');
+  await game.advance(500);
+  assert.equal(state(game).open, true);
+  // The page sees F10 and closes; the game reports the same press as a keybind a moment later.
+  game.page(game.view('sb-core'), 'close');
+  game.pressKeybind('errors');
+  await game.advance(10);
+  assert.equal(state(game).open, false, 'the second report of the same key does not reopen it');
+  assert.deepEqual(game.captured(), []);
+  // A real press later opens it again.
+  await game.advance(500);
+  game.pressKeybind('errors');
+  await game.advance(10);
+  assert.equal(state(game).open, true);
+  await w.stop();
+});
+
+test('in game: a burst of errors reaches the page as a handful of redraws, not one per error', async () => {
+  const { w, game } = await client();
+  await game.advance(100);
+  const before = game.view('sb-core').received.filter((r) => r.event === 'state').length;
+  const core = game.exports['sb-core']!.client as any;
+  for (let i = 0; i < 200; i++) core.errors.report({ resource: 'sb-inventory', message: 'satchel broke' });
+  await game.advance(50);
+  const draws = game.view('sb-core').received.filter((r) => r.event === 'state').length - before;
+  assert.ok(draws >= 1 && draws <= 3, `${draws} redraws`);
+  assert.equal(state(game).toasts[0].count, 200, 'the last one has every repeat counted');
   await w.stop();
 });
 
