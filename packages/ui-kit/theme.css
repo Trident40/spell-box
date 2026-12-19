@@ -264,12 +264,19 @@ input[type="date"].input::-webkit-calendar-picker-indicator { filter: invert(.8)
 #toasts { position: fixed; top: 22px; left: 50%; transform: translateX(-50%); z-index: 4; display: grid; gap: 10px; justify-items: center; pointer-events: none; }
 .toast {
   position: relative; display: flex; align-items: center; gap: 14px; min-width: 320px; max-width: 560px; padding: 13px 22px 15px 16px;
-  background: linear-gradient(180deg, var(--glass), var(--glass-strong)); border: 1px solid var(--hairline); border-radius: 4px;
-  box-shadow: 0 14px 40px rgba(0,0,0,.5), var(--sheen); font-size: 19px; line-height: 1.3; overflow: hidden;
+  background: linear-gradient(180deg, var(--glass), var(--glass-strong));
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent); border-radius: 4px;
+  box-shadow: 0 14px 40px rgba(0,0,0,.5), 0 0 18px -6px color-mix(in srgb, var(--tone) 45%, transparent), var(--sheen);
+  font-size: 19px; line-height: 1.3; overflow: hidden; text-wrap: pretty;
   animation: toast-in .45s var(--ease);
   --tone: var(--gold);
 }
+.toast::after { /* a candlelit top edge */
+  content: ''; position: absolute; left: 12%; right: 12%; top: 0; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--tone) 80%, #fff 20%), transparent); opacity: .7;
+}
 .toast.success { --tone: var(--ok); }
+.toast.warning, .toast.warn { --tone: #e3a43a; }
 .toast.error { --tone: var(--err); min-height: 0; color: var(--text); font-style: normal; } /* not the form .error style */
 .toast::before { /* soft wash of the toast's colour from the glyph side */
   content: ''; position: absolute; inset: 0; pointer-events: none;
@@ -277,14 +284,18 @@ input[type="date"].input::-webkit-calendar-picker-indicator { filter: invert(.8)
 }
 .toast > span:not(.timer) { position: relative; }
 .toast .tglyph { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 15px; border: 1px solid var(--gold); color: var(--gold-hi); box-shadow: 0 0 12px -2px color-mix(in srgb, var(--tone) 60%, transparent), inset 0 0 8px color-mix(in srgb, var(--tone) 25%, transparent); }
-.toast.success .tglyph { border-color: var(--ok); color: var(--ok); }
-.toast.error .tglyph { border-color: var(--err); color: var(--err); }
+.toast.success .tglyph, .toast.warning .tglyph, .toast.warn .tglyph, .toast.error .tglyph { border-color: var(--tone); color: var(--tone); }
 .toast .tglyph .sb-glyph { width: 17px; height: 17px; }
 .toast .timer { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: linear-gradient(90deg, var(--gold-lo), var(--gold-hi)); transform-origin: left; animation: timer var(--life, 4.5s) linear forwards; }
-.toast.success .timer { background: var(--ok); } .toast.error .timer { background: var(--err); }
-.toast.leaving { animation: toast-out .35s var(--ease) forwards; }
+.toast.success .timer, .toast.warning .timer, .toast.warn .timer, .toast.error .timer { background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 55%, #000), var(--tone)); }
+.toast.leaving { animation: toast-out .35s var(--ease) forwards; pointer-events: none; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-14px) scale(.97); } to { opacity: 1; transform: none; } }
-@keyframes toast-out { to { opacity: 0; transform: translateY(-10px); } }
+/* Fades, then folds shut so the toasts below slide up instead of jumping. */
+@keyframes toast-out {
+  0% { max-height: 160px; }
+  60% { opacity: 0; transform: translateY(-10px); max-height: 160px; }
+  100% { opacity: 0; transform: translateY(-10px); max-height: 0; padding-top: 0; padding-bottom: 0; margin-bottom: -10px; border-width: 0; }
+}
 @keyframes timer { to { transform: scaleX(0); } }
 
 /* ---------- progress ---------- */
@@ -304,7 +315,9 @@ input[type="date"].input::-webkit-calendar-picker-indicator { filter: invert(.8)
   position: fixed; top: 50%; right: 34px; z-index: 5; width: 380px; max-height: 80vh; transform: translateY(-50%);
   display: flex; flex-direction: column; padding: 26px 0 18px;
   background: linear-gradient(180deg, var(--glass), var(--glass-strong)); border: 1px solid var(--hairline); border-radius: 4px;
-  box-shadow: 0 30px 80px rgba(0,0,0,.6), var(--sheen); animation: menu-in .4s var(--ease); backdrop-filter: blur(8px);
+  box-shadow: 0 30px 80px rgba(0,0,0,.6), var(--sheen); animation: menu-in .4s var(--ease);
+  /* No backdrop blur: pages are transparent over the game, so there is nothing under the menu to
+     blur, and the filter still costs a full offscreen pass every frame it animates. */
 }
 #menu.leaving { animation: menu-out .25s var(--ease) forwards; }
 @keyframes menu-in { from { opacity: 0; transform: translate(30px, -50%); } to { opacity: 1; transform: translate(0, -50%); } }
@@ -333,7 +346,11 @@ input[type="date"].input::-webkit-calendar-picker-indicator { filter: invert(.8)
 .dialog h2 { margin: 0 0 22px; font-family: var(--display); font-weight: 500; font-size: 22px; letter-spacing: .12em; color: var(--gold-hi); text-align: center; text-transform: uppercase; }
 .dialog .actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 26px; }
 
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+/* Reduced motion: everything jumps to its end state. Looping animations (a flickering lamp) run
+   once instead of looping every .01ms, which would look like a strobe and keep the page busy. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
 
 /* =====================================================================================
  * Glyphs and badges (shared by every Spell-Box screen)

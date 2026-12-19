@@ -19,7 +19,7 @@ declare const Web: {
   emit(viewId: number, eventName: string, payload?: unknown): boolean;
   getScreenSize(): { width: number; height: number };
 };
-declare const Events: { on(name: string, handler: (...args: any[]) => void): void } | undefined;
+declare const Events: { on(name: string, handler: (...args: any[]) => void): void; off?(name: string, handler: (...args: any[]) => void): void } | undefined;
 declare const console: { error(...a: unknown[]): void; warn(...a: unknown[]): void };
 
 export interface ManagedViewOptions {
@@ -53,6 +53,9 @@ export interface ManagedView {
   /** Gone for good: no view, no input, nothing left behind. */
   destroy(): void;
 }
+
+/** Messages held for a page that hasn't said it's ready. A page that never does can't grow this forever. */
+const MAX_QUEUE = 500;
 
 const parse = (p: unknown): any => {
   if (typeof p !== 'string') return p ?? {};
@@ -162,18 +165,33 @@ export function createManagedView(core: SpellBoxClientApi, options: ManagedViewO
   make();
 
   // And again whenever it changes.
-  safe('listen for language', () => core.onLanguage?.((lang) => {
+  const stopLanguage = safe('listen for language', () => core.onLanguage?.((lang) => {
     if (dead || view < 0) return;
     if (!ready) { const i = queue.findIndex(([e]) => e === 'sb:lang'); if (i >= 0) queue.splice(i, 1); queue.unshift(['sb:lang', lang]); return; }
     safe('emit sb:lang', () => Web.emit(view, 'sb:lang', lang), false);
   }), undefined);
 
   // The game says when a text box in one of our pages takes or drops the keyboard.
-  if (typeof Events !== 'undefined') {
-    safe('listen for input focus', () => Events!.on('browserInputFocusChange', (e: { viewId?: number; focused?: boolean }) => {
-      if (e && e.viewId === view) keyboard = e.focused === true;
-    }), undefined);
-  }
+  const onInputFocus = (e: { viewId?: number; focused?: boolean }) => {
+    if (e && e.viewId === view) keyboard = e.focused === true;
+  };
+  if (typeof Events !== 'undefined') safe('listen for input focus', () => Events!.on('browserInputFocusChange', onInputFocus), undefined);
+
+  /** Queue a message for a page that isn't ready yet. */
+  let warnedFull = false;
+  const hold = (event: string, payload: unknown) => {
+    // State-like events (the ones replayed after a rebuild) only matter as their latest value, so a
+    // HUD pushed fifty times while its page loads sends one message, not fifty.
+    if (options.replay?.includes(event)) {
+      const i = queue.findIndex(([e]) => e === event);
+      if (i >= 0) { queue[i] = [event, payload]; return; }
+    }
+    if (queue.length >= MAX_QUEUE) {
+      queue.shift();
+      if (!warnedFull) { warnedFull = true; console.warn(`${tag}: the page never said it was ready; dropping the oldest messages for it`); }
+    }
+    queue.push([event, payload]);
+  };
 
   return {
     get id() { return view; },
@@ -182,7 +200,7 @@ export function createManagedView(core: SpellBoxClientApi, options: ManagedViewO
     emit(event, payload) {
       if (dead) return;
       if (options.replay?.includes(event)) last.set(event, payload);
-      if (!ready) { queue.push([event, payload]); return; }
+      if (!ready) { hold(event, payload); return; }
       if (view >= 0) safe(`emit ${event}`, () => Web.emit(view, event, payload ?? {}), false);
     },
 
@@ -217,7 +235,12 @@ export function createManagedView(core: SpellBoxClientApi, options: ManagedViewO
       }
       dead = true;
       view = -1;
+      queue.length = 0;
+      last.clear();
       focus?.unregister(regId);
+      // Nothing left listening on this view's behalf.
+      if (typeof stopLanguage === 'function') safe('stop listening for language', () => stopLanguage(), undefined);
+      if (typeof Events !== 'undefined' && typeof Events.off === 'function') safe('stop listening for input focus', () => Events!.off!('browserInputFocusChange', onInputFocus), undefined);
       if (old >= 0) {
         safe('hideView', () => Web.hideView(old), false);
         safe('destroyView', () => Web.destroyView(old), false);
