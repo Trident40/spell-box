@@ -18,6 +18,20 @@ interface CharactersPayload { characters: CharacterSummary[]; max: number; sorti
 
 let lastCharacters: CharactersPayload | null = null;
 let busy = false;
+/** "Accept & begin" was pressed: once the new character turns up in the list, carry straight on. */
+let justMade: string[] | null = null;
+/** Timers that belong to the screen on show (delete confirmations): dropped when it's redrawn. */
+let screenTimers: number[] = [];
+const clearScreenTimers = () => { for (const id of screenTimers.splice(0)) clearTimeout(id); };
+
+/** Small things remembered on this computer: who you played last, where each one woke up. */
+const memory = {
+  get(key: string): string | null { try { return localStorage.getItem(`sb-characters:${key}`); } catch { return null; } },
+  set(key: string, value: string) { try { localStorage.setItem(`sb-characters:${key}`, value); } catch { /* storage off */ } },
+};
+
+/** A button that's waiting on the server: a quiet spinner, no second press. */
+const working = (b: HTMLButtonElement, on: boolean) => { b.disabled = on; b.classList.toggle('busy', on); b.setAttribute('aria-busy', String(on)); };
 /** The live creator step, while a new character is being made. */
 let glass: LookingGlass | null = null;
 const dropGlass = (restore: boolean) => {
@@ -29,13 +43,25 @@ const dropGlass = (restore: boolean) => {
 };
 on('close', () => dropGlass(false));
 
-on('characters', (p: CharactersPayload) => { lastCharacters = p; busy = false; renderSelect(p); });
+on('characters', (p: CharactersPayload) => {
+  lastCharacters = p; busy = false;
+  // Just made one: pick it and go on to where they'll wake up, no second click.
+  const made = justMade && p.characters.find((c) => !justMade!.includes(c.citizenId));
+  justMade = null;
+  renderSelect(p, made ? made.citizenId : undefined);
+  if (made) startPlay(made.citizenId);
+});
 on('characterError', ({ message }: { message: string }) => {
-  busy = false;
+  busy = false; justMade = null;
   const err = screen.querySelector('.error');
   if (err) err.textContent = message;
-  screen.querySelectorAll('button').forEach((b) => { (b as HTMLButtonElement).disabled = false; });
+  screen.querySelectorAll('button').forEach((b) => { working(b as HTMLButtonElement, false); });
+  screen.querySelectorAll('.spawn-row.locked').forEach((r) => r.classList.remove('locked'));
+  screen.querySelectorAll('.card.leaving').forEach((c) => c.classList.remove('leaving'));
 });
+
+/** Set by the select screen: plays a character as if its card was picked. */
+let startPlay: (citizenId: string) => void = () => {};
 
 const houseName = (h: string) => t(`characters.house.${h}`);
 /** "3rd year, Gryffindor" */
@@ -43,58 +69,81 @@ const studentLine = (c: CharacterSummary) => (c.house === 'Unaffiliated'
   ? t('characters.select.awaitingSorting')
   : t('characters.select.student', { year: c.year >= 1 && c.year <= 7 ? t(`characters.ordinal.${c.year}`) : String(c.year), house: houseName(c.house) }));
 
-function renderSelect(p: CharactersPayload) {
+function renderSelect(p: CharactersPayload, prefer?: string) {
   // Back from the creator, or the character was just made (the client keeps that look).
   dropGlass(false);
+  clearScreenTimers();
   let active = 0;
   const cards: HTMLElement[] = [];
-  const play = el('button', { class: 'btn btn-gold' }, t('characters.select.enter'));
+  const play = el('button', { class: 'btn btn-gold' }, t('characters.select.enter')) as HTMLButtonElement;
   const hint = el('div', { class: 'hint' });
-  const err = el('div', { class: 'error' });
+  const err = el('div', { class: 'error', role: 'alert' });
+  /** Asks twice before deleting: the first press arms this card for a few seconds. */
+  const disarms = new Map<number, () => void>();
 
-  const choose = (i: number) => {
+  const choose = (i: number, focus = true) => {
     active = Math.max(0, Math.min(cards.length - 1, i));
-    cards.forEach((c, j) => c.classList.toggle('active', j === active));
+    cards.forEach((c, j) => { c.classList.toggle('active', j === active); c.setAttribute('aria-selected', String(j === active)); });
     const c = p.characters[active];
     play.textContent = t(!c ? 'characters.select.begin' : c.stage === 'student' ? 'characters.select.returnToHogwarts' : 'characters.select.continue');
-    cards[active]?.focus({ preventScroll: true });
+    if (focus) cards[active]?.focus({ preventScroll: true });
   };
   const go = () => {
     if (busy) return;
     const c = p.characters[active];
     if (!c) { if (p.characters.length < p.max) renderCreate(p); return; }
-    busy = true; play.disabled = true; err.textContent = '';
+    busy = true; working(play, true); err.textContent = '';
+    memory.set('last', c.citizenId);
     send('selectCharacter', { citizenId: c.citizenId });
+  };
+  startPlay = (citizenId) => {
+    const i = p.characters.findIndex((c) => c.citizenId === citizenId);
+    if (i < 0) return;
+    choose(i, false);
+    go();
   };
 
   p.characters.forEach((c, i) => {
-    const remove = el('button', { class: 'remove', title: t('characters.select.delete') }, glyph('close'));
-    const sub = el('div', { class: 'sub' }, c.stage === 'student' ? studentLine(c) : c.job);
-    const card = el('div', { class: 'card focusable', tabindex: '0', 'data-house': c.house },
+    const remove = el('button', { class: 'remove', type: 'button', title: t('characters.select.delete'), 'aria-label': t('characters.select.delete') }, glyph('close')) as HTMLButtonElement;
+    const line = () => (c.stage === 'student' ? studentLine(c) : c.job);
+    const sub = el('div', { class: 'sub' }, line());
+    const card = el('div', { class: 'card focusable', tabindex: '0', role: 'option', 'data-house': c.house },
       remove, crest(c.house),
-      el('div', { class: 'meta' }, el('div', { class: 'name' }, c.name), sub, el('span', { class: `tag sb-ribbon${c.stage === 'student' ? '' : ' green'}` }, t(c.stage === 'student' ? 'characters.select.studentTag' : 'characters.select.graduateTag'))));
+      el('div', { class: 'meta' }, el('div', { class: 'name' }, c.name), sub, el('span', { class: `tag sb-ribbon${c.stage === 'student' ? '' : ' green'}` }, t(c.stage === 'student' ? 'characters.select.studentTag' : 'characters.select.graduateTag'))),
+      el('i', { class: 'fuse', 'aria-hidden': 'true' }));
     card.style.animationDelay = `${i * 80}ms`;
-    card.addEventListener('mouseenter', () => choose(i));
+    card.addEventListener('mouseenter', () => { if (!busy) choose(i); });
     card.addEventListener('click', () => { if (active === i) go(); else choose(i); });
     card.addEventListener('dblclick', go);
-    remove.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (card.classList.contains('confirm')) { send('deleteCharacter', { citizenId: c.citizenId }); return; }
+    const disarm = () => { card.classList.remove('confirm'); sub.textContent = line(); disarms.delete(i); };
+    const arm = () => {
+      if (busy) return;
+      if (card.classList.contains('confirm')) {
+        // Second press: it really goes. Wait for the new list (or an error) before anything else.
+        disarm();
+        busy = true; card.classList.add('leaving'); working(remove, true); err.textContent = '';
+        send('deleteCharacter', { citizenId: c.citizenId });
+        return;
+      }
+      for (const other of [...disarms.values()]) other();
       card.classList.add('confirm');
       sub.textContent = t('characters.select.deleteConfirm');
-      setTimeout(() => { card.classList.remove('confirm'); sub.textContent = c.stage === 'student' ? studentLine(c) : c.job; }, 4000);
-    });
+      disarms.set(i, disarm);
+      screenTimers.push(window.setTimeout(() => { if (disarms.get(i) === disarm) disarm(); }, 4000));
+    };
+    remove.addEventListener('click', (e) => { e.stopPropagation(); arm(); });
+    (card as any).arm = arm;
     cards.push(card);
   });
 
   for (let s = p.characters.length; s < p.max; s++) {
     const first = s === p.characters.length;
-    const card = el('div', { class: `card empty focusable${first ? '' : ' locked'}`, tabindex: first ? '0' : '-1' },
+    const card = el('div', { class: `card empty focusable${first ? '' : ' locked'}`, tabindex: first ? '0' : '-1', role: 'option' },
       el('div', { class: 'plus' }, el('b', {}, glyph('plus')), el('span', {}, t('characters.select.new'))));
     card.style.animationDelay = `${s * 80}ms`;
     if (first) {
       const i = cards.length;
-      card.addEventListener('mouseenter', () => choose(i));
+      card.addEventListener('mouseenter', () => { if (!busy) choose(i); });
       card.addEventListener('click', () => renderCreate(p));
       cards.push(card);
     }
@@ -108,16 +157,24 @@ function renderSelect(p: CharactersPayload) {
       el('h1', {}, 'Spell-Box'),
       el('p', {}, t(p.characters.length ? 'characters.select.welcomeBack' : 'characters.select.welcomeNew')),
       ornament()),
-    el('div', { class: 'cards' }, ...cards),
+    el('div', { class: 'cards', role: 'listbox' }, ...cards),
     el('div', { class: 'select-actions' }, play, err, hint),
   ), (e) => {
+    if (busy && e.key !== 'Escape') return;
     if (e.key === 'ArrowRight') choose(active + 1);
     else if (e.key === 'ArrowLeft') choose(active - 1);
+    else if (e.key === 'Home') choose(0);
+    else if (e.key === 'End') choose(cards.length - 1);
     else if (e.key === 'Enter') go();
+    else if (e.key === 'Delete') (cards[active] as any)?.arm?.();
+    else if (/^[1-9]$/.test(e.key) && Number(e.key) <= cards.length) choose(Number(e.key) - 1);
     else return;
     e.preventDefault();
   });
-  choose(0);
+  // Straight back to whoever was played last on this computer (or the one just made).
+  const want = prefer ?? memory.get('last');
+  const at = want ? p.characters.findIndex((c) => c.citizenId === want) : -1;
+  choose(at >= 0 ? at : 0);
 }
 
 /* ---------------- where do you want to wake up? ---------------- */
@@ -130,40 +187,46 @@ on('spawns', ({ citizenId, options }: { citizenId: string; options: SpawnOption[
 });
 
 function renderSpawns(citizenId: string, options: SpawnOption[]) {
+  clearScreenTimers();
   const who = lastCharacters?.characters.find((c) => c.citizenId === citizenId);
   let active = 0;
   const tiles: HTMLElement[] = [];
-  const wake = el('button', { class: 'btn btn-gold' }, t('characters.spawn.wake'));
-  const back = el('button', { class: 'btn btn-ghost', type: 'button' }, t('characters.spawn.back'));
-  const err = el('div', { class: 'error' });
+  const wake = el('button', { class: 'btn btn-gold' }, t('characters.spawn.wake')) as HTMLButtonElement;
+  const back = el('button', { class: 'btn btn-ghost', type: 'button' }, t('characters.spawn.back')) as HTMLButtonElement;
+  const err = el('div', { class: 'error', role: 'alert' });
+  const row = el('div', { class: 'spawn-row', role: 'radiogroup' });
 
-  const choose = (i: number) => {
+  const choose = (i: number, focus = true) => {
     active = Math.max(0, Math.min(tiles.length - 1, i));
     tiles.forEach((tile, j) => { tile.classList.toggle('active', j === active); tile.setAttribute('aria-checked', String(j === active)); });
-    tiles[active]?.focus({ preventScroll: true });
+    if (focus) tiles[active]?.focus({ preventScroll: true });
   };
   const go = () => {
     if (busy) return;
     const o = options[active];
     if (!o) return;
-    busy = true; wake.disabled = true; back.disabled = true; err.textContent = '';
+    busy = true; working(wake, true); back.disabled = true; err.textContent = '';
+    row.classList.add('locked');
+    memory.set(`spawn:${citizenId}`, o.id);
     send('chooseSpawn', { citizenId, id: o.id });
   };
-  const leave = () => { if (!busy && lastCharacters) renderSelect(lastCharacters); };
+  const leave = () => { if (!busy && lastCharacters) renderSelect(lastCharacters, citizenId); };
 
   options.forEach((o, i) => {
     const art = o.house ? crest(o.house) : el('span', { class: 'spawn-glyph' }, glyph(hasGlyph(o.icon) ? o.icon : 'pin', '', true));
     const tile = el('div', { class: 'spawn focusable', tabindex: '0', role: 'radio', 'data-house': o.house ?? '' },
       el('div', { class: 'spawn-art' }, art),
       el('div', { class: 'spawn-name' }, o.label),
-      o.detail ? el('div', { class: 'spawn-detail' }, o.detail) : null);
+      o.detail ? el('div', { class: 'spawn-detail' }, o.detail) : null,
+      i < 9 ? el('kbd', { class: 'spawn-key', 'aria-hidden': 'true' }, String(i + 1)) : null);
     if (o.id === 'last') tile.append(el('span', { class: 'spawn-tag sb-ribbon' }, t('characters.spawn.lastTag')));
     tile.style.animationDelay = `${i * 70}ms`;
-    tile.addEventListener('mouseenter', () => choose(i));
-    tile.addEventListener('click', () => { if (active === i) go(); else choose(i); });
+    tile.addEventListener('mouseenter', () => { if (!busy) choose(i); });
+    tile.addEventListener('click', () => { if (busy) return; if (active === i) go(); else choose(i); });
     tile.addEventListener('dblclick', go);
     tiles.push(tile);
   });
+  row.append(...tiles);
 
   wake.addEventListener('click', go);
   back.addEventListener('click', leave);
@@ -174,20 +237,28 @@ function renderSpawns(citizenId: string, options: SpawnOption[]) {
       el('h2', { class: 'spawn-title' }, t('characters.spawn.title')),
       el('p', {}, who ? t('characters.spawn.lede', { name: who.name }) : t('characters.spawn.ledeAnon')),
       ornament()),
-    el('div', { class: 'spawn-row', role: 'radiogroup' }, ...tiles),
+    row,
     el('div', { class: 'select-actions' }, el('div', { class: 'spawn-buttons' }, back, wake), err, hint),
   ), (e) => {
+    if (busy) return;
     if (e.key === 'ArrowRight') choose(active + 1);
     else if (e.key === 'ArrowLeft') choose(active - 1);
+    else if (e.key === 'Home') choose(0);
+    else if (e.key === 'End') choose(tiles.length - 1);
     else if (e.key === 'Enter') go();
-    else if (e.key === 'Escape') leave();
+    else if (e.key === 'Escape' || e.key === 'Backspace') leave();
+    else if (/^[1-9]$/.test(e.key) && Number(e.key) <= tiles.length) choose(Number(e.key) - 1);
     else return;
     e.preventDefault();
   });
-  choose(0);
+  // Where this character woke up last time, if it's still on offer; otherwise the first choice.
+  const was = memory.get(`spawn:${citizenId}`);
+  const at = was ? options.findIndex((o) => o.id === was) : -1;
+  choose(at >= 0 ? at : 0);
 }
 
 function renderCreate(p: CharactersPayload) {
+  clearScreenTimers();
   const state = { firstName: '', lastName: '', gender: 'female', birthdate: '1879-09-01', mature: false, house: undefined as string | undefined };
   const steps = [t('characters.create.stepWho'), t('characters.create.stepLook'), t(p.sorting === 'choice' ? 'characters.create.stepHouse' : 'characters.create.stepSorting'), t('characters.create.stepLetter')];
   const LOOK = 1;
@@ -202,6 +273,8 @@ function renderCreate(p: CharactersPayload) {
   const next = el('button', { class: 'btn btn-gold', type: 'button' });
 
   const validName = (n: string) => /^[\p{L}][\p{L}' -]{1,19}$/u.test(n.trim());
+  /** "  ada  " -> "Ada": spaces squeezed and a capital to start, the rest left as typed (McGonagall). */
+  const tidyName = (n: string) => n.trim().replace(/\s+/g, ' ').replace(/^\p{Ll}/u, (c) => c.toUpperCase());
 
   const render = () => {
     err.textContent = '';
@@ -209,7 +282,7 @@ function renderCreate(p: CharactersPayload) {
     back.textContent = step === 0 ? (lastCharacters?.characters.length ? t('characters.create.back') : '') : t('characters.create.back');
     back.style.visibility = back.textContent ? 'visible' : 'hidden';
     next.textContent = t(step === LETTER ? 'characters.create.accept' : 'characters.create.continue');
-    next.disabled = false;
+    working(next, false); back.disabled = false;
 
     if (step === LOOK) {
       const figure = state.gender === 'female' ? 'female' : 'male';
@@ -264,19 +337,30 @@ function renderCreate(p: CharactersPayload) {
       ));
       first.focus();
     } else if (step === HOUSE) {
-      if (state.mature) {
-        body.replaceChildren(el('div', { class: 'step' }, el('div', { class: 'sorting-note' }, el('span', { class: 'hat' }, glyph('mortarboard', '', true)),
-          t('characters.create.leftYearsAgo'), ' ', el('br'), t(p.sorting === 'choice' ? 'characters.create.whichHouse' : 'characters.create.houseOnRecord'))));
-      }
+      // Graduates get a line about their schooldays above the houses (or instead of the Sorting).
+      const note = state.mature
+        ? el('div', { class: 'sorting-note' }, el('span', { class: 'hat' }, glyph('mortarboard', '', true)),
+          t('characters.create.leftYearsAgo'), ' ', el('br'), t(p.sorting === 'choice' ? 'characters.create.whichHouse' : 'characters.create.houseOnRecord'))
+        : null;
       if (p.sorting === 'choice') {
-        const row = el('div', { class: 'houses' });
+        const row = el('div', { class: 'houses', role: 'radiogroup' });
+        const pennants: HTMLButtonElement[] = [];
+        const pickHouse = (b: HTMLButtonElement, name: string) => {
+          state.house = name; err.textContent = '';
+          pennants.forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); });
+        };
         for (const h of HOUSES) {
-          const b = el('button', { type: 'button', class: `pennant${state.house === h.name ? ' on' : ''}`, 'data-house': h.name }, crest(h.name), el('b', {}, houseName(h.name)), el('small', {}, t(`characters.house.${h.name}.traits`)));
-          b.onclick = () => { state.house = h.name; row.querySelectorAll('.pennant').forEach((x) => x.classList.toggle('on', x === b)); };
+          const b = el('button', { type: 'button', role: 'radio', 'aria-checked': String(state.house === h.name), class: `pennant${state.house === h.name ? ' on' : ''}`, 'data-house': h.name }, crest(h.name), el('b', {}, houseName(h.name)), el('small', {}, t(`characters.house.${h.name}.traits`))) as HTMLButtonElement;
+          b.onclick = () => pickHouse(b, h.name);
+          // Picking twice is "yes, that one": straight on to the letter.
+          b.ondblclick = () => { pickHouse(b, h.name); next.click(); };
+          pennants.push(b);
           row.append(b);
         }
-        body.replaceChildren(el('div', { class: 'step' }, row));
-      } else if (!state.mature) {
+        body.replaceChildren(el('div', { class: 'step' }, note, row));
+      } else if (state.mature) {
+        body.replaceChildren(el('div', { class: 'step' }, note));
+      } else {
         body.replaceChildren(el('div', { class: 'step' }, el('div', { class: 'sorting-note' }, el('span', { class: 'hat' }, glyph('sorting', '', true)),
           t(p.sorting === 'random' ? 'characters.create.sortRandom' : p.sorting === 'staff' ? 'characters.create.sortStaff' : 'characters.create.sortNone'))));
       }
@@ -299,12 +383,14 @@ function renderCreate(p: CharactersPayload) {
   };
   next.onclick = () => {
     if (step === 0) {
+      state.firstName = tidyName(state.firstName); state.lastName = tidyName(state.lastName);
       if (!validName(state.firstName) || !validName(state.lastName)) { err.textContent = t('characters.create.badName'); return; }
     }
     if (step === HOUSE && p.sorting === 'choice' && !state.house) { err.textContent = t('characters.create.chooseHouse'); return; }
     if (step < LETTER) { step++; render(); return; }
     if (busy) return;
-    busy = true; next.disabled = true;
+    busy = true; working(next, true); back.disabled = true;
+    justMade = p.characters.map((c) => c.citizenId);
     send('createCharacter', {
       firstName: state.firstName.trim(), lastName: state.lastName.trim(), gender: state.gender,
       birthdate: state.birthdate || undefined, matureStudent: state.mature || undefined, house: state.house,
@@ -322,7 +408,7 @@ function renderCreate(p: CharactersPayload) {
   const keys = (e: KeyboardEvent) => {
     if (glass && step === LOOK && glass.key(e)) { e.preventDefault(); return; }
     if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); next.click(); }
-    if (e.key === 'Escape') { e.preventDefault(); back.click(); }
+    if (e.key === 'Escape') { e.preventDefault(); if (back.style.visibility !== 'hidden' && !busy) back.click(); }
   };
   const mount = (node: HTMLElement) => {
     screen.classList.toggle('studio', node === glass?.element);
