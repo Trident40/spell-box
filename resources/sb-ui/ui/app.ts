@@ -12,7 +12,7 @@ const stage = createStage($('#screen'), $('#motes') as unknown as HTMLCanvasElem
 
 // The game's pause menu is up: get out of its way (but keep anything that's asking a question).
 // The client gave up on whatever was being asked (logout, or input was taken away).
-on('dismiss', () => { stage.hide(); menuKeys = null; menuBox.hidden = true; asking(null); });
+on('dismiss', () => { (document.activeElement as HTMLElement | null)?.blur?.(); stage.hide(); menuKeys = null; menuBox.hidden = true; asking(null); });
 on('paused', ({ on: p }: { on: boolean }) => { document.body.classList.toggle('paused', !!p); });
 
 /** A menu (on the right, where the name card is) or a text box is up: the HUD makes room for it. */
@@ -137,6 +137,8 @@ let menuKeys: ((e: KeyboardEvent) => void) | null = null;
 let menuLeaving = 0 as unknown as ReturnType<typeof setTimeout>;
 
 on('menu', ({ id, title, subtitle, items }: { id: number; title: string; subtitle?: string; items: MenuItem[] }) => {
+  // A menu nobody can answer would only hold the mouse: the client always numbers its questions.
+  if (typeof id !== 'number' || !Array.isArray(items)) return;
   let active = 0;
   const rows: HTMLElement[] = [];
   const done = (value: string | null) => {
@@ -186,12 +188,16 @@ on('menu', ({ id, title, subtitle, items }: { id: number; title: string; subtitl
 /* ---------------- input dialog ---------------- */
 
 on('input', ({ id, title, label, placeholder }: { id: number; title: string; label: string; placeholder?: string }) => {
+  if (typeof id !== 'number') return; // same as menus: no number, no way to answer it
   // One question at a time: a text box replaces a menu that was up (the client has already answered it).
   if (menuKeys) { menuKeys = null; clearTimeout(menuLeaving); menuBox.hidden = true; }
   let answered = false;
   const done = (value: string | null) => {
     if (answered) return;
     answered = true;
+    // Let go of the keyboard before the client unfocuses the view: a text box still focused in a
+    // closed page can keep the game's keys.
+    input.blur();
     asking(null);
     stage.hide();
     send('inputResult', { id, value });

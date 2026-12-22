@@ -4,7 +4,7 @@
  * here lands on the real character. Panels only; the character itself is the game's.
  */
 
-import { el, glyph, ornament, send, t } from '@spellbox/ui-kit';
+import { el, fromGame, glyph, ornament, send, t } from '@spellbox/ui-kit';
 
 interface Category { options: string[]; count: number }
 interface Schema { gender: number; categories: Record<string, Category> }
@@ -83,7 +83,7 @@ export function lookingGlass(opts: { body: 'male' | 'female'; header: HTMLElemen
   // Not the kit's `on`: that never unsubscribes, and this step comes and goes.
   const offs: (() => void)[] = [];
   const listen = (name: string, fn: (d: any) => void) => {
-    const h = (e: Event) => fn((e as CustomEvent).detail);
+    const h = (e: Event) => { if (fromGame(e)) fn((e as CustomEvent).detail); };
     window.addEventListener(name, h);
     offs.push(() => window.removeEventListener(name, h));
   };

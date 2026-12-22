@@ -7,9 +7,24 @@ export const send = (name: string, payload: unknown = {}) => {
   try { callEvent(name, JSON.stringify(payload)); } catch { /* running in a normal browser */ }
 };
 
+/**
+ * True only for a message the client script sent with Web.emit, never for the browser's own events.
+ * Our event names share the window with the DOM's: typing in a text box fires a native `input` that
+ * bubbles up to window, a form fires `reset`, a script error fires `error`. Taking one of those for a
+ * message from the game opened a fresh empty prompt on every key press and left the real one waiting
+ * forever, with the mouse and keyboard held (BUG-107).
+ */
+export const fromGame = (e: Event): boolean => {
+  if (!('detail' in e)) return false; // InputEvent, ErrorEvent and friends carry no detail
+  const target = e.target as unknown;
+  // Something inside the page (a text box, a form) bubbling up, not a message sent to the page.
+  if (typeof Node !== 'undefined' && target instanceof Node && target !== document) return false;
+  return typeof UIEvent === 'undefined' || !(e instanceof UIEvent);
+};
+
 /** Listen for an event the client script sent with Web.emit. Returns a function that stops listening. */
 export const on = (name: string, fn: (detail: any) => void): (() => void) => {
-  const handler = (e: Event) => fn((e as CustomEvent).detail);
+  const handler = (e: Event) => { if (fromGame(e)) fn((e as CustomEvent).detail); };
   window.addEventListener(name, handler);
   return () => window.removeEventListener(name, handler);
 };

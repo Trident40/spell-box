@@ -1,6 +1,6 @@
 {
   "name": "sb-characters",
-  "version": "0.2.35",
+  "version": "0.2.36",
   "private": true,
   "description": "Spell-Box characters: the character select and creation screens, plus /characters, /newchar, /play and /logout.",
   "license": "MIT",

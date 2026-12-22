@@ -79,9 +79,10 @@ export function createManagedView(core: SpellBoxClientApi, options: ManagedViewO
 
   const apply = (focused: boolean, why: FocusWhy) => {
     if (view >= 0) {
-      safe(focused ? 'focus' : 'unfocus', () => Web.focusView(view, focused), false);
-      // A text box left focused inside a closed page can keep the keyboard, so the page lets go too.
+      // A text box left focused inside a closed page can keep the keyboard, so the page lets go too,
+      // first, while the view still has focus and the game can see the text box drop it.
       if (!focused && ready) safe('blur', () => Web.emit(view, 'sb:blur', {}), false);
+      safe(focused ? 'focus' : 'unfocus', () => Web.focusView(view, focused), false);
     }
     if (why === 'revoked' && !focused) {
       wants = false;
@@ -230,8 +231,8 @@ export function createManagedView(core: SpellBoxClientApi, options: ManagedViewO
       const old = view;
       wants = false;
       if (old >= 0) {
-        safe('unfocus', () => Web.focusView(old, false), false);
         if (ready) safe('blur', () => Web.emit(old, 'sb:blur', {}), false);
+        safe('unfocus', () => Web.focusView(old, false), false);
       }
       dead = true;
       view = -1;

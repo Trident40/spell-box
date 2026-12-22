@@ -46,8 +46,14 @@ function settle(id: number, value: unknown) {
   waiting.delete(id);
   done(value);
 }
-handle('menuResult', ({ id, value }) => settle(id, value ?? null));
-handle('inputResult', ({ id, value }) => settle(id, value ?? null));
+// An answer with no number can't be matched to a question, but it does mean the page has nothing
+// up any more: close whatever is still waiting so the mouse and keyboard always come back.
+const answer = ({ id, value }: { id?: unknown; value?: unknown }) => {
+  if (typeof id === 'number') settle(id, value ?? null);
+  else cancelAsks();
+};
+handle('menuResult', answer);
+handle('inputResult', answer);
 handle('progressDone', ({ id, completed }) => settle(id, !!completed));
 
 const ask = <T>(event: string, payload: Record<string, unknown>, takesFocus: boolean): Promise<T> => {

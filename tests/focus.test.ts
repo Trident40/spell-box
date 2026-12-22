@@ -345,6 +345,15 @@ test('client: the satchel and menus take the mouse and always give it back', asy
     assert.equal(await second, 'b');
     assert.deepEqual(game.captured(), []);
 
+    // BUG-107: a text box answered without its number (the page lost track of which question it
+    // was) still ends the question, so the mouse and keyboard come back instead of staying stuck.
+    const coin = ui.input('Give coin', 'How many Galleons?');
+    assert.equal(hud.focus, 1);
+    game.page(hud, 'inputResult', { value: '5' });
+    assert.equal(await coin, null);
+    assert.equal(hud.focus, 0);
+    assert.deepEqual(game.captured(), []);
+
     // A menu left open when the player logs out is closed, and the character screen gets the mouse.
     const third = ui.menu('Third', [{ label: 'C', value: 'c' }]);
     await w.host.command(1, '/logout');
