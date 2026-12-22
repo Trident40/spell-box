@@ -203,6 +203,7 @@ let glow = false;
 
 /** References into the page, so updates go straight to what changed. */
 const ui = {
+  curtain: el('div', { class: 'curtain' }),
   slotsUsed: el('div', { class: 'sub' }),
   purse: el('b', {}),
   weight: null as unknown as HTMLElement,
@@ -292,6 +293,7 @@ function build() {
     b.onclick = () => {
       framing = f;
       send('framing', { to: f });
+      root.classList.toggle('zoomed', f !== 'full');
       for (const x of Array.from(root.querySelectorAll('.fr'))) x.classList.toggle('on', x === b);
     };
     return b;
@@ -321,7 +323,11 @@ function build() {
   const close = el('button', { class: 'close', type: 'button', title: t('inventory.ui.closeEsc') }, glyph('close'));
   close.onclick = closeScreen;
 
-  root.replaceChildren(el('div', { class: 'veil' }), el('div', { class: 'layout' }, satchel, stage, ui.sidePanel), footer, close, overlay);
+  // The game draws the figure as a real body in the world, so a close-up overhangs the glass. The
+  // curtain is a solid wall round the glass (behind the panels) that hides the overhang.
+  ui.curtain = el('div', { class: 'curtain' });
+  root.classList.toggle('zoomed', framing !== 'full');
+  root.replaceChildren(el('div', { class: 'veil' }), ui.curtain, el('div', { class: 'layout' }, satchel, stage, ui.sidePanel), footer, close, overlay);
   built = true;
   glow = false;
   refresh();
@@ -497,6 +503,7 @@ function reportMirror() {
   if (!m || root.hidden) return;
   const r = m.getBoundingClientRect();
   const rect = { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+  ui.curtain.style.cssText = `left:${rect.x}px;top:${rect.y}px;width:${rect.w}px;height:${rect.h}px`;
   const key = JSON.stringify(rect);
   if (key === lastRect) return;
   lastRect = key;
