@@ -13,6 +13,16 @@
     linear-gradient(90deg, rgba(5,6,14,.92) 0%, rgba(5,6,14,.7) 26%, rgba(5,6,14,.18) 40%, rgba(5,6,14,.18) 60%, rgba(5,6,14,.7) 74%, rgba(5,6,14,.92) 100%);
 }
 
+/* Close-ups (waist, face): the game's figure is a real body standing in front of the camera, so
+   it runs past the glass. A solid wall round the glass, under the panels, hides that overhang.
+   The element sits exactly on the glass; its shadow is the wall. */
+.curtain {
+  position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none;
+  box-shadow: 0 0 0 200vmax #080914; opacity: 0; transition: opacity .18s var(--ease);
+}
+/* In at once (the figure jumps at once); out with a short fade. */
+#inventory.zoomed .curtain { opacity: 1; transition: none; }
+
 .layout {
   position: absolute; inset: clamp(18px, 2.2vw, 42px) clamp(18px, 2.2vw, 42px) 64px;
   display: grid; grid-template-columns: auto 1fr auto; gap: clamp(16px, 2vw, 40px); align-items: stretch;
