@@ -56,11 +56,33 @@ Staff placements persist in the database. They appear alongside the offices you 
   "limits": { "subject": 60, "body": 1200, "inbox": 50, "perMinute": 4 },
   "office": { "radius": 250 },
   "parcel": { "maxStacks": 4 },
+  "delivery": {
+    "enabled": false,
+    "areas": ["Overland"],
+    "maxOwls": 8,
+    "lifetimeSeconds": 12,
+    "cooldownSeconds": 30
+  },
   "offices": []
 }
 ```
 
 Use `0` for free postage. The radius is in centimetres. Each office needs a unique ID, label, area and coordinates. For example, replace the empty list with an array containing `{ "id": "west", "label": "West Tower", "area": "Overland", "x": 100, "y": 200, "z": 300 }` using your own coordinates.
+
+## Real owls (optional)
+
+**Requires ArcaneMP 1.20.0 or newer. This feature has not been tried in a live game.** It is off by default. To try it, copy the `delivery` section above into `config/owlpost.json`, set `enabled` to `true` and restart the resource. Existing files keep their settings.
+
+When a new letter arrives while the recipient is playing, an owl can fly down and land beside them. They can open the letter immediately, even if the owl never lands. No office is required. Bystanders can see the owl arrive. The bird reveals neither who wrote the letter nor what it carries. Players cannot capture it. Signing in to unread letters only shows the usual notice.
+
+| Setting under `delivery` | What it does |
+| --- | --- |
+| `areas` | Exact map IDs where owls may appear. Start with `Overland`. Check flight paths near walls, ceilings and slopes before adding other areas. An empty list disables flights everywhere. |
+| `maxOwls` | Maximum number of simultaneous arrivals across the server, including birds about to spawn. The default is 8. |
+| `lifetimeSeconds` | Each owl disappears after at most 12 seconds by default, or about three seconds after landing if sooner. |
+| `cooldownSeconds` | Minimum time between arrivals for one character, normally 30 seconds. Set this to 0 to remove the delay. |
+
+Only one owl can visit a character at a time. Extra letters arrive normally without queuing more birds. The owl leaves if the recipient moves too far away, changes location context or signs out. Older servers and servers without flying owl support keep ordinary post.
 
 ## Server API
 
