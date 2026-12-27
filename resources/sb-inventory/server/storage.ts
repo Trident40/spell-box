@@ -61,6 +61,20 @@ export const stashMigrations: Record<string, Migration> = {
       await d.schema.alterTable('sb_stashes').addColumn('stage', 'varchar(16)').execute();
     },
   },
+  // Things left on the ground, so a restart doesn't sweep the streets clean.
+  '0003_ground': {
+    async up(d: any) {
+      await d.schema.createTable('sb_ground_piles')
+        .addColumn('id', 'varchar(24)', (c: any) => c.primaryKey())
+        .addColumn('area', 'varchar(64)', (c: any) => c.notNull())
+        .addColumn('x', 'double precision', (c: any) => c.notNull())
+        .addColumn('y', 'double precision', (c: any) => c.notNull())
+        .addColumn('z', 'double precision', (c: any) => c.notNull())
+        .addColumn('items', 'text', (c: any) => c.notNull())
+        .addColumn('expires_at', 'double precision', (c: any) => c.notNull())
+        .execute();
+    },
+  },
 };
 
 interface Loaded { list: SlotList; exists: boolean; saving: Promise<void>; dirty: boolean; timer: ReturnType<typeof setTimeout> | null; lastWrite: number }
@@ -187,14 +201,85 @@ export function createStashes(db: any, def: (name: string) => ItemDefinition | u
 }
 export type Stashes = ReturnType<typeof createStashes>;
 
-/** A pile of things on the ground. Memory only: it goes when the server restarts or it times out. */
+/** A pile of things on the ground. Kept in memory and, unless `ground.persist` is off, in the database too. */
 export interface Pile { id: string; spot: Spot; list: SlotList; expires: number }
 
-export function createGround(def: (name: string) => ItemDefinition | undefined, slots: number, minutes: number, now: () => number) {
+export interface GroundOptions {
+  slots: number;
+  minutes: number;
+  /** Most piles at once, server-wide. A new one is refused past this (things can still go onto piles that exist). */
+  maxPiles: number;
+  /** Where piles are saved. Leave out to keep them in memory only. */
+  db?: any;
+  log?: { error(m: string, e?: unknown): void };
+  /** Told when a pile appears or goes (after it's first filled, emptied, or timed out). */
+  onChange?: (pile: Pile, what: 'filled' | 'gone') => void;
+}
+
+/** An empty pile is kept this long: someone asked for it a moment ago and is about to put something in. */
+const EMPTY_GRACE = 15_000;
+/** Changes to piles are written together this often at most. */
+const GROUND_GATHER = 1500;
+
+export function createGround(def: (name: string) => ItemDefinition | undefined, o: GroundOptions, now: () => number) {
   const piles = new Map<string, Pile>();
   let next = 1;
   const dist = (a: Spot, b: Spot) => (a.area !== b.area ? Infinity : Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z));
-  const touch = (p: Pile) => { p.expires = now() + minutes * 60_000; };
+  const life = o.minutes * 60_000;
+  /** Piles that have (or had) something in them, so `onChange` fires once each way. */
+  const filled = new Set<string>();
+
+  /* Saving: ids that changed since the last write. One writer at a time, newest state wins. */
+  const dirty = new Set<string>();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let saving: Promise<void> = Promise.resolve();
+  const write = () => {
+    saving = saving.then(async () => {
+      if (!o.db) { dirty.clear(); return; }
+      const ids = [...dirty];
+      dirty.clear();
+      for (const id of ids) {
+        const p = piles.get(id);
+        try {
+          await o.db.deleteFrom('sb_ground_piles').where('id', '=', id).execute();
+          if (p && p.list.items.length) {
+            await o.db.insertInto('sb_ground_piles').values({ id, area: p.spot.area, x: p.spot.x, y: p.spot.y, z: p.spot.z, items: JSON.stringify(p.list.items), expires_at: p.expires }).execute();
+          }
+        } catch (e) {
+          dirty.add(id);
+          o.log?.error(`saving the pile ${id} on the ground failed`, e);
+          return;
+        }
+      }
+    });
+    return saving;
+  };
+  const mark = (id: string) => {
+    if (!o.db) return;
+    dirty.add(id);
+    if (timer) return;
+    timer = setTimeout(() => { timer = null; void write(); }, GROUND_GATHER);
+    (timer as { unref?: () => void }).unref?.();
+  };
+
+  const make = (id: string, spot: Spot, items: ItemSlot[], expires: number): Pile => {
+    const p: Pile = { id, spot: { ...spot }, expires, list: null as unknown as SlotList };
+    p.list = new SlotList(items, o.slots, 0, def, () => {
+      p.expires = now() + life;
+      // Swept while someone was still reaching for it: what they put down brings it back.
+      if (p.list.items.length && !piles.has(id)) piles.set(id, p);
+      const has = p.list.items.length > 0;
+      if (has !== filled.has(id)) { if (has) filled.add(id); else filled.delete(id); o.onChange?.(p, has ? 'filled' : 'gone'); }
+      mark(id);
+    });
+    return p;
+  };
+  const forget = (id: string, p: Pile) => {
+    piles.delete(id);
+    if (!filled.delete(id)) return; // never held anything: nothing saved, nobody told
+    o.onChange?.(p, 'gone');
+    mark(id);
+  };
 
   return {
     piles,
@@ -203,25 +288,58 @@ export function createGround(def: (name: string) => ItemDefinition | undefined, 
         .sort((a, b) => dist(a.spot, spot) - dist(b.spot, spot));
     },
     get(id: string): Pile | undefined { return piles.get(id); },
-    /** A new, empty pile at your feet (it disappears again if nothing is put in it). */
-    create(spot: Spot): Pile {
+    /**
+     * A new, empty pile at your feet (it disappears again if nothing is put in it). Null when the
+     * server already has as many piles as it allows.
+     */
+    create(spot: Spot): Pile | null {
+      if (piles.size >= o.maxPiles) this.sweep();
+      if (piles.size >= o.maxPiles) return null;
       const id = `g${next++}`;
-      const p: Pile = { id, spot: { ...spot }, expires: 0, list: null as unknown as SlotList };
-      p.list = new SlotList([], slots, 0, def, () => touch(p));
-      touch(p);
+      const p = make(id, spot, [], now() + life);
       piles.set(id, p);
       return p;
     },
-    /** Drops empty and expired piles. Returns how many things vanished. */
+    /** Drops expired piles, and empty ones nobody is about to fill. Returns how many things vanished. */
     sweep(): number {
       let gone = 0;
+      const t = now();
       for (const [id, p] of piles) {
-        if (p.list.items.length === 0 || p.expires <= now()) {
+        const empty = p.list.items.length === 0;
+        if (empty ? t - (p.expires - life) >= EMPTY_GRACE : p.expires <= t) {
           gone += p.list.items.length;
-          piles.delete(id);
+          forget(id, p);
         }
       }
       return gone;
+    },
+    /** Brings back what was lying about when the server stopped. Things that timed out meanwhile are gone. */
+    async load(): Promise<number> {
+      if (!o.db) return 0;
+      const rows: any[] = await o.db.selectFrom('sb_ground_piles').selectAll().execute();
+      const t = now();
+      let back = 0;
+      for (const r of rows) {
+        const n = Number(/^g(\d{1,9})$/.exec(String(r.id))?.[1] ?? NaN);
+        let items: ItemSlot[] = [];
+        try { items = JSON.parse(r.items); } catch { /* unreadable: treated as empty */ }
+        // Things whose item no longer exists can't be picked up or shown; they go with the row.
+        items = Array.isArray(items) ? items.filter((s) => s && def(s.name) && Number.isInteger(s.slot) && s.slot >= 1 && s.slot <= o.slots && Number.isInteger(s.count) && s.count > 0) : [];
+        if (!Number.isInteger(n) || !items.length || Number(r.expires_at) <= t) { dirty.add(String(r.id)); continue; }
+        const id = `g${n}`;
+        const p = make(id, { area: String(r.area), x: Number(r.x), y: Number(r.y), z: Number(r.z) }, items.map((s) => ({ slot: s.slot, name: s.name, count: s.count, metadata: s.metadata ?? {} })), Number(r.expires_at));
+        piles.set(id, p);
+        filled.add(id);
+        next = Math.max(next, n + 1);
+        back++;
+      }
+      if (dirty.size) await write();
+      return back;
+    },
+    /** Writes every change still waiting (shutdown, tests). */
+    async flush(): Promise<void> {
+      if (timer) { clearTimeout(timer); timer = null; }
+      await write();
     },
     dist,
   };

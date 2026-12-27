@@ -197,5 +197,14 @@
   "inventory.ui.takeAllHint": "Everything into your satchel, as much as you can carry",
   "inventory.ui.youHave": "you have {n}",
   "inventory.ui.took": "Into your satchel: {n}",
-  "inventory.ui.stowed": "Stowed away: {n}"
+  "inventory.ui.stowed": "Stowed away: {n}",
+  "inventory.unknownItem": "The server no longer knows what that is, so it stays where it is. Tell staff.",
+  "inventory.eye.open": "Open",
+  "inventory.eye.ground": "Look through what's lying here",
+  "inventory.staff.notAllowed": "That's for staff.",
+  "inventory.staff.needsName": "Give it a name first.",
+  "inventory.staff.noJob": "There's no job by that name.",
+  "inventory.staff.idTaken": "There's already a trunk or chest with the id {id}.",
+  "inventory.staff.badGear": "That clothing id doesn't look right.",
+  "inventory.staff.noGame": "The game isn't answering."
 }
