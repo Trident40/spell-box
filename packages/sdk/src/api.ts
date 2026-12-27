@@ -801,10 +801,52 @@ export interface EyeContext {
   /** Player to target, in cm, measured on the server. */
   distance: number;
   registrationId: string;
-  /** The option's name. */
+  /** The option's name. For an option inside a sub-menu: the names from the top down, joined with "/". */
   option: string;
   args: unknown;
+  /**
+   * What the player answered to the option's `prompt`, in `onSelect` and `serverEvent` only. With one
+   * prompt it is that answer; with a list of prompts it is the list of answers, in order.
+   * A `coins` answer is in Knuts, a `player` answer is that Spell-Box player, `confirm` is `true`.
+   */
+  input?: unknown;
+  /** The same answers, always as a list (empty without a prompt). */
+  inputs?: unknown[];
 }
+
+/** One choice of a `choice` prompt. `label` and `description` can be locale keys. */
+export interface EyeChoice { value: string; label: string; description?: string }
+
+/**
+ * A question sb-3rdeye asks the player after they pick an option and before `onSelect` runs.
+ * `title` defaults to the option's label; `title`, `label` and `placeholder` can be locale keys.
+ * Closing the question cancels the pick: nothing runs and no cooldown starts. After the last answer
+ * the server checks the target, the distance, `canInteract` and `disabled` once more.
+ */
+export type EyePrompt =
+  /** A line of text. Trimmed, cut to `maxLength` (200 by default). Empty cancels unless `optional`. */
+  | { type: 'text'; title?: string; label: string; placeholder?: string; maxLength?: number; optional?: boolean }
+  /** A whole number between `min` (1 by default) and `max`. A function gets the same context as `canInteract`. */
+  | { type: 'number'; title?: string; label: string; placeholder?: string; min?: number; max?: number | ((ctx: EyeContext) => number) }
+  /** An amount of coin as players type it ("2g 5s"), handed to you in Knuts. `min` and `max` are in Knuts. */
+  | { type: 'coins'; title?: string; label: string; placeholder?: string; min?: number; max?: number | ((ctx: EyeContext) => number) }
+  /** Pick one from a list. A function builds the list for this player and target when they pick. */
+  | { type: 'choice'; title?: string; label?: string; choices: EyeChoice[] | ((ctx: EyeContext) => EyeChoice[] | Promise<EyeChoice[]>) }
+  /**
+   * Pick a player standing within `radius` cm (500 by default) of the one looking. Never themselves, and
+   * not the player under the eye unless `includeTarget`. `filter` narrows it down (same house, on duty...).
+   */
+  | { type: 'player'; title?: string; label?: string; radius?: number; includeTarget?: boolean; filter?: (candidate: SpellBoxPlayer, ctx: EyeContext) => boolean }
+  /** "Are you sure?" with a yes and a no. Anything but yes cancels. */
+  | { type: 'confirm'; title?: string; text: string; yes?: string; no?: string };
+
+/**
+ * How long before an option can be picked again, in seconds. While it runs the option stays on the
+ * menu, greyed out, with the time left. `per` says who shares it: `'player'` (the default) is the
+ * picking player on anything, `'pair'` is this player on this one target, `'target'` is everybody on
+ * this target (a crate that has just been searched).
+ */
+export type EyeCooldown = number | { seconds: number; per?: 'player' | 'pair' | 'target'; reason?: string };
 
 export interface EyeOption {
   /** Unique within its registration. */
@@ -815,8 +857,25 @@ export interface EyeOption {
   icon?: string;
   /** How close they have to be, in cm. Defaults to `defaultDistance` in config. */
   distance?: number;
-  /** Lower comes first, then alphabetical. */
+  /** Lower comes first, then alphabetical. Use it as a priority when many resources add options to the same thing. */
   order?: number;
+  /**
+   * A heading the option sits under ("School staff", "Patrol"), a locale key or plain text. Options
+   * with the same heading are kept together, whichever resource added them. Without one the option
+   * goes in the unnamed group at its `order`.
+   */
+  group?: string;
+  /**
+   * A sub-menu: picking this option opens these instead of running anything (its own `onSelect`,
+   * events and `prompt` are ignored). The parent's `canInteract` and `disabled` cover the whole
+   * sub-menu, each child has its own as well, and a parent with nothing to show is hidden. A child
+   * without a `distance` takes its parent's.
+   */
+  children?: EyeOption[];
+  /** Ask for an amount, some text, a choice, a nearby player or a yes before `onSelect`. See EyePrompt. */
+  prompt?: EyePrompt | EyePrompt[];
+  /** Seconds before it can be picked again, or `{ seconds, per }`. Starts when `onSelect` runs; return `false` from `onSelect` to not start it. */
+  cooldown?: EyeCooldown;
   args?: unknown;
   /** Hide the option unless this says yes. Runs when they look, and again when they pick. Keep it quick. */
   canInteract?: (ctx: EyeContext) => boolean | Promise<boolean>;
@@ -826,8 +885,8 @@ export interface EyeOption {
    * The server refuses a greyed-out pick and tells the player why.
    */
   disabled?: boolean | string | ((ctx: EyeContext) => boolean | string | null | undefined | Promise<boolean | string | null | undefined>);
-  /** Runs on the server when they pick it. */
-  onSelect?: (ctx: EyeContext) => void | Promise<void>;
+  /** Runs on the server when they pick it. Return `false` when nothing happened, so the option's cooldown doesn't start. */
+  onSelect?: (ctx: EyeContext) => void | boolean | Promise<void | boolean>;
   /** Fired on the Spell-Box bus with the context: `sb.on(serverEvent, (ctx) => ...)`. */
   serverEvent?: string;
   /** Pushed to the picking player's client: `getSpellBoxClient().on(clientEvent, ({ option, args, hit }) => ...)`. */
@@ -835,7 +894,15 @@ export interface EyeOption {
 }
 
 /** `resource` is your resource's name: your options go away by themselves when it stops. Same `id` again replaces. */
-export interface EyeMeta { resource?: string; id?: string; match?: 'exact' | 'contains' }
+export interface EyeMeta {
+  resource?: string;
+  id?: string;
+  match?: 'exact' | 'contains';
+  /** A heading for every option in this call that doesn't name its own `group`. */
+  group?: string;
+  /** Added to the `order` of every option in this call: one number to move a whole resource's options up or down. */
+  order?: number;
+}
 
 /** What `getThirdEye()` returns: the `eye` export of sb-3rdeye on the server. */
 export interface SpellBoxThirdEyeApi {
@@ -860,6 +927,14 @@ export interface SpellBoxThirdEyeApi {
   setPlayerEnabled(player: SpellBoxPlayer, enabled: boolean): void;
   /** Every registration, for debugging. */
   list(): { id: string; resource: string | null; target: EyeTarget; options: string[] }[];
+  /**
+   * Seconds left on an option's cooldown for this player (0 when it can be picked). `targetKey` is
+   * only needed for `per: 'pair'` and `'target'` cooldowns: the other player's citizen id,
+   * `"<type>:<id>"` for an entity, the level object key, or the registration id for a zone.
+   */
+  cooldownLeft(player: SpellBoxPlayer, registrationId: string, option: string, targetKey?: string): number;
+  /** Ends an option's cooldowns early: for one player, or for everybody when `player` is left out. */
+  clearCooldown(registrationId: string, option: string, player?: SpellBoxPlayer): void;
 }
 
 /** Handed to a client-only option. */
@@ -877,8 +952,12 @@ export interface EyeLocalOption {
   icon?: string;
   distance?: number;
   order?: number;
+  /** A heading the option sits under. Plain text (translate it yourself on the client). */
+  group?: string;
   args?: unknown;
   canInteract?: (ctx: EyeLocalContext) => boolean | Promise<boolean>;
+  /** Keep it on the menu, greyed out: `true`, or the reason as text. A function decides each look. */
+  disabled?: boolean | string | ((ctx: EyeLocalContext) => boolean | string | null | undefined);
   onSelect?: (ctx: EyeLocalContext) => void | Promise<void>;
   /** Fired on this client's own bus: Events.emit(event, ctx). */
   event?: string;

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { coins, getSchool, getThirdEye } from '@spellbox/sdk';
 import { boot, flush, playable, type World } from './harness.js';
-import { byOrder, checkTarget, inBox, interestOf, matches, normalize, worthAsking, type WireOption } from '../resources/sb-3rdeye/shared/match.js';
-import { TraceGate, angle, edgeFocus, sight, stepFocus } from '../resources/sb-3rdeye/shared/aim.js';
+import { arrange, byOrder, checkTarget, inBox, interestOf, matches, normalize, worthAsking, type WireOption } from '../resources/sb-3rdeye/shared/match.js';
+import { Latch, TraceGate, angle, edgeFocus, sight, stepFocus } from '../resources/sb-3rdeye/shared/aim.js';
 import type { EyeWorld } from '../resources/sb-3rdeye/server/register.js';
 
 let w: World;
@@ -435,5 +435,216 @@ describe('3rd eye: greyed-out options and the API', () => {
     assert.deepEqual(labels((await look(1, { type: 'npc', id: 43 })).options), ['B']);
     assert.ok(eye.remove(id));
     assert.deepEqual((await look(1, { type: 'npc', id: 43 })).options, []);
+  });
+});
+
+describe('3rd eye: sub-menus, questions, cooldowns and headings', () => {
+  /** Picks are limited to four a second per player; a test that makes more waits it out. */
+  const breathe = () => new Promise((r) => setTimeout(r, 1050));
+  type Wire = { key: string; label: string; icon: string | null; disabled?: string; group?: string; retryIn?: number; children?: Wire[] };
+  const find = (o: Wire[], label: string) => o.find((x) => x.label === label)!;
+
+  it('opens a sub-menu, hides an empty one, and runs a child with the server checks', async () => {
+    const where = await start({ interactions: { enabled: false } });
+    await adult(1, 'acc-1');
+    where.npc(50, 300);
+    const ran: string[] = [];
+    const eye = getThirdEye()!;
+    const id = eye.addEntity(50, [
+      { name: 'manage', label: 'Manage', icon: 'key', distance: 400, children: [
+        { name: 'promote', label: 'Promote', onSelect: (ctx) => { ran.push(ctx.option); } },
+        { name: 'fire', label: 'Let go', canInteract: () => false },
+        { name: 'close', label: 'Whisper', distance: 50, onSelect: () => { ran.push('whisper'); } },
+      ] },
+      { name: 'nothing', label: 'Empty', children: [{ name: 'x', label: 'X', canInteract: () => false }] },
+      { name: 'locked', label: 'Locked', disabled: 'Not today.', children: [{ name: 'y', label: 'Y', onSelect: () => { ran.push('y'); } }] },
+    ], { resource: 'my-staff' });
+
+    const seen = await look(1, { type: 'npc', id: 50 });
+    const top = seen.options as Wire[];
+    assert.deepEqual(labels(top), ['Manage', 'Locked'], 'a sub-menu with nothing to show is hidden');
+    assert.deepEqual(labels(find(top, 'Manage').children!), ['Promote', 'Whisper']);
+    assert.equal(find(top, 'Locked').children, undefined, 'a greyed-out sub-menu sends no children');
+    assert.deepEqual(eye.list().find((r) => r.id === id)!.options.slice(0, 4), ['manage', 'manage/promote', 'manage/fire', 'manage/close']);
+
+    // The parent isn't something you can run, and a child keeps its own distance.
+    assert.deepEqual((await call(1, 'sb-3rdeye:select', { seq: seen.seq, key: find(top, 'Manage').key })).result, { ok: false, reason: 'stale' });
+    const whisper = find(find(top, 'Manage').children!, 'Whisper');
+    assert.deepEqual((await call(1, 'sb-3rdeye:select', { seq: seen.seq, key: whisper.key })).result, { ok: false, reason: 'tooFar' });
+    const promote = find(find(top, 'Manage').children!, 'Promote');
+    assert.deepEqual((await call(1, 'sb-3rdeye:select', { seq: seen.seq, key: promote.key })).result, { ok: true });
+    await flush();
+    assert.deepEqual(ran, ['manage/promote']);
+
+    assert.ok(eye.removeOption(id, 'manage/promote'));
+    assert.deepEqual(labels(find((await look(1, { type: 'npc', id: 50 })).options as Wire[], 'Manage').children!), ['Whisper']);
+    assert.throws(() => eye.addEntity(50, [{ name: 'a/b', label: 'A' }]), /can't have a "\/"/);
+    assert.throws(() => eye.addEntity(50, [{ name: 'a', label: 'A', children: [] }]), /at least one option/);
+  });
+
+  it('asks for coin, a number and a yes before it runs, and checks the answers', async () => {
+    const where = await start({ interactions: { enabled: false } });
+    await adult(1, 'acc-1');
+    where.npc(51, 100);
+    const got: unknown[] = [];
+    getThirdEye()!.addEntity(51, [
+      { name: 'tip', label: 'Leave a tip', prompt: { type: 'coins', label: 'How much?', max: () => coins(2) }, onSelect: (ctx) => { got.push(ctx.input); } },
+      { name: 'order', label: 'Order', prompt: [{ type: 'number', label: 'How many?', max: 5 }, { type: 'text', label: 'Any note?', optional: true, maxLength: 10 }, { type: 'confirm', text: 'Sure?' }],
+        onSelect: (ctx) => { got.push(ctx.inputs); } },
+      { name: 'dish', label: 'Pick a dish', prompt: { type: 'choice', choices: () => [{ value: 'pie', label: 'Pumpkin pie' }, { value: 'stew', label: 'Stew' }] }, onSelect: (ctx) => { got.push(ctx.input); } },
+    ], { resource: 'my-inn' });
+    const say = () => w.host.getPlayer(1)!.pushed('notify').at(-1)?.message;
+
+    assert.deepEqual(await pick(1, await look(1, { type: 'npc', id: 51 }), 'Leave a tip'), { ok: true });
+    const asked = await answer(1, '1g 3s');
+    assert.equal(asked.title, 'Leave a tip', 'the title is the option unless the prompt names one');
+    await flush();
+    assert.deepEqual(got, [coins(1, 3)], 'coin comes back in Knuts');
+
+    await pick(1, await look(1, { type: 'npc', id: 51 }), 'Leave a tip');
+    await answer(1, '5g'); await flush();
+    assert.match(say(), /too much/i);
+    await pick(1, await look(1, { type: 'npc', id: 51 }), 'Leave a tip');
+    await answer(1, 'lots'); await flush();
+    await pick(1, await look(1, { type: 'npc', id: 51 }), 'Leave a tip');
+    await answer(1, null); await flush();
+    assert.equal(got.length, 1, 'too much, nonsense and closing it all run nothing');
+    await breathe();
+
+    await pick(1, await look(1, { type: 'npc', id: 51 }), 'Order');
+    await answer(1, '3'); await flush();
+    await answer(1, '  extra gravy please  '); await flush();
+    await answer(1, 'yes'); await flush();
+    assert.deepEqual(got[1], [3, 'extra grav', true]);
+
+    await pick(1, await look(1, { type: 'npc', id: 51 }), 'Order');
+    await answer(1, '9'); await flush();
+    assert.match(say(), /from 1 to 5/);
+    await pick(1, await look(1, { type: 'npc', id: 51 }), 'Order');
+    await answer(1, '2'); await flush();
+    await answer(1, ''); await flush();
+    await answer(1, 'no'); await flush();
+    assert.equal(got.length, 2, 'saying no at the end runs nothing');
+    await breathe();
+
+    await pick(1, await look(1, { type: 'npc', id: 51 }), 'Pick a dish');
+    const menu = await answer(1, 'stew'); await flush();
+    assert.deepEqual(menu.items.map((i: { label: string }) => i.label), ['Pumpkin pie', 'Stew']);
+    await pick(1, await look(1, { type: 'npc', id: 51 }), 'Pick a dish');
+    await answer(1, 'dragon'); await flush();
+    assert.deepEqual(got.slice(2), ['stew'], 'only something that was on the list counts');
+  });
+
+  it("checks the target again after a question, and won't run when they walked off", async () => {
+    const where = await start({ interactions: { enabled: false } });
+    await adult(1, 'acc-1');
+    await adult(2, 'acc-2');
+    where.at(2, 100);
+    const ran: string[] = [];
+    getThirdEye()!.addGlobalPlayer([{ name: 'note', label: 'Slip a note', distance: 200, prompt: { type: 'text', label: 'What does it say?' }, onSelect: (ctx) => { ran.push(String(ctx.input)); } }], { resource: 'notes' });
+
+    await pick(1, await look(1, { type: 'player', id: 2 }), 'Slip a note');
+    where.at(2, 2000);
+    await answer(1, 'Meet me by the lake'); await flush();
+    assert.deepEqual(ran, []);
+    assert.match(w.host.getPlayer(1)!.pushed('notify').at(-1).message, /too far/i);
+
+    where.at(2, 100);
+    await pick(1, await look(1, { type: 'player', id: 2 }), 'Slip a note');
+    await answer(1, 'Meet me by the lake'); await flush();
+    assert.deepEqual(ran, ['Meet me by the lake']);
+  });
+
+  it('lets you pick someone standing nearby, and only someone who is', async () => {
+    const where = await start({ interactions: { enabled: false } });
+    await adult(1, 'acc-1');
+    await adult(2, 'acc-2');
+    await adult(3, 'acc-3');
+    await adult(4, 'acc-4');
+    where.npc(52, 100);
+    where.at(2, 300); where.at(3, 450); where.at(4, 5000);
+    const chosen: string[] = [];
+    getThirdEye()!.addEntity(52, [{ name: 'vouch', label: 'Vouch for someone', prompt: { type: 'player', radius: 600 }, onSelect: (ctx) => { chosen.push((ctx.input as { citizenId: string }).citizenId); } }], { resource: 'inn' });
+
+    await pick(1, await look(1, { type: 'npc', id: 52 }), 'Vouch for someone');
+    const menu = await answer(1, w.sb.getPlayer(3)!.citizenId); await flush();
+    assert.equal(menu.items.length, 2, 'nearest first, and nobody from across the map');
+    assert.equal(menu.items[0].value, w.sb.getPlayer(2)!.citizenId);
+    assert.deepEqual(chosen, [w.sb.getPlayer(3)!.citizenId]);
+
+    await pick(1, await look(1, { type: 'npc', id: 52 }), 'Vouch for someone');
+    where.at(2, 9000);
+    await answer(1, w.sb.getPlayer(2)!.citizenId); await flush();
+    assert.equal(chosen.length, 1, 'they walked off while the list was up');
+    assert.match(w.host.getPlayer(1)!.pushed('notify').at(-1).message, /walked off/);
+  });
+
+  it('holds an option off for its cooldown: per player, per pair or for everyone', async () => {
+    const where = await start({ interactions: { enabled: false } });
+    await adult(1, 'acc-1');
+    await adult(2, 'acc-2');
+    where.npc(53, 100); where.npc(54, 100);
+    let ran = 0;
+    const eye = getThirdEye()!;
+    const id = eye.addGlobalNpc([
+      { name: 'forage', label: 'Forage', cooldown: 30, onSelect: () => { ran++; } },
+      { name: 'search', label: 'Search', cooldown: { seconds: 120, per: 'target', reason: 'Picked clean. Back in {time}.' }, onSelect: () => { ran++; } },
+      { name: 'pet', label: 'Pet', cooldown: { seconds: 30, per: 'pair' }, onSelect: () => { ran++; } },
+      { name: 'miss', label: 'Try the lock', cooldown: 30, onSelect: () => false },
+    ], { resource: 'woods' });
+    const me = w.sb.getPlayer(1)!;
+
+    assert.deepEqual(await pick(1, await look(1, { type: 'npc', id: 53 }), 'Forage'), { ok: true });
+    const other = (await look(1, { type: 'npc', id: 54 })).options as Wire[];
+    assert.match(find(other, 'Forage').disabled!, /Ready again in 30 seconds/, 'a per-player cooldown follows you to the next one');
+    assert.ok(find(other, 'Forage').retryIn! > 25_000);
+    assert.equal(find((await look(2, { type: 'npc', id: 53 })).options as Wire[], 'Forage').disabled, undefined, 'and is nobody else\'s business');
+    assert.deepEqual(await pick(1, await look(1, { type: 'npc', id: 54 }), 'Forage'), { ok: false, reason: 'unavailable' });
+    assert.equal(eye.cooldownLeft(me, id, 'forage'), 30);
+    await breathe();
+
+    await pick(1, await look(1, { type: 'npc', id: 53 }), 'Search');
+    assert.equal(find((await look(2, { type: 'npc', id: 53 })).options as Wire[], 'Search').disabled, 'Picked clean. Back in 2 minutes.', 'per target: everyone waits');
+    assert.equal(find((await look(2, { type: 'npc', id: 54 })).options as Wire[], 'Search').disabled, undefined, 'the other one is untouched');
+
+    await pick(1, await look(1, { type: 'npc', id: 53 }), 'Pet');
+    assert.ok(find((await look(1, { type: 'npc', id: 53 })).options as Wire[], 'Pet').disabled);
+    assert.equal(find((await look(1, { type: 'npc', id: 54 })).options as Wire[], 'Pet').disabled, undefined, 'per pair: only this one');
+    assert.equal(eye.cooldownLeft(me, id, 'pet', 'npc:53'), 30);
+
+    await pick(1, await look(1, { type: 'npc', id: 53 }), 'Try the lock');
+    assert.equal(find((await look(1, { type: 'npc', id: 53 })).options as Wire[], 'Try the lock').disabled, undefined, 'onSelect returning false starts no cooldown');
+
+    eye.clearCooldown(id, 'forage', me);
+    assert.equal(find((await look(1, { type: 'npc', id: 54 })).options as Wire[], 'Forage').disabled, undefined);
+    assert.equal(ran, 3);
+  });
+
+  it('keeps headings together and lets a registration move all its options', async () => {
+    const where = await start({ interactions: { enabled: false } });
+    await adult(1, 'acc-1');
+    where.npc(55, 100);
+    const eye = getThirdEye()!;
+    eye.addEntity(55, [{ name: 'a', label: 'Detention', order: 5 }, { name: 'b', label: 'Award points' }], { resource: 'school', group: 'School staff', order: 100 });
+    eye.addEntity(55, [{ name: 'c', label: 'Talk' }, { name: 'd', label: 'Bind', group: 'Patrol', order: 50 }], { resource: 'other' });
+    eye.addEntity(55, [{ name: 'e', label: 'Search', group: 'Patrol', order: 200 }], { resource: 'third' });
+    const got = arrange((await look(1, { type: 'npc', id: 55 })).options as WireOption[]);
+    assert.deepEqual(got.map((o) => `${o.group ?? '-'}:${o.label}`), ['-:Talk', 'Patrol:Bind', 'Patrol:Search', 'School staff:Award points', 'School staff:Detention']);
+  });
+
+  it('latches the eye open on a double tap, and lets go on the next press', () => {
+    const l = new Latch();
+    assert.equal(l.feed(true, 0), true);
+    assert.equal(l.feed(false, 100), false, 'one tap is just a tap');
+    assert.equal(l.feed(true, 250), true);
+    assert.equal(l.feed(false, 330), true, 'the second tap keeps it open');
+    assert.equal(l.feed(false, 5000), true);
+    assert.equal(l.feed(true, 6000), true);
+    assert.equal(l.feed(false, 6100), false, 'the next press shuts it');
+    assert.equal(l.feed(true, 7000), true);
+    assert.equal(l.feed(false, 8000), false, 'a long hold is not a tap');
+    assert.equal(l.feed(true, 8100), true);
+    assert.equal(l.feed(false, 8200), false);
+    assert.equal(l.latched, false);
   });
 });
