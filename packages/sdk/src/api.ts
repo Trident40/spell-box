@@ -583,6 +583,8 @@ export interface SpellBoxSpellsApi {
   /** Teaches a spell (and plays the game's lesson when it has one). False if they already knew it. */
   grant(player: SpellBoxPlayer, spell: string, options?: { lesson?: boolean }): boolean;
   revoke(player: SpellBoxPlayer, spell: string): boolean;
+  /** Opens the spellbook on their screen, the same as /spells or the spellbook key. */
+  open(player: SpellBoxPlayer): void;
 }
 
 /* =====================================================================================
@@ -1125,4 +1127,104 @@ export interface SpellBoxShopsApi {
   canBuy(check: ShopBuyCheck): void;
   /** Changes what a customer pays: discounts, haggling, a house's favourite shop. */
   priceModifier(modifier: ShopPriceModifier): void;
+}
+
+/* =====================================================================================
+ * sb-menu (server)
+ * ===================================================================================== */
+
+/**
+ * One line in the quick menu. Register it with `getMenu()?.registerEntry(...)` (or `onMenu`, which
+ * also covers sb-menu starting after you). Give it exactly one thing to do: `command`,
+ * `clientEvent`, `event` or `onSelect`.
+ */
+export interface MenuEntry {
+  /** Unique. Prefix it with your resource: `honeydukes:orders`. Registering the same id again replaces the entry. */
+  id: string;
+  /** A locale key you registered with `sb.i18n.register`, or plain text. */
+  label: string;
+  /** A second, smaller line. A locale key or plain text. */
+  description?: string;
+  /** Any Spell-Box glyph by name (satchel, book, coins, briefcase...). Defaults to a sparkle. */
+  glyph?: string;
+  /** Where it sits: `you`, `school`, `work`, `help` or `staff`, or your own heading (a locale key or text). Default `more`. */
+  section?: string;
+  /** Lower comes first inside its section. Default 100. */
+  order?: number;
+  /** Only for students, or only for graduates. */
+  stage?: LifeStage;
+  /** Only for accounts holding this permission. */
+  permission?: string;
+  /** Anything else that decides who sees it. Runs each time the menu opens, so keep it quick. */
+  visible?: (player: SpellBoxPlayer) => boolean;
+  /**
+   * A chat command to run as the player, without the slash: `job`, `gringotts send`. The entry is
+   * hidden from anyone who can't use that command, and when nothing has registered it.
+   */
+  command?: string;
+  /** Sent to the player's own client: read it with `getSpellBoxClient().on(clientEvent, ...)`. */
+  clientEvent?: string;
+  /** Fired on the server bus with the player: `sb.on(event, (player) => ...)`. */
+  event?: string;
+  /** Runs on the server when they pick it. `text` is their answer when the entry has `ask`. */
+  onSelect?: (player: SpellBoxPlayer, text?: string) => void | Promise<void>;
+  /**
+   * Ask for a line of text first (a report, a name). With `command` the answer is added to the end
+   * of the command. Title, label and placeholder are locale keys or plain text.
+   */
+  ask?: { title: string; label: string; placeholder?: string };
+  /** Make them press it twice (for things that are a nuisance to undo, like going back to character select). */
+  confirm?: boolean;
+  /** The id of a key from `registerKey`, shown on the entry as a hint. */
+  key?: string;
+}
+
+/** One line in the quick menu's Keys list. */
+export interface MenuKey {
+  /** Unique. Prefix it with your resource. */
+  id: string;
+  /** What the key does. A locale key or plain text. */
+  label: string;
+  /** The default key, named as `Keybinds.define` names keys: `f6`, `lalt`, `b`. */
+  key: string;
+  /** The key has to be held rather than pressed. */
+  hold?: boolean;
+  /**
+   * Your resource's name, when its client script exports `spellboxKeys` (a function returning
+   * `{ [bind]: currentKeyName }`). The menu then shows the key the player moved it to.
+   */
+  resource?: string;
+  /** The name of this key in your `spellboxKeys()` answer. Defaults to `id`. */
+  bind?: string;
+  order?: number;
+  stage?: LifeStage;
+  permission?: string;
+  visible?: (player: SpellBoxPlayer) => boolean;
+}
+
+/** An entry as one player sees it: text already in their language. */
+export interface MenuEntryView {
+  id: string;
+  label: string;
+  description: string;
+  glyph: string;
+  section: string;
+  confirm: boolean;
+  /** The id of the key shown as a hint, if any. */
+  key: string | null;
+}
+
+/** What `getMenu()` returns: the `menu` export of sb-menu. */
+export interface SpellBoxMenuApi {
+  /** Adds an entry to the quick menu, or replaces the one with the same id. */
+  registerEntry(entry: MenuEntry): void;
+  /** Takes an entry out (yours, or one of the built-in ones: `satchel`, `gringotts`...). False if there was none. */
+  removeEntry(id: string): boolean;
+  /** Adds a line to the Keys list, or replaces the one with the same id. */
+  registerKey(key: MenuKey): void;
+  removeKey(id: string): boolean;
+  /** The entries this player would see right now, in menu order. */
+  entries(player: SpellBoxPlayer): MenuEntryView[];
+  /** Opens the quick menu on their screen. */
+  open(player: SpellBoxPlayer): void;
 }
