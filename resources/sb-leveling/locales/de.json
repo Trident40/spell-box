@@ -62,5 +62,8 @@
   "leveling.ui.fameFailed": "Die Aufzeichnungen sind gerade nicht erreichbar. Versuch es gleich noch einmal.",
   "leveling.ui.justNow": "gerade eben",
   "leveling.ui.ago": "vor {time}",
-  "leveling.ui.toSwitch": "zum Wechseln der Reiter"
+  "leveling.ui.toSwitch": "zum Wechseln der Reiter",
+  "leveling.ui.capped": "mehr gibt es hierfür vorerst nicht",
+  "leveling.ui.cappedTitle": "Diesmal keine EP",
+  "leveling.ui.keyToggle": "öffnet und schließt das hier"
 }

@@ -30,6 +30,12 @@ export interface EyeConfig {
   canInteractTimeoutMs: number;
   /** Logs what people look at and pick to the server console (`3rdeye debug` toggles it). */
   debug: boolean;
+  /** With exactly one option under the eye, the click runs it straight away instead of opening a one-row menu. */
+  quickPick: boolean;
+  /** 1 to 9 pick from the list beside the eye without opening the menu first. */
+  numberKeys: boolean;
+  /** In hold mode, tapping the eye key twice keeps the eye open until the next press. */
+  doubleTapLatch: boolean;
   /** The built-in things you can do to another player. */
   interactions: {
     /** Switch them all off, for servers that bring their own. */
@@ -70,6 +76,9 @@ export const DEFAULTS = {
   distanceToleranceCm: 150,
   canInteractTimeoutMs: 250,
   debug: false,
+  quickPick: true,
+  numberKeys: true,
+  doubleTapLatch: true,
   interactions: {
     enabled: true,
     reach: 250,
@@ -136,6 +145,9 @@ export const eyeSchema: ConfigSchema<EyeConfig> = {
       distanceToleranceCm: top('distanceToleranceCm', 0),
       canInteractTimeoutMs: top('canInteractTimeoutMs', 10),
       debug: bool(r, d, 'debug', ['debug']),
+      quickPick: bool(r, d, 'quickPick', ['quickPick']),
+      numberKeys: bool(r, d, 'numberKeys', ['numberKeys']),
+      doubleTapLatch: bool(r, d, 'doubleTapLatch', ['doubleTapLatch']),
       interactions: {
         enabled: ib('enabled'),
         reach: ia('reach', 10),

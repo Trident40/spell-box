@@ -1,7 +1,7 @@
 // The client's decisions about aiming, kept free of game globals so they can be tested on their own:
 // when the eye needs to look again, and what the eye and its list should show for what it found.
 import type { EyeVec3 } from '@spellbox/sdk';
-import { byOrder, type WireOption } from './match.js';
+import { arrange, type WireOption } from './match.js';
 
 export interface Pose { position: EyeVec3; rotation: { pitch: number; yaw: number; roll?: number } }
 
@@ -50,7 +50,7 @@ export const angle = (a: number, b: number) => {
 export const CLIENT_SLACK_CM = 50;
 
 /** One row of the list, as the page draws it. */
-export interface UiOption { key: string; label: string; icon: string | null; disabled?: string }
+export interface UiOption { key: string; label: string; icon: string | null; disabled?: string; group?: string; children?: UiOption[] }
 
 export interface Sight {
   /** In reach, in menu order. Disabled ones are included, with their reason. */
@@ -76,8 +76,41 @@ export function sight(all: readonly WireOption[], distance: number): Sight {
     if (over <= 0) inReach.push(o);
     else if (over < closer) closer = over;
   }
-  inReach.sort(byOrder);
-  return { options: inReach, far: inReach.length === 0 && seen.size > 0, closer: inReach.length ? 0 : (Number.isFinite(closer) ? Math.ceil(closer) : 0) };
+  return { options: arrange(inReach), far: inReach.length === 0 && seen.size > 0, closer: inReach.length ? 0 : (Number.isFinite(closer) ? Math.ceil(closer) : 0) };
+}
+
+/**
+ * The eye key, for hold mode with the double-tap latch: two quick taps keep the eye open until the
+ * next press, so nobody has to hold a key down to use it. Feed it the key's state every tick.
+ */
+export class Latch {
+  latched = false;
+  private downAt = -Infinity;
+  private lastTapAt = -Infinity;
+  private was = false;
+  constructor(
+    /** A press shorter than this is a tap, in ms. */
+    private tapMs = 220,
+    /** Two taps this close together latch, in ms. */
+    private gapMs = 380,
+  ) {}
+
+  /** True while the eye should be open: the key is down, or it's latched. */
+  feed(down: boolean, now: number): boolean {
+    if (down && !this.was) {
+      if (this.latched) { this.latched = false; this.lastTapAt = -Infinity; this.downAt = -Infinity; this.was = down; return true; }
+      this.downAt = now;
+    } else if (!down && this.was && this.downAt > -Infinity) {
+      if (now - this.downAt <= this.tapMs) {
+        if (now - this.lastTapAt <= this.gapMs) { this.latched = true; this.lastTapAt = -Infinity; }
+        else this.lastTapAt = now;
+      } else this.lastTapAt = -Infinity;
+    }
+    this.was = down;
+    return down || this.latched;
+  }
+
+  reset() { this.latched = false; this.downAt = this.lastTapAt = -Infinity; this.was = false; }
 }
 
 /** True when an option can be picked (it's there and not greyed out). */

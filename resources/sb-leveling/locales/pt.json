@@ -62,5 +62,8 @@
   "leveling.ui.fameFailed": "Não foi possível consultar os registos agora. Tenta de novo daqui a pouco.",
   "leveling.ui.justNow": "agora mesmo",
   "leveling.ui.ago": "há {time}",
-  "leveling.ui.toSwitch": "para mudar de separador"
+  "leveling.ui.toSwitch": "para mudar de separador",
+  "leveling.ui.capped": "por agora isto não dá mais",
+  "leveling.ui.cappedTitle": "Desta vez sem XP",
+  "leveling.ui.keyToggle": "abre e fecha isto"
 }

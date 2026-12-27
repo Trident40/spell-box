@@ -62,5 +62,8 @@
   "leveling.ui.fameFailed": "Kayıtlara şu an ulaşılamıyor. Birazdan yeniden dene.",
   "leveling.ui.justNow": "az önce",
   "leveling.ui.ago": "{time} önce",
-  "leveling.ui.toSwitch": "sekmeler arasında geçmek için"
+  "leveling.ui.toSwitch": "sekmeler arasında geçmek için",
+  "leveling.ui.capped": "şimdilik bundan bu kadar",
+  "leveling.ui.cappedTitle": "Bu sefer XP yok",
+  "leveling.ui.keyToggle": "bunu açar ve kapatır"
 }

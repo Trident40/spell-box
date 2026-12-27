@@ -3,7 +3,7 @@ import {
   EV, checkTarget, dist, matches, normalize, optionKey, splitKey, worthAsking,
   type EyeClientConfig, type HitForMatch, type Interest, type Normalized, type WireOption,
 } from '../shared/match.js';
-import { CLIENT_SLACK_CM, TraceGate, pickable, sight, type Pose, type UiOption } from '../shared/aim.js';
+import { CLIENT_SLACK_CM, Latch, TraceGate, pickable, sight, type Pose, type Sight, type UiOption } from '../shared/aim.js';
 import { locales } from '../locales/index.js';
 
 // Errors in this script show up in the red error box (sb-core), labelled sb-3rdeye.
@@ -49,9 +49,18 @@ view.on('close', () => close());
 // A row under the server's name in the game's Controls, so players can move it. The config key is the default.
 let bindable = false;
 const defineKey = (key: string) => {
+  keyCache = '';
   bindable = safe('define the eye key', () => { Keybinds.define('eye', { label: '3rd eye (look at things)', category: 'Spell-Box', key }); return true; }, false);
 };
-const eyeKey = () => (bindable ? safe('read the eye key', () => Keybinds.getKey('eye'), null) : null) ?? config?.key ?? 'lalt';
+// Asked for 20 times a second, and a player changes it once in a blue moon: read it once a second.
+let keyCache = '', keyCacheAt = 0;
+const eyeKey = () => {
+  const now = Date.now();
+  if (keyCache && now - keyCacheAt < 1000) return keyCache;
+  keyCacheAt = now;
+  keyCache = (bindable ? safe('read the eye key', () => Keybinds.getKey('eye'), null) : null) ?? config?.key ?? 'lalt';
+  return keyCache;
+};
 const isDown = (key: string) => safe('key state', () => Key.isDown(key), false);
 
 /* ---------------- local options ---------------- */
@@ -87,6 +96,13 @@ let menuSeq = -1;
 let lastMenu = '';
 let lastAskAt = 0;
 const gate = new TraceGate();
+const latch = new Latch();
+/** Which of 1 to 9 were down last tick, so a held key picks once. */
+let prevDigits = 0;
+/** When the option under the eye comes off its cooldown, to ask again then. 0 for never. */
+let retryAt = 0;
+/** What the eye shows this tick, worked out once and shared. */
+let seen: Sight | null = null;
 /** Asks closer together than this wait a tick: sweeping the eye across a room shouldn't flood the server. */
 const ASK_GAP_MS = 75;
 
@@ -146,6 +162,10 @@ function ask(c: Current) {
   }, 3000).then((r) => {
     if (current !== c || r?.seq !== c.seq || !Array.isArray(r.options)) return;
     c.server = r.options.map((o) => ({ ...o, local: false }));
+    // A cooldown that ends while they're still looking: ask again then, so the row comes back by itself.
+    const waits = r.options.flatMap((o) => [o, ...(o.children ?? [])]).map((o) => o.retryIn ?? 0).filter((ms) => ms > 0);
+    retryAt = waits.length ? Date.now() + Math.min(...waits) + 60 : 0;
+    seen = null;
     pushUi();
   }).catch(() => { /* too quick: asked again shortly */ });
 }
@@ -162,7 +182,12 @@ async function matchLocal(hit: HitForMatch, distance: number): Promise<WireOptio
       if (typeof opt.raw.canInteract === 'function') {
         try { if ((await opt.raw.canInteract(localCtx(reg, opt, hit, distance))) === false) continue; } catch (e) { console.warn(`[sb-3rdeye] ${reg.id}/${opt.name} canInteract:`, e); continue; }
       }
-      out.push({ key: optionKey(reg.id, opt.name), label: opt.label, icon: opt.icon, distance: opt.distance, order: opt.order, local: true });
+      const wire: WireOption = { key: optionKey(reg.id, opt.name), label: opt.label, icon: opt.icon, distance: opt.distance, order: opt.order, local: true };
+      if (opt.group) wire.group = opt.group;
+      const d = opt.raw.disabled;
+      const off = safe(`${reg.id}/${opt.name} disabled`, () => (typeof d === 'function' ? d(localCtx(reg, opt, hit, distance)) : d), true);
+      if (off) wire.disabled = typeof off === 'string' ? off : t('eye.client.denied');
+      out.push(wire);
     }
   }
   return out;
@@ -173,9 +198,22 @@ const myDistance = (to: { x: number; y: number; z: number }) => {
   return me ? dist(me, to) : Infinity;
 };
 
-const look = () => (current ? sight([...(current.server ?? []), ...current.local], myDistance(current.hit.location)) : sight([], 0));
+const NOTHING = sight([], 0);
+/** The options in reach, in menu order. Costs a position read and a sort, so it's kept for the tick. */
+const look = (): Sight => (seen ??= current ? sight([...(current.server ?? []), ...current.local], myDistance(current.hit.location)) : NOTHING);
 const visible = () => look().options;
-const toUi = (o: WireOption): UiOption => (o.disabled ? { key: o.key, label: o.label, icon: o.icon, disabled: o.disabled } : { key: o.key, label: o.label, icon: o.icon });
+/** One row for the page. With `d` (the distance now), what's out of reach is greyed out, sub-menus included. */
+const toUi = (o: WireOption, d?: number): UiOption => {
+  const row: UiOption = { key: o.key, label: o.label, icon: o.icon };
+  const off = o.disabled ?? (d !== undefined && d > o.distance + CLIENT_SLACK_CM ? t('eye.client.tooFar') : undefined);
+  if (off) row.disabled = off;
+  if (o.group) row.group = o.group;
+  if (o.children) row.children = o.children.map((c) => toUi(c, d));
+  return row;
+};
+const uiSig = (rows: readonly UiOption[]): string => rows.map((r) => `${r.key}\u0002${r.label}\u0002${r.icon ?? ''}\u0002${r.disabled ?? ''}\u0002${r.group ?? ''}${r.children ? `[${uiSig(r.children)}]` : ''}`).join('\n');
+/** Every option that runs something, sub-menus opened out. */
+const leaves = (list: readonly WireOption[]): WireOption[] => list.flatMap((o) => (o.children ? leaves(o.children) : [o]));
 /** What the eye is resting on, for the line above the list. */
 const kindOf = (hit: HitForMatch | undefined) => (hit?.entity?.type ?? (hit?.levelObject ? 'levelObject' : hit ? 'place' : null));
 
@@ -185,19 +223,26 @@ function pushUi() {
   const kind = kindOf(current?.hit);
   // Closer is rounded to half metres, so walking up doesn't repaint the page every tick.
   const closer = s.far ? Math.ceil(s.closer / 50) * 50 : 0;
-  let sig = `${active ? 1 : 0}|${kind}|${closer}|${current?.server === null ? 'w' : ''}`;
-  for (const o of s.options) sig += `\n${o.key}\u0002${o.label}\u0002${o.icon ?? ''}\u0002${o.disabled ?? ''}`;
+  const rows = s.options.map((o) => toUi(o));
+  const quick = !!config?.quickPick && rows.length === 1 && !rows[0]!.children && !rows[0]!.disabled;
+  const sig = `${active ? 1 : 0}|${kind}|${closer}|${current?.server === null ? 'w' : ''}|${quick ? 'q' : ''}|${latch.latched ? 'L' : ''}\n${uiSig(rows)}`;
   if (sig === lastUi) return;
   lastUi = sig;
-  view.emit('state', { active, kind, far: s.far, closer, waiting: current?.server === null, options: s.options.map(toUi) });
+  view.emit('state', { active, kind, far: s.far, closer, waiting: current?.server === null, options: rows, quick, numbers: !!config?.numberKeys, latched: latch.latched });
 }
 
 function tick() {
   if (!config) return;
+  seen = null;
   if (menuOpen) { watchMenu(); return; }
   // The cheap check first: with the key up and the eye shut there's nothing else to ask the game.
   const raw = isDown(eyeKey());
-  if (!raw && !active && !toggled) { prevKey = false; waitForRelease = false; return; }
+  const latching = config.mode === 'hold' && config.doubleTapLatch !== false;
+  if (!raw && !active && !toggled && !latch.latched) {
+    prevKey = false; waitForRelease = false;
+    if (latching) latch.feed(false, Date.now()); // the release of a tap still counts
+    return;
+  }
   const ok = enabled() && !busy();
   const down = ok && raw;
   if (config.mode === 'toggle') {
@@ -206,7 +251,12 @@ function tick() {
   }
   prevKey = down;
   if (waitForRelease && !down) waitForRelease = false;
-  const want = ok && !waitForRelease && (config.mode === 'hold' ? down : toggled);
+  let held = down;
+  if (latching) {
+    if (!ok || waitForRelease) latch.reset();
+    else held = latch.feed(down, Date.now());
+  }
+  const want = ok && !waitForRelease && (config.mode === 'hold' ? held : toggled);
 
   if (!want) {
     if (active) deactivate();
@@ -218,6 +268,7 @@ function tick() {
     gate.idleMs = config.idleTraceMs ?? 250;
     holdInput(true);
     prevSelect = isDown(config.selectKey); // a click already held down isn't a pick
+    prevDigits = 0x3fe; // and neither is a number already held down
   }
 
   const now = Date.now();
@@ -233,11 +284,41 @@ function tick() {
     ask(current); // held back by the gap last time
   }
   if (current && current.server === null && current.sentAt > 0 && now - current.sentAt > 500) ask(current); // the server was busy: ask again
+  if (retryAt && now >= retryAt) { retryAt = 0; if (current?.server) ask(current); } // a cooldown ran out
+  seen = null;
   pushUi();
 
+  const rows = visible();
   const sel = isDown(config.selectKey);
-  if (sel && !prevSelect && visible().some(pickable)) openMenu();
+  const click = sel && !prevSelect;
   prevSelect = sel;
+  if (click && rows.some(pickable)) {
+    // One thing to do: do it. A menu with a single row is a click wasted.
+    if (config.quickPick && rows.length === 1 && !rows[0]!.children) pickNow(rows[0]!);
+    else openMenu();
+    return;
+  }
+  if (config.numberKeys !== false && rows.length) {
+    let digits = 0;
+    const n = Math.min(9, rows.length);
+    for (let i = 1; i <= n; i++) if (isDown(String(i))) digits |= 1 << i;
+    const fresh = digits & ~prevDigits;
+    prevDigits = digits;
+    if (fresh) {
+      const row = rows[31 - Math.clz32(fresh & -fresh) - 1];
+      if (row && pickable(row)) { if (row.children) openMenu(row.key); else pickNow(row); }
+    }
+  }
+}
+
+/** Picks an option straight from the list beside the eye, without the menu. */
+function pickNow(opt: WireOption) {
+  const hit = current?.hit;
+  if (!hit || !pickable(opt)) return;
+  menuOptions = visible();
+  menuSeq = current!.seq;
+  view.emit('picked', { key: opt.key });
+  runPick(opt, hit, menuSeq);
 }
 
 /** Local options changed: check the thing under the eye against them again. */
@@ -250,12 +331,13 @@ function rematch() {
 
 /** The eye moved onto something: ask about it if it's new. */
 function aimAt(hit: HitForMatch | null, now: number) {
-  if (!hit) { current = null; return; }
+  if (!hit) { current = null; retryAt = 0; return; }
   const key = hitKey(hit);
   if (current && current.key === key) { current.hit = hit; return; }
   const worth = worthAsking(interest, hit);
   const c: Current = { key, hit, seq: 0, sentAt: 0, server: worth ? null : [], local: [] };
   current = c;
+  retryAt = 0;
   if (worth && now - lastAskAt >= ASK_GAP_MS) ask(c);
   if (locals.size) void matchLocal(hit, myDistance(hit.location)).then((local) => { if (current === c) { c.local = local; pushUi(); } });
 }
@@ -267,35 +349,42 @@ function aimAt(hit: HitForMatch | null, now: number) {
 function watchMenu() {
   if (!current) return;
   const d = myDistance(current.hit.location);
-  const rows = menuOptions.map((o) => (d > o.distance + CLIENT_SLACK_CM && !o.disabled ? { ...toUi(o), disabled: t('eye.client.tooFar') } : toUi(o)));
-  const sig = rows.map((r) => `${r.key}\u0002${r.disabled ?? ''}`).join('\n');
+  const rows = menuOptions.map((o) => toUi(o, d));
+  const sig = uiSig(rows);
   if (sig === lastMenu) return;
   lastMenu = sig;
   view.emit('menu', { open: true, update: true, options: rows });
 }
 
-function openMenu() {
+/** Opens the menu on what the eye is on. With `into`, straight into that option's sub-menu. */
+function openMenu(into?: string) {
   if (!current) return;
   menuOptions = visible();
   menuSeq = current.seq;
   menuOpen = true;
   const k = eyeKey();
   const releaseKey = config?.mode === 'hold' && /^[lr]?alt$/i.test(k) ? 'Alt' : null;
-  const options = menuOptions.map(toUi);
-  lastMenu = options.map((r) => `${r.key}\u0002${r.disabled ?? ''}`).join('\n');
-  view.emit('menu', { open: true, releaseKey, kind: kindOf(current.hit), options });
+  const options = menuOptions.map((o) => toUi(o));
+  lastMenu = uiSig(options);
+  view.emit('menu', { open: true, releaseKey: latch.latched ? null : releaseKey, kind: kindOf(current.hit), options, into: into ?? null });
   view.take('screen', '3rd eye menu');
 }
 
 function onMenuSelect(key: unknown) {
   if (!menuOpen || typeof key !== 'string') return;
-  const opt = menuOptions.find((o) => o.key === key);
+  const opt = leaves(menuOptions).find((o) => o.key === key);
   const hit = current?.hit;
   const forSeq = menuSeq;
   if (opt && !pickable(opt)) return; // greyed out: the page shouldn't send it, and it does nothing
   if (opt && hit && myDistance(hit.location) > opt.distance + CLIENT_SLACK_CM) { notify(t('eye.client.tooFar')); return; }
+  if (!opt || !hit) { close(); return; }
+  runPick(opt, hit, forSeq);
+}
+
+/** Shuts the eye and runs the pick: on the server, or here for a local option. */
+function runPick(opt: WireOption, hit: HitForMatch, forSeq: number) {
+  const key = opt.key;
   close();
-  if (!opt || !hit) return;
 
   if (!opt.local) {
     core.callbacks.trigger<{ ok?: boolean; reason?: string }>(EV.select, { seq: forSeq, key }).then((r) => {
@@ -327,9 +416,12 @@ function deactivate() {
   active = false;
   toggled = false;
   current = null;
+  seen = null;
+  retryAt = 0;
   holdInput(false);
   lastUi = '';
   if (was) view.emit('state', { active: false, options: [], kind: null, far: false, closer: 0 });
+  prevDigits = 0;
 }
 
 function close() {
@@ -340,6 +432,7 @@ function close() {
     view.give();
   }
   deactivate();
+  latch.reset();
   // The key may still be down: wait for a fresh press before the eye opens again.
   prevKey = true;
   waitForRelease = true;

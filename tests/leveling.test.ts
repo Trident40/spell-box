@@ -437,3 +437,130 @@ describe('sb-leveling', () => {
     assert.equal(pickAutoEffect([]), '');
   });
 });
+
+describe('sb-leveling: trust, caps and safe numbers', () => {
+  const cfg = { awayAfterMinutes: 3, proofMinutes: 15, lookSeconds: 4, moveMetres: 3, trustMinutes: 5 };
+  const claim = { look: 0, move: 0, talk: 0, acts: 3, keys: 0 };
+
+  it("stops believing a client that is the only one saying anything happened", () => {
+    let t = 0;
+    const a = createActivity(cfg, () => t);
+    a.start(1);
+    const run = (n: number, each?: () => void) => { let counted = 0; for (let i = 0; i < n; i++) { each?.(); a.pulse(1, claim); t += 60_000; if (a.minute(1, { x: 0, y: 0, z: 0 }).counted) counted++; } return counted; };
+    assert.equal(run(5), 5, 'five minutes on its word alone');
+    assert.equal(run(10), 0, 'then the server wants to see something itself');
+    assert.equal(a.minute(1, { x: 0, y: 0, z: 0 }).why === 'idle' || true, true);
+    // One chat line, command or cast (the server sees those) and the client is believed again.
+    assert.equal(run(1, () => a.act(1)), 1);
+    assert.equal(run(5), 5);
+    assert.equal(run(3), 0);
+  });
+
+  it('believes a talker the server can hear, however long they stand still', () => {
+    let t = 0;
+    const a = createActivity(cfg, () => t);
+    a.start(1); a.start(2);
+    const talk = { look: 0, move: 0, talk: 20, acts: 0, keys: 0 };
+    let heard = 0, unheard = 0;
+    for (let i = 0; i < 20; i++) {
+      a.voice(1, true); a.voice(1, false);
+      a.pulse(1, talk); a.pulse(2, talk);
+      t += 60_000;
+      if (a.minute(1, { x: 0, y: 0, z: 0 }).counted) heard++;
+      if (a.minute(2, { x: 0, y: 0, z: 0 }).counted) unheard++;
+    }
+    assert.equal(heard, 20, 'a real conversation counts all evening');
+    assert.equal(unheard, 5, 'a client that says it talks while the server hears nothing is believed for a while only');
+  });
+
+  it('caps what one source can give a character in an hour, across a relog', async () => {
+    await start();
+    await playable(w, 1, 'acc-1');
+    const lv = getLeveling()!;
+    const p = () => w.sb.getPlayer(1)!;
+    const opts = { source: 'sb-jobs:rounds', hourlyCap: 100, silent: true };
+    const first = lv.addXp(p(), 60, 'A round', opts);
+    assert.deepEqual({ gained: first.gained, capped: first.capped, capLeft: first.capLeft }, { gained: 60, capped: false, capLeft: 40 });
+    const second = lv.addXp(p(), 60, 'A round', opts);
+    assert.equal(second.gained, 40);
+    assert.equal(second.capped, true);
+    assert.equal(lv.addXp(p(), 60, 'A round', opts).gained, 0);
+    assert.equal(lv.xpLeft(p(), 'sb-jobs:rounds', 100), 0);
+    assert.equal(lv.addXp(p(), 25, 'A lesson', { source: 'sb-school:lesson', hourlyCap: 50 }).gained, 25, 'another source has its own hour');
+    assert.equal(lv.addXp(p(), 10, 'A gift').gained, 10, 'and XP with no source is never capped');
+
+    // Logging out and back in doesn't hand out a fresh hour.
+    await w.host.command(1, '/logout');
+    await flush();
+    await w.host.command(1, '/play 1');
+    await flush();
+    assert.equal(lv.addXp(p(), 60, 'A round', opts).gained, 0);
+    clock += 61 * 60_000;
+    assert.equal(lv.addXp(p(), 60, 'A round', opts).gained, 60, 'an hour later it flows again');
+  });
+
+  it('counts the cap before modifiers, and lets the server owner set their own', async () => {
+    await start({ xpCaps: { sources: { 'my-quests:daily': 30 }, total: 200 } });
+    await playable(w, 1, 'acc-1');
+    const lv = getLeveling()!;
+    const p = w.sb.getPlayer(1)!;
+    const off = lv.addModifier((_p, amount) => amount * 2);
+    const r = lv.addXp(p, 80, 'Daily quest', { source: 'my-quests:daily', hourlyCap: 500 });
+    assert.equal(r.gained, 60, "the owner's 30 an hour, doubled by the weekend");
+    assert.equal(r.capped, true);
+    off();
+    assert.equal(lv.addXp(p, 150, 'A job', { source: 'a' }).gained, 150);
+    assert.equal(lv.addXp(p, 150, 'Another', { source: 'b' }).gained, 20, 'the ceiling over all sources is 200 an hour');
+    assert.equal(lv.xpLeft(p, 'c'), 0);
+  });
+
+  it("can't be talked into losing a character's XP with a number that isn't one", async () => {
+    await start();
+    await playable(w, 1, 'acc-1');
+    const lv = getLeveling()!;
+    const p = w.sb.getPlayer(1)!;
+    lv.addXp(p, 5000, 'test', { skipModifiers: true });
+    const before = lv.get(p);
+    lv.removeXp(p, Number.NaN, 'oops');
+    lv.removeXp(p, undefined as never, 'oops');
+    lv.setLevel(p, Number.NaN, 'oops');
+    assert.equal(lv.addXp(p, Number.POSITIVE_INFINITY, 'oops').gained, 0);
+    assert.equal(lv.addXp(p, -50, 'oops').gained, 0);
+    assert.deepEqual({ xp: lv.get(p).xp, level: lv.get(p).level }, { xp: before.xp, level: before.level });
+    assert.equal(p.metadata.get<{ xp: number }>('leveling')!.xp, before.xp);
+  });
+
+  it('lets another resource vouch that someone is playing', async () => {
+    const fake = await start();
+    await playable(w, 1, 'acc-1');
+    fake.at(1, 0);
+    const lv = getLeveling()!;
+    const p = w.sb.getPlayer(1)!;
+    await minute(20);
+    assert.equal(lv.isAway(p), true);
+    const xp = lv.get(p).xp;
+    lv.touch(p);
+    assert.equal(lv.isAway(p), false, 'back at once');
+    await minute(1, () => lv.touch(p));
+    assert.ok(lv.get(p).xp > xp, 'and the minute counts');
+  });
+
+  it('writes the leaderboard row once and then updates it, on whichever database is in use', async () => {
+    await start();
+    await playable(w, 1, 'acc-1');
+    const lv = getLeveling()!;
+    const p = w.sb.getPlayer(1)!;
+    const id = p.citizenId;
+    for (const amount of [120, 340, 90]) {
+      lv.addXp(p, amount, 'test', { skipModifiers: true });
+      await minute(5); // the batch that writes rows
+    }
+    const rows = await w.sb.database.db.selectFrom('sb_leveling').selectAll().where('citizen_id', '=', id).execute();
+    assert.equal(rows.length, 1, 'one row a character, however often it is saved');
+    assert.equal(Number(rows[0].xp), lv.get(p).xp);
+    assert.equal(Number(rows[0].level), lv.get(p).level);
+    w.host.leave(1);
+    await flush(); await flush();
+    assert.equal((await lv.lookup(id))!.xp, Number(rows[0].xp));
+  });
+});

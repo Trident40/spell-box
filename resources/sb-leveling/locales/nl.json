@@ -62,5 +62,8 @@
   "leveling.ui.fameFailed": "De archieven zijn nu even niet bereikbaar. Probeer het zo nog eens.",
   "leveling.ui.justNow": "zojuist",
   "leveling.ui.ago": "{time} geleden",
-  "leveling.ui.toSwitch": "om van tabblad te wisselen"
+  "leveling.ui.toSwitch": "om van tabblad te wisselen",
+  "leveling.ui.capped": "meer levert dit voorlopig niet op",
+  "leveling.ui.cappedTitle": "Deze keer geen XP",
+  "leveling.ui.keyToggle": "opent en sluit dit"
 }

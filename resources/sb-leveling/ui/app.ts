@@ -83,7 +83,10 @@ function note(main: string, sub: string, kind = '') {
   return g;
 }
 
-on('xp', ({ amount, reason }: { amount: number; reason: string }) => {
+on('xp', ({ amount, reason, capped }: { amount: number; reason: string; capped?: boolean }) => {
+  // The hourly cap for this kind of XP is reached: say so once, quietly, rather than nothing at all.
+  if (capped && !(amount > 0)) { note(t('leveling.ui.cappedTitle'), reason ? `${reason} · ${t('leveling.ui.capped')}` : t('leveling.ui.capped'), 'capped'); return; }
+  if (capped) reason = reason ? `${reason} · ${t('leveling.ui.capped')}` : t('leveling.ui.capped');
   // A run of the same reward (ten feathers picked up in a row) is one note that keeps counting.
   if (lastGain && lastGain.reason === reason && lastGain.node.isConnected && Date.now() - lastGain.at < 2500) {
     lastGain.amount += amount;
@@ -435,6 +438,8 @@ async function play(u: LevelUp) {
 type Tab = 'progress' | 'titles' | 'fame';
 const TABS: Tab[] = ['progress', 'titles', 'fame'];
 interface PanelData {
+  /** The key that opens this screen, as the browser names it ("F7"), so it can close it too. */
+  key?: string | null;
   info: Info; name: string; house: string; stage: string; now?: number;
   recent: { amount: number; reason: string; at: number }[]; ladder: { level: number; title: string }[]; xpPerMinute: number;
 }
@@ -518,7 +523,7 @@ function renderPanel() {
     el('div', { class: 'tab-body' }),
     el('div', { class: 'foot' },
       el('span', {}, el('kbd', {}, '1'), el('kbd', {}, '2'), el('kbd', {}, '3'), ` ${t('leveling.ui.toSwitch')}`),
-      el('span', {}, el('kbd', {}, 'Esc'), ` ${t('leveling.ui.toClose')}`),
+      panelData.key ? el('span', {}, el('kbd', {}, panelData.key.toUpperCase()), ` ${t('leveling.ui.keyToggle')}`) : el('span', {}, el('kbd', {}, 'Esc'), ` ${t('leveling.ui.toClose')}`),
     ),
   ));
   q('.m-lv')!.textContent = t('leveling.ui.medalLevel');
@@ -680,7 +685,8 @@ function closePanelNow() {
 on('panel-close', closePanelNow);
 addEventListener('keydown', (e) => {
   if (panel.hidden || panel.classList.contains('leaving')) return;
-  if (e.key === 'Escape') { send('close'); return; }
+  // The key that opened it closes it too (the game doesn't hear keys while a screen has them).
+  if (e.key === 'Escape' || (panelData?.key && e.key.toLowerCase() === panelData.key.toLowerCase())) { e.preventDefault(); send('close'); return; }
   const n = TABS.indexOf(tab);
   if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
     e.preventDefault();

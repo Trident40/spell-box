@@ -36,6 +36,19 @@ export interface LevelingConfig {
     lookSeconds: number;
     /** Metres they have to move in a minute for it to count as moving. */
     moveMetres: number;
+    /**
+     * How many minutes in a row a client is believed when it is the only one saying its player did
+     * something (clicked in a screen, pressed a key). After that the server wants to see something
+     * itself: a chat line, a command, a cast, a few steps, or their voice.
+     */
+    trustMinutes: number;
+  };
+  /** Ceilings on XP that isn't time XP, so one generous or broken source can't run away with the ladder. */
+  xpCaps: {
+    /** Most XP an hour one character can get from one source, by the source's name. Overrides what the source asks for. */
+    sources: Record<string, number>;
+    /** Most XP an hour one character can get from all capped sources together. 0 for no ceiling. */
+    total: number;
   };
   /** Show their level on the game's own level and XP bar too (spread over the game's shorter ladder). */
   native: { mirror: boolean };
@@ -80,7 +93,8 @@ export const DEFAULTS: LevelingConfig = {
     '90': 'Renowned',
     '100': 'Legendary',
   },
-  afk: { awayAfterMinutes: 3, proofMinutes: 15, lookSeconds: 4, moveMetres: 3 },
+  afk: { awayAfterMinutes: 3, proofMinutes: 15, lookSeconds: 4, moveMetres: 3, trustMinutes: 30 },
+  xpCaps: { sources: {}, total: 0 },
   native: { mirror: true },
   celebration: { effect: 'auto', effectScale: 1, sound: '', chime: 0.6, announceEvery: 10, glow: true },
   bar: true,
@@ -96,6 +110,7 @@ export const levelingSchema: ConfigSchema<LevelingConfig> = {
       ...DEFAULTS, ...r,
       titles: r.titles ?? DEFAULTS.titles,
       afk: { ...DEFAULTS.afk, ...(r.afk ?? {}) },
+      xpCaps: { sources: { ...((r.xpCaps as Partial<LevelingConfig['xpCaps']> | undefined)?.sources ?? {}) }, total: (r.xpCaps as Partial<LevelingConfig['xpCaps']> | undefined)?.total ?? 0 },
       native: { ...DEFAULTS.native, ...(r.native ?? {}) },
       celebration: { ...DEFAULTS.celebration, ...(r.celebration ?? {}) },
       rewards: {},
@@ -123,6 +138,10 @@ export const levelingSchema: ConfigSchema<LevelingConfig> = {
     num(['afk', 'proofMinutes'], c.afk.proofMinutes, 1, 240, true);
     num(['afk', 'lookSeconds'], c.afk.lookSeconds, 1, 60);
     num(['afk', 'moveMetres'], c.afk.moveMetres, 0.5, 500);
+    num(['afk', 'trustMinutes'], c.afk.trustMinutes, 1, 1440, true);
+    num(['xpCaps', 'total'], c.xpCaps.total, 0, 100_000_000, true);
+    if (!c.xpCaps.sources || typeof c.xpCaps.sources !== 'object' || Array.isArray(c.xpCaps.sources)) issues.push({ path: ['xpCaps', 'sources'], message: 'should be { "source name": XP an hour }' });
+    else for (const [k, v] of Object.entries(c.xpCaps.sources)) num(['xpCaps', 'sources', k], v, 0, 100_000_000, true);
     bool(['native', 'mirror'], c.native.mirror);
     if (typeof c.celebration.effect !== 'string') issues.push({ path: ['celebration', 'effect'], message: 'should be an effect path, "auto" or ""' });
     num(['celebration', 'effectScale'], c.celebration.effectScale, 0.1, 10);

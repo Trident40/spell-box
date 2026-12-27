@@ -1,9 +1,10 @@
 import type {
-  EyeContext, EyeEntityType, EyeMeta, EyeOption, EyeTarget, EyeVec3, SpellBoxPlayer, SpellBoxServerApi, SpellBoxThirdEyeApi,
+  EyeChoice, EyeContext, EyeEntityType, EyeMeta, EyeOption, EyePrompt, EyeTarget, EyeVec3, MenuItem, SpellBoxPlayer, SpellBoxServerApi, SpellBoxThirdEyeApi,
 } from '@spellbox/sdk';
+import { formatCoins, parseCoins } from '@spellbox/sdk';
 import { loadConfig } from '@spellbox/sdk/config';
 import {
-  EV, ENTITY_TYPES, checkTarget, dist, interestOf, isVec3, matches, normalize, optionKey, pick, splitKey,
+  EV, ENTITY_TYPES, checkTarget, dist, findOption, interestOf, isVec3, matches, normalize, optionKey, pick, splitKey, splitPath,
   type EyeClientConfig, type HitForMatch, type Interest, type Normalized, type WireOption,
 } from '../shared/match.js';
 import { DEFAULTS, eyeSchema, type EyeConfig } from './config.js';
@@ -35,17 +36,10 @@ export interface ThirdEye {
   config: EyeConfig;
 }
 
-/**
- * An option, plus what sb-3rdeye understands beyond the SDK's EyeOption today.
- * `disabled` keeps an option on the list but greyed out, with a reason, instead of hiding it:
- * return a string (a locale key or plain text) or true, or set it to one. It runs after canInteract
- * says yes, and again on the pick.
- */
-export interface EyeOptionEx extends EyeOption {
-  disabled?: boolean | string | ((ctx: EyeContext) => boolean | string | null | undefined | Promise<boolean | string | null | undefined>);
-}
+/** Kept for resources that imported it before `disabled` moved into the SDK's EyeOption. */
+export type EyeOptionEx = EyeOption;
 
-type Verdict = { show: false } | { show: true; disabled?: string };
+type Verdict = { show: false } | { show: true; disabled?: string; retryIn?: number };
 const HIDE: Verdict = { show: false };
 const SHOW: Verdict = { show: true };
 
@@ -118,7 +112,7 @@ export function register(sb: SpellBoxServerApi, options: EyeOptions): ThirdEye {
 
   const add = (spec: unknown, opts: EyeOption | EyeOption[], meta?: EyeMeta): string => {
     const target = checkTarget(spec, true);
-    const list = normalize(opts, config.defaultDistance);
+    const list = normalize(opts, config.defaultDistance, { group: meta?.group, order: meta?.order });
     const id = meta?.id ? String(meta.id) : `${meta?.resource ?? 'anon'}:${nextId++}`;
     const prev = registrations.get(id);
     if (prev && meta?.resource && prev.resource && prev.resource !== meta.resource) {
@@ -141,10 +135,18 @@ export function register(sb: SpellBoxServerApi, options: EyeOptions): ThirdEye {
     if (!reg) return false;
     const drop = new Set(Array.isArray(names) ? names : [names]);
     const before = reg.options.length;
-    reg.options = reg.options.filter((o) => !drop.has(o.name));
+    // A name with a "/" takes one option out of a sub-menu ("manage/fire"); a parent left empty goes too.
+    let changed = false;
+    const prune = (list: Normalized<EyeOption>[], prefix: string): Normalized<EyeOption>[] => list.filter((o) => {
+      const full = prefix + o.name;
+      if (drop.has(full)) { changed = true; return false; }
+      if (o.children.length) { o.children = prune(o.children, `${full}/`); if (!o.children.length) { changed = true; return false; } }
+      return true;
+    });
+    reg.options = prune(reg.options, '');
     if (reg.options.length === 0) registrations.delete(id);
-    if (reg.options.length !== before) invalidate();
-    return reg.options.length !== before;
+    if (changed || reg.options.length !== before) invalidate();
+    return changed;
   };
 
   const removeResource = (resource: string) => {
@@ -167,6 +169,7 @@ export function register(sb: SpellBoxServerApi, options: EyeOptions): ThirdEye {
     key: config.key, mode: config.mode, selectKey: config.selectKey, rayLength: config.rayLength,
     defaultDistance: config.defaultDistance, traceIntervalMs: config.traceIntervalMs, idleTraceMs: config.idleTraceMs, traceCharacters: config.traceCharacters,
     freezeMovement: config.freezeMovement, zoneGridCm: config.zoneGridCm, debug: config.debug,
+    quickPick: config.quickPick, numberKeys: config.numberKeys, doubleTapLatch: config.doubleTapLatch,
   });
   const hello = (p: SpellBoxPlayer) => {
     // Straight from the registrations, so a player loading inside the 100 ms window isn't told old news.
@@ -175,7 +178,7 @@ export function register(sb: SpellBoxServerApi, options: EyeOptions): ThirdEye {
   };
 
   sb.on('player:loaded', (p) => p.push(EV.config, hello(p)));
-  sb.on('player:unloaded', (_citizenId, source) => { states.delete(source); });
+  sb.on('player:unloaded', (_citizenId, source) => { states.delete(source); asking.delete(source); });
 
   /* ---------------- what's the eye on? ---------------- */
 
@@ -220,7 +223,7 @@ export function register(sb: SpellBoxServerApi, options: EyeOptions): ThirdEye {
     return me ? dist(me, parsed.entity ? parsed.entity.position : parsed.hit.location) : Infinity;
   };
 
-  const contextFor = (player: SpellBoxPlayer, parsed: Parsed, reg: Registration, opt: Normalized<EyeOption>, distance = distanceTo(player, parsed)): EyeContext => ({
+  const contextFor = (player: SpellBoxPlayer, parsed: Parsed, reg: Registration, opt: Normalized<EyeOption>, distance = distanceTo(player, parsed), name = opt.name): EyeContext => ({
     player,
     target: parsed.target,
     // A plain summary, never the game's own object: values are copied between resources, and the
@@ -231,9 +234,46 @@ export function register(sb: SpellBoxServerApi, options: EyeOptions): ThirdEye {
     hit: { entity: parsed.hit.entity, levelObject: parsed.hit.levelObject, location: parsed.hit.location },
     distance,
     registrationId: reg.id,
-    option: opt.name,
+    option: name,
     args: opt.raw.args,
   });
+
+  /* ---------------- cooldowns ---------------- */
+
+  /** "<registration>|<option>|<who>|<on what>" -> when it ends. */
+  const cooldowns = new Map<string, number>();
+  /** What a `pair` or `target` cooldown is tied to: the other player's character, the entity, the level object, or the zone itself. */
+  const targetKeyOf = (ctx: EyeContext) =>
+    ctx.target ? ctx.target.citizenId
+      : ctx.hit.entity ? `${ctx.hit.entity.type}:${ctx.hit.entity.id}`
+        : ctx.hit.levelObject ?? ctx.registrationId;
+  const cooldownOf = (raw: EyeOption) => {
+    const c = raw.cooldown;
+    if (typeof c === 'number') return c > 0 ? { seconds: c, per: 'player' as const, reason: undefined as string | undefined } : null;
+    if (c && typeof c === 'object' && c.seconds > 0) return { seconds: c.seconds, per: c.per ?? 'player', reason: c.reason };
+    return null;
+  };
+  const cooldownKey = (regId: string, option: string, per: 'player' | 'pair' | 'target', citizenId: string, targetKey: string) =>
+    `${regId}|${option}|${per === 'target' ? '*' : citizenId}|${per === 'player' ? '*' : targetKey}`;
+  /** ms left on this option for this player and target. */
+  const cooling = (raw: EyeOption, ctx: EyeContext) => {
+    const c = cooldownOf(raw);
+    if (!c) return 0;
+    const until = cooldowns.get(cooldownKey(ctx.registrationId, ctx.option, c.per, ctx.player.citizenId, targetKeyOf(ctx)));
+    return until ? Math.max(0, until - Date.now()) : 0;
+  };
+  const startCooldown = (raw: EyeOption, ctx: EyeContext) => {
+    const c = cooldownOf(raw);
+    if (!c) return;
+    const now = Date.now();
+    cooldowns.set(cooldownKey(ctx.registrationId, ctx.option, c.per, ctx.player.citizenId, targetKeyOf(ctx)), now + c.seconds * 1000);
+    if (cooldowns.size > 5000) for (const [k, t] of cooldowns) if (t <= now) cooldowns.delete(k);
+  };
+  /** "12 s", "3 min": short enough for the line under an option. */
+  const timeLeft = (player: SpellBoxPlayer, ms: number) => {
+    const s = Math.max(1, Math.ceil(ms / 1000));
+    return s < 90 ? player.t('eye.time.seconds', { count: s }) : player.t('eye.time.minutes', { count: Math.ceil(s / 60) });
+  };
 
   /**
    * Waits for an answer that may be a promise, but never longer than canInteractTimeoutMs. A plain
@@ -257,8 +297,13 @@ export function register(sb: SpellBoxServerApi, options: EyeOptions): ThirdEye {
       step = 'disabled';
       // Too slow to say counts as greyed out: better a dead row than an option that shouldn't run.
       const off = typeof raw.disabled === 'function' ? await within(raw.disabled(ctx), true) : raw.disabled;
-      if (!off) return SHOW;
-      return { show: true, disabled: sb.i18n.t(ctx.player.source, typeof off === 'string' ? off : 'eye.client.denied') };
+      if (off) return { show: true, disabled: sb.i18n.t(ctx.player.source, typeof off === 'string' ? off : 'eye.client.denied') };
+      const left = cooling(raw, ctx);
+      if (!left) return SHOW;
+      const why = cooldownOf(raw)?.reason;
+      const time = timeLeft(ctx.player, left);
+      // A reason written as plain text isn't a locale key, so its {time} is filled in here.
+      return { show: true, retryIn: left, disabled: why ? sb.i18n.t(ctx.player.source, why, { time }).replace('{time}', time) : ctx.player.t('eye.cooldown', { time }) };
     } catch (e) {
       log.warn(`${step} of ${ctx.registrationId}/${opt.name} threw: ${(e as Error)?.message ?? e}`);
       return HIDE;
@@ -268,27 +313,55 @@ export function register(sb: SpellBoxServerApi, options: EyeOptions): ThirdEye {
   const optionsFor = async (player: SpellBoxPlayer, parsed: Parsed) => {
     // Slots in registration order, filled as each answer comes in, so a slow async canInteract
     // can't shuffle the list from one look to the next. The client puts them in menu order.
-    const slots: (WireOption | null)[] = [];
     const keys = new Set<string>();
     const checks: Promise<void>[] = [];
     const distance = distanceTo(player, parsed); // once, not once per option
-    for (const reg of registrations.values()) {
-      if (!matches(reg.spec, parsed.hit)) continue;
-      for (const opt of reg.options) {
+    const tr = (text: string) => sb.i18n.t(player.source, text);
+
+    const fill = (reg: Registration, list: Normalized<EyeOption>[], path: string[], slots: (WireOption | null)[]) => {
+      for (const opt of list) {
         const at = slots.push(null) - 1;
-        checks.push(verdict(opt, contextFor(player, parsed, reg, opt, distance)).then((v) => {
+        const here = [...path, opt.name];
+        checks.push(verdict(opt, contextFor(player, parsed, reg, opt, distance, here.join('/'))).then((v) => {
           if (!v.show) return;
-          const key = optionKey(reg.id, opt.name);
-          keys.add(key);
+          const key = optionKey(reg.id, here);
           // A label can be a locale key (sb.i18n); anything else comes back as written.
-          const wire: WireOption = { key, label: sb.i18n.t(player.source, opt.label), icon: opt.icon, distance: opt.distance, order: opt.order };
+          const wire: WireOption = { key, label: tr(opt.label), icon: opt.icon, distance: opt.distance, order: opt.order };
+          if (opt.group) wire.group = tr(opt.group);
           if (v.disabled) wire.disabled = v.disabled;
+          if (v.retryIn) wire.retryIn = v.retryIn;
+          if (opt.children.length) {
+            // A greyed-out sub-menu doesn't open, so its children needn't be asked.
+            if (!v.disabled) { const kids: (WireOption | null)[] = []; fill(reg, opt.children, here, kids); (wire as WireOption & { pending?: (WireOption | null)[] }).pending = kids; }
+          } else keys.add(key);
           slots[at] = wire;
         }));
       }
+    };
+    const top: (WireOption | null)[] = [];
+    for (const reg of registrations.values()) {
+      if (matches(reg.spec, parsed.hit)) fill(reg, reg.options, [], top);
     }
-    await Promise.all(checks);
-    return { options: slots.filter((o): o is WireOption => o !== null), keys };
+    // Each answer can add more checks (a sub-menu's children), so wait until none are left.
+    for (let done = 0; done < checks.length;) { const n = checks.length; await Promise.all(checks.slice(done)); done = n; }
+
+    /** Drops what was hidden, and any sub-menu that ended up with nothing in it. */
+    const settle = (slots: (WireOption | null)[]): WireOption[] => {
+      const out: WireOption[] = [];
+      for (const o of slots) {
+        if (!o) continue;
+        const w = o as WireOption & { pending?: (WireOption | null)[] };
+        if (w.pending) {
+          const kids = settle(w.pending);
+          delete w.pending;
+          if (!kids.length) continue;
+          w.children = kids;
+        }
+        out.push(w);
+      }
+      return out;
+    };
+    return { options: settle(top), keys };
   };
 
   sb.callbacks.register(EV.hello, (p) => hello(p), { perSecond: 2 });
@@ -317,46 +390,202 @@ export function register(sb: SpellBoxServerApi, options: EyeOptions): ThirdEye {
     const split = splitKey(p.key);
     if (!split) return fail('stale');
     const reg = registrations.get(split[0]);
-    const opt = reg?.options.find((o) => o.name === split[1]);
-    if (!reg || !opt) return fail('gone');
+    const chain = reg ? findOption(reg.options, splitPath(split[1])) : null;
+    const opt = chain?.at(-1);
+    if (!reg || !chain || !opt || opt.children.length) return fail('gone');
 
     // Everything again, against the world as it is now: still there, still matches, still close enough.
     const { modelPath: _m, areaId: _a, ...claim } = s.last.hit;
-    const parsed = parseHit(player, claim);
-    if (!parsed || !matches(reg.spec, parsed.hit)) return fail('gone');
-    const ctx = contextFor(player, parsed, reg, opt);
-    if (ctx.distance > opt.distance + config.distanceToleranceCm) return fail('tooFar');
-    const v = await verdict(opt, ctx);
-    if (!v.show) return fail('denied');
-    if (v.disabled) {
+    const checked = await recheck(player, reg, chain, claim);
+    if (!checked.ok) {
       // Greyed out: say why here, so the client needn't guess.
-      player.notify(v.disabled, 'error');
-      return fail('unavailable');
+      if (checked.reason === 'unavailable' && checked.why) player.notify(checked.why, 'error');
+      return fail(checked.reason);
     }
 
     s.last = null; // one pick per look
-    debug(`${player.data.charinfo.firstName} picked ${reg.id}/${opt.name}`);
+    debug(`${player.data.charinfo.firstName} picked ${reg.id}/${checked.ctx.option}`);
 
     // The answer goes back first, so the menu closes before anything the option opens (a menu, an input).
-    queueMicrotask(() => { void run(reg, opt, ctx, player); });
+    queueMicrotask(() => { void run(reg, chain, checked.ctx, player, claim); });
     return { ok: true };
   }, { perSecond: 4 });
 
-  const run = async (reg: Registration, opt: Normalized<EyeOption>, ctx: EyeContext, player: SpellBoxPlayer) => {
+  type Checked = { ok: true; ctx: EyeContext } | { ok: false; reason: 'gone' | 'tooFar' | 'denied' | 'unavailable'; why?: string };
+  /**
+   * The server's own look at a pick: the thing is still there and still matches, the player is close
+   * enough by the server's positions, and canInteract and disabled (for the option and every
+   * sub-menu above it) still say yes.
+   */
+  const recheck = async (player: SpellBoxPlayer, reg: Registration, chain: Normalized<EyeOption>[], claim: unknown): Promise<Checked> => {
+    if (registrations.get(reg.id) !== reg) return { ok: false, reason: 'gone' };
+    const parsed = parseHit(player, claim);
+    if (!parsed || !matches(reg.spec, parsed.hit)) return { ok: false, reason: 'gone' };
+    const distance = distanceTo(player, parsed);
+    let ctx!: EyeContext;
+    const names: string[] = [];
+    for (const opt of chain) {
+      names.push(opt.name);
+      ctx = contextFor(player, parsed, reg, opt, distance, names.join('/'));
+      if (distance > opt.distance + config.distanceToleranceCm) return { ok: false, reason: 'tooFar' };
+      const v = await verdict(opt, ctx);
+      if (!v.show) return { ok: false, reason: 'denied' };
+      if (v.disabled) return { ok: false, reason: 'unavailable', why: v.disabled };
+    }
+    return { ok: true, ctx };
+  };
+
+  /* ---------------- questions before an option runs ---------------- */
+
+  const CANCEL = Symbol('cancel');
+  const text = (player: SpellBoxPlayer, v: string | undefined, fallback = '') => (v ? sb.i18n.t(player.source, v) : fallback);
+  const bound = (v: number | ((ctx: EyeContext) => number) | undefined, ctx: EyeContext) => {
+    const n = typeof v === 'function' ? v(ctx) : v;
+    return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
+  };
+  const fullName = (p: SpellBoxPlayer) => `${p.data.charinfo.firstName} ${p.data.charinfo.lastName}`;
+
+  /** Asks one question. CANCEL when they closed it or the answer won't do (they're told why). */
+  const askPrompt = async (player: SpellBoxPlayer, prompt: EyePrompt, ctx: EyeContext, title: string): Promise<unknown> => {
+    const heading = text(player, prompt.title, title);
+    switch (prompt.type) {
+      case 'text': {
+        const typed = await player.ui.input(heading, text(player, prompt.label), text(player, prompt.placeholder) || undefined);
+        if (typed === null) return CANCEL;
+        const max = Math.max(1, Math.min(2000, prompt.maxLength ?? 200));
+        const clean = String(typed).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
+        if (!clean && !prompt.optional) return CANCEL;
+        return clean;
+      }
+      case 'number': {
+        const min = prompt.min ?? 1, max = bound(prompt.max, ctx);
+        const typed = await player.ui.input(heading, text(player, prompt.label), text(player, prompt.placeholder) || undefined);
+        if (typed === null) return CANCEL;
+        const n = /^\s*-?\d{1,12}\s*$/.test(String(typed)) ? Number(typed) : NaN;
+        if (!Number.isInteger(n) || n < min || (max !== undefined && n > max)) {
+          player.notify(max !== undefined ? player.t('eye.prompt.numberRange', { min, max }) : player.t('eye.prompt.numberMin', { min }), 'error');
+          return CANCEL;
+        }
+        return n;
+      }
+      case 'coins': {
+        const min = Math.max(1, prompt.min ?? 1), max = bound(prompt.max, ctx);
+        const typed = await player.ui.input(heading, text(player, prompt.label), text(player, prompt.placeholder) || player.t('eye.coin.example'));
+        if (typed === null) return CANCEL;
+        const amount = parseCoins(String(typed));
+        const say = (n: number) => formatCoins(n, 'long', player.language());
+        if (amount === null || !Number.isSafeInteger(amount) || amount <= 0) { player.notify(player.t('eye.coin.notAmount'), 'error'); return CANCEL; }
+        if (amount < min) { player.notify(player.t('eye.prompt.coinsMin', { amount: say(min) }), 'error'); return CANCEL; }
+        if (max !== undefined && amount > max) { player.notify(player.t('eye.prompt.coinsMax', { amount: say(Math.max(0, max)) }), 'error'); return CANCEL; }
+        return amount;
+      }
+      case 'choice': {
+        const choices: EyeChoice[] = (typeof prompt.choices === 'function' ? await prompt.choices(ctx) : prompt.choices) ?? [];
+        if (!choices.length) { player.notify(player.t('eye.prompt.nothing'), 'error'); return CANCEL; }
+        const items: MenuItem[] = choices.slice(0, 60).map((c) => ({ label: text(player, c.label), description: c.description ? text(player, c.description) : undefined, value: String(c.value) }));
+        const picked = await player.ui.menu(heading, items, text(player, prompt.label) || undefined);
+        if (picked === null || !items.some((i) => i.value === picked)) return CANCEL;
+        return picked;
+      }
+      case 'player': {
+        const radius = prompt.radius && prompt.radius > 0 ? prompt.radius : 500;
+        const me = world.position(player.source);
+        const nearby = (p: SpellBoxPlayer) => {
+          const at = world.position(p.source);
+          return !!me && !!at && dist(me, at) <= radius;
+        };
+        const allowed = (p: SpellBoxPlayer) => {
+          if (p.source === player.source) return false;
+          if (!prompt.includeTarget && ctx.target && p.source === ctx.target.source) return false;
+          try { return !prompt.filter || prompt.filter(p, ctx) === true; } catch { return false; }
+        };
+        const here = sb.getPlayers().filter((p) => allowed(p) && nearby(p))
+          .map((p) => ({ p, d: dist(me!, world.position(p.source)!) })).sort((a, b) => a.d - b.d).slice(0, 30);
+        if (!here.length) { player.notify(player.t('eye.prompt.nobodyNear'), 'error'); return CANCEL; }
+        const picked = await player.ui.menu(heading, here.map(({ p, d }) => ({
+          label: fullName(p), description: player.t('eye.prompt.metres', { m: Math.max(1, Math.round(d / 100)) }), value: p.citizenId,
+        })), text(player, prompt.label) || player.t('eye.prompt.whoSubtitle'));
+        if (picked === null) return CANCEL;
+        // They may have walked off, logged out or swapped character while the list was up.
+        const chosen = here.find((h) => h.p.citizenId === picked)?.p;
+        const live = chosen && sb.getPlayer(chosen.source);
+        if (!live || live.citizenId !== picked || !allowed(live) || !(() => { const a = world.position(player.source), b = world.position(live.source); return !!a && !!b && dist(a, b) <= radius + config.distanceToleranceCm; })()) {
+          player.notify(player.t('eye.prompt.walkedOff'), 'error');
+          return CANCEL;
+        }
+        return live;
+      }
+      case 'confirm': {
+        const picked = await player.ui.menu(heading, [
+          { label: text(player, prompt.yes, player.t('eye.prompt.yes')), value: 'yes' },
+          { label: text(player, prompt.no, player.t('eye.prompt.no')), value: 'no' },
+        ], text(player, prompt.text));
+        return picked === 'yes' ? true : CANCEL;
+      }
+      default:
+        return CANCEL;
+    }
+  };
+
+  /** One set of questions per player at a time: a second pick while one is open is dropped. */
+  const asking = new Set<number>();
+
+  const run = async (reg: Registration, chain: Normalized<EyeOption>[], first: EyeContext, player: SpellBoxPlayer, claim: unknown) => {
+    const opt = chain.at(-1)!;
+    let ctx = first;
+    const prompts = opt.raw.prompt ? (Array.isArray(opt.raw.prompt) ? opt.raw.prompt : [opt.raw.prompt]) : [];
     try {
-      if (typeof opt.raw.onSelect === 'function') await opt.raw.onSelect(ctx);
+      if (prompts.length) {
+        if (asking.has(player.source)) return;
+        asking.add(player.source);
+        const who = player.citizenId;
+        const answers: unknown[] = [];
+        try {
+          const title = sb.i18n.t(player.source, opt.label);
+          for (const prompt of prompts) {
+            const a = await askPrompt(player, prompt, ctx, title);
+            if (a === CANCEL) return;
+            // Logged out or swapped character while the question was up.
+            if (sb.getPlayer(player.source)?.citizenId !== who) return;
+            answers.push(a);
+          }
+        } finally { asking.delete(player.source); }
+        // People walk off while someone types. Check it all again before anything happens.
+        const again = await recheck(player, reg, chain, claim);
+        if (!again.ok) {
+          player.notify(again.reason === 'unavailable' && again.why ? again.why : player.t(`eye.client.${again.reason === 'unavailable' ? 'denied' : again.reason}`), 'error');
+          return;
+        }
+        ctx = { ...again.ctx, input: Array.isArray(opt.raw.prompt) ? answers : answers[0], inputs: answers };
+      } else ctx = { ...ctx, inputs: [] };
+
+      // Before the handler, so a second pick while an async handler is still running is already held off.
+      startCooldown(opt.raw, ctx);
+      if (typeof opt.raw.onSelect === 'function' && (await opt.raw.onSelect(ctx)) === false) endCooldown(opt.raw, ctx);
     } catch (e) {
-      sb.errors.report(e, { source: player.source, resource: reg.resource ?? RESOURCE, context: `3rd eye option ${opt.name}` });
+      sb.errors.report(e, { source: player.source, resource: reg.resource ?? RESOURCE, context: `3rd eye option ${ctx.option}` });
     }
     if (opt.raw.serverEvent) sb.emit(opt.raw.serverEvent, ctx);
-    if (opt.raw.clientEvent) player.push(opt.raw.clientEvent, { option: opt.name, args: opt.raw.args ?? null, hit: ctx.hit });
+    if (opt.raw.clientEvent) player.push(opt.raw.clientEvent, { option: opt.name, args: opt.raw.args ?? null, hit: ctx.hit, input: plainInput(ctx.input) });
     sb.emit('3rdeye:selected', ctx);
+  };
+  /** Answers as they can travel to a client: a picked player becomes their session id. */
+  const plainInput = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(plainInput);
+    if (v && typeof v === 'object' && typeof (v as SpellBoxPlayer).source === 'number') return (v as SpellBoxPlayer).source;
+    return v ?? null;
+  };
+  const endCooldown = (raw: EyeOption, ctx: EyeContext) => {
+    const c = cooldownOf(raw);
+    if (c) cooldowns.delete(cooldownKey(ctx.registrationId, ctx.option, c.per, ctx.player.citizenId, targetKeyOf(ctx)));
   };
 
   options.onResourceStop?.((name) => {
     if (name !== RESOURCE) { removeResource(name); return; }
     if (invalidating) { clearTimeout(invalidating); invalidating = null; }
     states.clear();
+    cooldowns.clear();
+    asking.clear();
   });
 
   /* ---------------- the export ---------------- */
@@ -384,8 +613,24 @@ export function register(sb: SpellBoxServerApi, options: EyeOptions): ThirdEye {
       if (!enabled) s.last = null;
       player.push(EV.enabled, { enabled: s.enabled });
     },
-    list: () => [...registrations.values()].map((r) => ({ id: r.id, resource: r.resource, target: r.spec, options: r.options.map((o) => o.name) })),
+    list: () => [...registrations.values()].map((r) => ({ id: r.id, resource: r.resource, target: r.spec, options: r.options.flatMap((o) => names(o, '')) })),
+    cooldownLeft(player, registrationId, option, targetKey = '') {
+      const now = Date.now();
+      let until = 0;
+      for (const per of ['player', 'pair', 'target'] as const) until = Math.max(until, cooldowns.get(cooldownKey(registrationId, option, per, player.citizenId, targetKey)) ?? 0);
+      return until > now ? Math.ceil((until - now) / 1000) : 0;
+    },
+    clearCooldown(registrationId, option, player) {
+      const prefix = `${registrationId}|${option}|`;
+      const mine = player ? `${prefix}${player.citizenId}|` : null;
+      for (const k of cooldowns.keys()) if (k.startsWith(mine ?? prefix)) cooldowns.delete(k);
+      invalidate();
+    },
   };
+  /** "manage", "manage/promote", "manage/fire": an option and everything in its sub-menu. */
+  function names(o: Normalized<EyeOption>, prefix: string): string[] {
+    return [prefix + o.name, ...o.children.flatMap((c) => names(c, `${prefix}${o.name}/`))];
+  }
 
   /* ---------------- console and staff ---------------- */
 

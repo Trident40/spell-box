@@ -30,8 +30,19 @@ const hint = $('#hint');
 const kindLine = $('#kind');
 const farLine = $('#far');
 let menu = false;
+/** Everything on offer, sub-menus and all. */
+let tree: UiOption[] = [];
+/** The sub-menus opened so far, by key, from the top down. Empty on the first list. */
+let trail: string[] = [];
+/** The list on screen: `tree`, or the children at the end of `trail`. */
 let items: UiOption[] = [];
 let rows: HTMLLIElement[] = [];
+/** One option and a click runs it; the hint says so. */
+let quick = false;
+let numbers = false;
+let latched = false;
+let hideTimer: ReturnType<typeof setTimeout> | undefined;
+let heldUntil = 0;
 let focusIndex = -1;
 let releaseKey: string | null = null;
 let shownKeys = '';
@@ -50,12 +61,33 @@ const runes = root.querySelector('.runes')!;
   runes.append(n);
 });
 
-const signature = (options: UiOption[]) => options.map((o) => `${o.key}|${o.label}|${o.icon}|${o.disabled ?? ''}`).join('\n');
+const signature = (options: UiOption[]) => options.map((o) => `${o.key}|${o.label}|${o.icon}|${o.disabled ?? ''}|${o.group ?? ''}|${o.children ? 's' : ''}`).join('\n');
+
+/** The list `trail` leads to. A trail that no longer exists (the options changed) falls back to the first list. */
+function level(): UiOption[] {
+  let at = tree;
+  for (let i = 0; i < trail.length; i++) {
+    const next = at.find((o) => o.key === trail[i] && o.children && !o.disabled);
+    if (!next) { trail = trail.slice(0, i); break; }
+    at = next.children!;
+  }
+  return at;
+}
+/** The sub-menu we're in, or null on the first list. */
+function parent(): UiOption | null {
+  let at = tree, found: UiOption | null = null;
+  for (const key of trail) { found = at.find((o) => o.key === key) ?? null; if (!found?.children) return null; at = found.children; }
+  return found;
+}
 
 function row(o: UiOption, i: number): HTMLLIElement {
   const text = el('span', { class: 'text' }, el('span', { class: 'label' }, o.label));
   if (o.disabled) text.append(el('span', { class: 'why' }, o.disabled));
   const li = el('li', { role: 'menuitem' }, iconFor(o.icon), text, el('span', { class: 'num' }, i < 9 ? String(i + 1) : ''));
+  if (o.children) { li.classList.add('more'); li.setAttribute('aria-haspopup', 'menu'); li.append(el('span', { class: 'chev', 'aria-hidden': 'true' }, '›')); }
+  // A heading over the first option of each named group (and over what follows one, so it isn't mistaken for part of it).
+  const before = items[i - 1]?.group ?? '';
+  if ((o.group ?? '') !== before && (o.group || i > 0)) { li.classList.add('head'); li.dataset.group = o.group ?? ''; if (!o.group) li.classList.add('gap'); }
   if (o.disabled) { li.classList.add('off'); li.setAttribute('aria-disabled', 'true'); }
   li.style.animationDelay = `${Math.min(i, 8) * 26}ms`;
   li.addEventListener('mouseenter', () => { if (menu && pickable(items[i])) setFocus(i); });
@@ -75,6 +107,7 @@ function render(options: UiOption[], force = false) {
   shownKeys = keys;
   items = options;
   rows = options.map(row);
+  list.classList.toggle('sub', trail.length > 0);
   list.replaceChildren(...rows);
   // Keep the keyboard on the same option when only its state changed (walked out of reach and back).
   const same = prevKey ? items.findIndex((o) => o.key === prevKey) : -1;
@@ -84,7 +117,9 @@ function render(options: UiOption[], force = false) {
 }
 
 /** A partial repaint when only disabled states changed: no new rows, no entrance again. */
-function update(options: UiOption[]) {
+function update(all: UiOption[]) {
+  tree = all;
+  const options = level();
   if (options.length !== items.length || options.some((o, i) => o.key !== items[i]!.key)) { render(options, true); return; }
   items = options;
   shownKeys = signature(options);
@@ -109,7 +144,10 @@ function paint() {
   root.classList.toggle('lit', any && items.some(pickable));
   root.classList.toggle('far', !any && far);
   root.classList.toggle('player', kind === 'player');
-  kindLine.textContent = (any || far) && kind ? t(`eye.kind.${kind}`) : '';
+  root.classList.toggle('numbers', numbers && !menu && !quick);
+  const inside = menu ? parent() : null;
+  kindLine.textContent = inside ? inside.label : (any || far) && kind ? t(`eye.kind.${kind}`) : '';
+  kindLine.classList.toggle('sub', !!inside);
   farLine.hidden = any || !far;
   if (!farLine.hidden) {
     const m = Math.max(1, Math.round(closer / 100));
@@ -117,7 +155,9 @@ function paint() {
   }
   if (!any) { hint.replaceChildren(); return; }
   const n = Math.min(9, items.length);
-  hint.innerHTML = menu ? `${t('eye.ui.hintMenu', { n })}<br>${t('eye.ui.hintKeys')}` : t('eye.ui.hintPick');
+  // Only our own locale text goes in here (it carries the <b> for the keys); labels never do.
+  if (menu) hint.innerHTML = `${t('eye.ui.hintMenu', { n })}<br>${trail.length ? t('eye.ui.hintBack') : t('eye.ui.hintKeys')}`;
+  else hint.innerHTML = [quick ? t('eye.ui.hintQuick') : numbers ? t('eye.ui.hintPickNumbers', { n }) : t('eye.ui.hintPick'), latched ? t('eye.ui.hintLatched') : ''].filter(Boolean).join('<br>');
 }
 onLanguage(() => paint());
 
@@ -132,41 +172,90 @@ function setFocus(i: number) {
 function choose(i: number) {
   const o = items[i];
   if (!menu || !pickable(o)) { rows[i]?.classList.add('nope'); setTimeout(() => rows[i]?.classList.remove('nope'), 320); return; }
+  if (o!.children) { enter(o!.key); return; }
+  flash(o!.key);
   send('select', { key: o!.key });
 }
 
-on('state', (d: { active?: boolean; options?: UiOption[]; kind?: string | null; far?: boolean; closer?: number; waiting?: boolean }) => {
+/** Opens a sub-menu. */
+function enter(key: string) {
+  trail = [...trail, key];
+  render(level(), true);
+}
+/** One level back up. False on the first list, where there's nowhere to go back to. */
+function back(): boolean {
+  if (!trail.length) return false;
+  const from = trail[trail.length - 1];
+  trail = trail.slice(0, -1);
+  render(level(), true);
+  const i = items.findIndex((o) => o.key === from);
+  if (i >= 0 && pickable(items[i])) setFocus(i);
+  return true;
+}
+
+/** The picked row lights up for a moment before everything goes, so the pick is seen to land. */
+function flash(key: string) {
+  const i = items.findIndex((o) => o.key === key);
+  rows[i]?.classList.add('picked');
+  root.classList.add('picked');
+  heldUntil = performance.now() + 170;
+}
+/** Hides the eye, after the pick's flash if one is playing. */
+function hide() {
+  clearTimeout(hideTimer);
+  const go = () => { root.classList.remove('picked'); tree = []; trail = []; render([]); root.hidden = true; paint(); };
+  const wait = heldUntil - performance.now();
+  heldUntil = 0;
+  if (wait > 0) hideTimer = setTimeout(go, wait); else go();
+}
+/** Showing again: a flash still fading out is cut short. */
+function show() {
+  clearTimeout(hideTimer);
+  root.classList.remove('picked');
+  root.hidden = false;
+}
+on('picked', (d: { key?: string }) => { if (typeof d?.key === 'string') flash(d.key); });
+
+on('state', (d: { active?: boolean; options?: UiOption[]; kind?: string | null; far?: boolean; closer?: number; waiting?: boolean; quick?: boolean; numbers?: boolean; latched?: boolean }) => {
   if (menu) return;
-  root.hidden = !d?.active;
-  kind = d?.kind ?? null;
-  far = !!d?.far;
-  closer = Number(d?.closer) || 0;
-  root.classList.toggle('waiting', !!d?.waiting);
-  render(d?.active ? d.options ?? [] : []);
+  if (!d?.active) { hide(); return; }
+  show();
+  kind = d.kind ?? null;
+  far = !!d.far;
+  closer = Number(d.closer) || 0;
+  quick = !!d.quick;
+  numbers = !!d.numbers;
+  latched = !!d.latched;
+  root.classList.toggle('waiting', !!d.waiting);
+  tree = d.options ?? [];
+  trail = [];
+  render(tree);
   paint();
 });
 
-on('menu', (d: { open?: boolean; update?: boolean; options?: UiOption[]; releaseKey?: string | null; kind?: string | null }) => {
+on('menu', (d: { open?: boolean; update?: boolean; options?: UiOption[]; releaseKey?: string | null; kind?: string | null; into?: string | null }) => {
   if (d?.update) { if (menu) update(d.options ?? []); return; }
   menu = !!d?.open;
   releaseKey = d?.releaseKey ?? null;
   document.body.classList.toggle('menu', menu);
   root.classList.remove('waiting');
   if (menu) {
-    root.hidden = false;
+    show();
     if (d.kind !== undefined) kind = d.kind ?? null;
     far = false;
-    render(d.options ?? [], true);
+    tree = d.options ?? [];
+    trail = d.into ? [d.into] : [];
+    render(level(), true);
   } else {
-    render([]);
-    root.hidden = true;
+    hide();
   }
 });
 
 // While the menu has the mouse the game hears nothing, so the page does the closing.
 window.addEventListener('mousedown', (e) => {
   if (!menu) return;
-  if (e.button === 2 || !(e.target as HTMLElement).closest('#options li')) send('close');
+  if (e.button === 2) { if (!back()) send('close'); return; }
+  if (!(e.target as HTMLElement).closest('#options li')) send('close');
 });
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('keyup', (e) => { if (menu && releaseKey && e.key === releaseKey) send('close'); });
@@ -174,7 +263,9 @@ window.addEventListener('keydown', (e) => {
   if (!menu) return;
   const k = e.key;
   const move = (i: number) => { if (i >= 0) setFocus(i); e.preventDefault(); };
-  if (k === 'Escape' || k === 'Backspace') { send('close'); return; }
+  if (k === 'Escape') { send('close'); return; }
+  if (k === 'Backspace' || k === 'ArrowLeft' || k === 'a' || k === 'A') { e.preventDefault(); if (!back() && k === 'Backspace') send('close'); return; }
+  if ((k === 'ArrowRight' || k === 'd' || k === 'D') && items[focusIndex]?.children && pickable(items[focusIndex])) { e.preventDefault(); enter(items[focusIndex]!.key); return; }
   if (k === 'ArrowDown' || k === 's' || k === 'S' || (k === 'Tab' && !e.shiftKey)) move(stepFocus(items, focusIndex, 1));
   else if (k === 'ArrowUp' || k === 'w' || k === 'W' || (k === 'Tab' && e.shiftKey)) move(stepFocus(items, focusIndex, -1));
   else if (k === 'Home' || k === 'PageUp') move(edgeFocus(items, 'first'));

@@ -62,5 +62,8 @@
   "leveling.ui.fameFailed": "Impossible de consulter les registres pour l'instant. Réessaie dans un moment.",
   "leveling.ui.justNow": "à l'instant",
   "leveling.ui.ago": "il y a {time}",
-  "leveling.ui.toSwitch": "pour changer d'onglet"
+  "leveling.ui.toSwitch": "pour changer d'onglet",
+  "leveling.ui.capped": "c'est tout pour l'instant",
+  "leveling.ui.cappedTitle": "Pas d'XP cette fois",
+  "leveling.ui.keyToggle": "ouvre et ferme ceci"
 }
