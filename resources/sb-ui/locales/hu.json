@@ -1,4 +1,8 @@
 {
+  "ui.voice.speaking": "Beszélsz",
+  "ui.voice.whisper": "Suttogás",
+  "ui.voice.normal": "Normál hang",
+  "ui.voice.shout": "Kiáltás",
   "ui.menu.choose": "választás",
   "ui.menu.select": "kijelölés",
   "ui.menu.close": "bezárás",

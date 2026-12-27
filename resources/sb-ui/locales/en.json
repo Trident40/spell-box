@@ -1,4 +1,8 @@
 {
+  "ui.voice.speaking": "Speaking",
+  "ui.voice.whisper": "Whisper",
+  "ui.voice.normal": "Normal",
+  "ui.voice.shout": "Shout",
   "ui.menu.choose": "choose",
   "ui.menu.select": "select",
   "ui.menu.close": "close",

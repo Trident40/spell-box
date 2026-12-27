@@ -54,6 +54,27 @@ body.covered #hud, body.covered #vitals, body.covered #vignette, body.covered #w
 #hud .chip.clock.night .ico { color: #b9c8ff; filter: drop-shadow(0 0 4px rgba(150,170,255,.6)); }
 #hud .chip.clock:not(.night) .ico { color: var(--gold-hi); filter: drop-shadow(0 0 4px rgba(244,220,138,.6)); }
 
+/* Voice sits below the character card, leaving the tracker its own rows. */
+#hud .speakers { display: grid; justify-items: end; gap: 3px; min-width: 0; }
+#hud .speaking, #hud .speaker {
+  display: flex; align-items: center; gap: 10px; max-width: 100%; min-width: 0;
+  padding: 5px 14px; background: linear-gradient(105deg, #0b0d1de6, #181a30f5);
+  border-right: 2px solid var(--gold); border-radius: 3px; box-shadow: var(--sheen);
+}
+#hud .speaking { color: var(--gold-hi); font: 600 14px var(--display); letter-spacing: .05em; }
+#hud .speaking span:last-child { font: 600 17px var(--body); color: var(--text); }
+#hud .speaker { font: 600 17px var(--body); border-color: var(--hairline); }
+#hud .speaker span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#hud .wave { display: flex; align-items: center; gap: 2px; height: 19px; color: var(--gold-hi); }
+#hud .wave i { width: 2px; border-radius: 2px; background: currentColor; }
+#hud .speaker .wave { transform: scale(.8); color: var(--gold); }
+@media (prefers-reduced-motion: no-preference) {
+  #hud .wave i { animation: voice-pulse .55s ease-in-out infinite alternate; }
+  #hud .wave i:nth-child(even) { animation-delay: -.35s; }
+  #hud .wave i:nth-child(3) { animation-delay: -.15s; }
+}
+@keyframes voice-pulse { from { transform: scaleY(.5); } to { transform: scaleY(1); } }
+
 /* who you are */
 #hud .idcard {
   position: relative; overflow: hidden; padding: 13px 18px 13px 20px; border-radius: 4px;

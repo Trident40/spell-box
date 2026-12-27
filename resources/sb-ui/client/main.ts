@@ -21,7 +21,7 @@ const asking = new Set<number>();
 const view = createManagedView(core, {
   resource: 'sb-ui', name: 'hud', url: URL, zIndex: 20,
   // A rebuilt page gets the card, the settings, the clock and the pause state back straight away.
-  replay: ['hudConfig', 'hud', 'clock', 'paused'],
+  replay: ['hudConfig', 'hud', 'clock', 'paused', 'hudVoice'],
   // Input was taken away, or the page had to be rebuilt: whatever was being asked is over.
   onRevoked: () => cancelAsks(),
   onReset: () => { cancelAsks(); resync(); },
@@ -102,6 +102,7 @@ Events.on('fieldGuideClosed', () => setPaused(false));
 
 /** The server's HUD settings (sb-ui's config/hud.json), and their session number. */
 interface HudSettings {
+  voice?: { show?: boolean; nearby?: boolean };
   health?: { show?: boolean; numbers?: boolean; lowAt?: number };
   stamina?: { enabled?: boolean; show?: boolean; max?: number; sprintPerSecond?: number; jumpCost?: number; dodgeCost?: number; regenPerSecond?: number; regenDelay?: number; windedBelow?: number };
   house?: { style?: string };
@@ -125,6 +126,42 @@ const sendConfig = () => {
 let lastData: PlayerData | null = null;
 let inPlay = false;
 
+let nearbyNames: string[] = [];
+let lastVoice = '';
+let voiceTimer: ReturnType<typeof setTimeout> | undefined;
+function updateVoice(edge?: boolean) {
+  if (voiceTimer !== undefined) clearTimeout(voiceTimer);
+  voiceTimer = undefined;
+  const show = inPlay && hudConfig?.voice?.show !== false;
+  if (!show || hudConfig?.voice?.nearby === false) nearbyNames = [];
+  let talking = false;
+  let tier: number | null = null;
+  if (show && typeof Voice !== 'undefined') {
+    try {
+      talking = edge ?? Voice.isTalking();
+      if (talking) {
+        const level = Voice.getTier();
+        if (level === 0 || level === 1 || level === 2) tier = level;
+      }
+    } catch { /* Older clients may expose speech without a range tier. */ }
+    // A server-set tier change raises no local speech event.
+    voiceTimer = setTimeout(updateVoice, talking ? 150 : 500);
+  }
+  const state = { talking, tier, names: nearbyNames };
+  const key = JSON.stringify(state);
+  if (key === lastVoice) return;
+  lastVoice = key;
+  emit('hudVoice', state);
+}
+if (typeof Events !== 'undefined') {
+  Events.on('voiceStart', () => updateVoice(true));
+  Events.on('voiceStop', () => updateVoice(false));
+}
+core.on('sb-ui:speakers', (raw: { names?: unknown }) => {
+  nearbyNames = Array.isArray(raw?.names) ? raw.names.filter((s) => typeof s === 'string').slice(0, 4) : [];
+  updateVoice();
+});
+
 /** The last card sent, so player data that changed something the card doesn't show (the satchel, a skill) sends nothing. */
 let hudSent = '';
 const sendHud = (d: PlayerData) => {
@@ -147,7 +184,7 @@ core.onPlayerData((d: PlayerData) => {
   if (!d?.charinfo) return;
   lastData = d;
   sendHud(d);
-  if (!inPlay) { inPlay = true; gameHud.start(); spells.reset(); vitals.start(); }
+  if (!inPlay) { inPlay = true; gameHud.start(); spells.reset(); vitals.start(); updateVoice(); }
 });
 
 // Job names come translated from the server's labels: a new language redraws the card.
@@ -158,6 +195,8 @@ core.on('sb-ui:hud', (p: { config?: HudSettings; session?: number } | null) => {
   if (typeof p.session === 'number') session = p.session;
   if (p.config && typeof p.config === 'object') {
     hudConfig = p.config;
+    nearbyNames = []; // A restarted server may no longer have any speakers to report.
+    updateVoice();
     vitals.configure(p.config);
     gameHud.configure(p.config);
     sendConfig();
@@ -535,7 +574,7 @@ core.on('hud:track', (t: TrackPush) => track(t));
 core.on('hud:clock', (c: { minute?: number; perSecond?: number; off?: boolean }) => emit('clock', c && typeof c === 'object' ? c : { off: true }));
 
 // Character select is up (logout or first join): no HUD behind it.
-core.on('characters', () => { inPlay = false; lastData = null; hudSent = ''; tracked.clear(); vitals.stop(); gameHud.stop(); spells.reset(); emit('hud', { hidden: true }); cancelAsks(); });
+core.on('characters', () => { inPlay = false; updateVoice(); lastData = null; hudSent = ''; tracked.clear(); vitals.stop(); gameHud.stop(); spells.reset(); emit('hud', { hidden: true }); cancelAsks(); });
 
 core.on('notify', ({ message, kind }: { message?: string; kind?: 'info' | 'success' | 'error' }) => {
   if (message) ui.notify(message, kind);
