@@ -625,5 +625,6 @@
   "admin.ui.c.amount": "Összeg",
   "admin.ui.c.item": "Tárgy",
   "admin.ui.c.itemTitle": "{name}: tárgyak",
-  "admin.ui.c.howMany": "Hány darab"
+  "admin.ui.c.howMany": "Hány darab",
+  "admin.r.itemGiven": "Tárgy átadva."
 }

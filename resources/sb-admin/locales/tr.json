@@ -625,5 +625,6 @@
   "admin.ui.c.amount": "Tutar",
   "admin.ui.c.item": "Eşya",
   "admin.ui.c.itemTitle": "{name}: eşyalar",
-  "admin.ui.c.howMany": "Kaç tane"
+  "admin.ui.c.howMany": "Kaç tane",
+  "admin.r.itemGiven": "Eşya verildi."
 }

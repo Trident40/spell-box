@@ -189,7 +189,10 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
 
   cmd('givemoney', '/givemoney <id> purse|gringotts <5g 3s>', 'admin.money', (s, a) => run(s, 'money', { target: a[0], account: a[1], amount: rest(a, 2), op: 'give' }));
   cmd('takemoney', '/takemoney <id> purse|gringotts <5g 3s>', 'admin.money', (s, a) => run(s, 'money', { target: a[0], account: a[1], amount: rest(a, 2), op: 'take' }));
-  cmd('giveitem', '/giveitem <id> <item> [count]', 'admin.items', (s, a) => run(s, 'item', { target: a[0], item: a[1], count: Number(a[2] ?? 1) }));
+  cmd('giveitem', '/giveitem <id> <item> [count]', 'admin.items', async (s, a) => {
+    const r = await admin.run(admin.actor(s), 'item', { target: a[0], item: a[1], count: Number(a[2] ?? 1) });
+    say(s, r.ok ? sb.i18n.t(s, 'admin.r.itemGiven') : r.error);
+  });
 
   /* ---- editing a character (the player card's Character section, typed) ---- */
 

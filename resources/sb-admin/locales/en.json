@@ -625,5 +625,6 @@
   "admin.ui.c.amount": "Amount",
   "admin.ui.c.item": "Item",
   "admin.ui.c.itemTitle": "{name}: items",
-  "admin.ui.c.howMany": "How many"
+  "admin.ui.c.howMany": "How many",
+  "admin.r.itemGiven": "Item given."
 }

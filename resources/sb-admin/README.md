@@ -11,13 +11,18 @@ Press **F7** (or type `/admin`). You get a panel on the left with tabs:
 
 - **Main**: quick toggles for noclip, invisible, god mode and session numbers over heads, plus heal
   yourself, teleport to your map marker and copy your position.
-- **Players**: everyone online with ping and job. Click one to open their card: message, go to,
-  bring, send back, spectate, freeze, heal, warn, kick, ban, note, plus everything to edit their
-  character (see below). Their details and full history sit underneath.
+- **Players**: everyone online with ping and job, a page at a time (50 by default), with a search
+  box that also finds people who are offline by name or Spell-Box id. Click one to open their card:
+  message, go to, bring, send back, spectate, freeze, heal, warn, kick, ban, note, plus everything
+  to edit their character (see below). Their details and full history sit underneath. After a
+  "go to", a **Return** button on Main puts you back where you were.
 - **Reports**: what players sent with `/report`. Take one so the others know you've got it, then
   close it with a note (the player gets told).
-- **History**: every ban, warn, kick, note and character edit, searchable. Active bans have a filter of their own.
-- **Log**: what the rest of the staff did, live.
+- **History**: every ban, warn, kick, note and character edit, searchable. Active bans have a filter
+  of their own. A ban has a **Change** button: set a new length and write an appeal note (what the
+  player said, what you decided). Notes can be removed again.
+- **Log**: what the rest of the staff did, live and saved, so it's still there after a restart.
+  Search it by name, action or words, and filter by where it came from (game, web panel, console).
 - **Server**: announcements, scheduled restarts, game time and weather.
 
 Warnings aren't just a chat line. The player gets a big box in the middle of the screen they have to
@@ -52,15 +57,28 @@ reverse proxy and set `web.publicUrl`). What you get:
 - **Staff roles**: who has which role, and add or take them away (needs `admin.roles`).
 - **Server**: announce, restart in X minutes, kick everyone, game time and weather.
 
-Sessions last 12 hours and you're checked again every 15 seconds, so take someone's role away and
-they're out of the panel straight away. Login attempts are rate limited per IP.
+The panel comes in the same 12 languages as the rest of Spell-Box. It starts in your browser's
+language (or the server's default if that one isn't there), and the picker in the corner remembers
+what you chose.
+
+Sessions last 12 hours, end after 2 hours of doing nothing (`web.idleMinutes`), and you're checked
+again every 15 seconds, so take someone's role away and they're out of the panel straight away. One
+person can be signed in from 5 browsers at most (`web.maxSessions`); the oldest one is signed out
+when a sixth signs in. Asking for a new login link cancels the ones you didn't use. Login attempts
+are rate limited per IP, and every login and every console command run from the panel goes in the
+Log. `sbadmin web sessions` lists who's signed in and `sbadmin web signout [who]` signs them out.
+
+What staff see follows their role: IPs, hardware ids and linked devices only show with `admin.ban`,
+the Log needs `admin.history`, and nobody can act on someone whose role ranks above their own.
+`admin.console` can run any console command, so treat it like full access.
 
 ## Bans
 
 `/ban <id> <30m|6h|3d|2w|perm> <reason>`. You can ban someone who's offline by their Spell-Box id
 (`SB-XXXXXX`). Every ban, warn, kick and note gets a short id like `B-7KQ2MX`, and the player sees
 the ban id and when it ends when they try to join. Set `bans.appeal` to your Discord or website and
-they get that link too.
+they get that link too. A ban's length can be changed later without lifting it (Change on the ban, or
+the `banEdit` action), and the appeal note is kept with the ban.
 
 Bans stick to the account, and by default also to the hardware id, so making a fresh account doesn't
 get round them. If a banned player shows up on a new account, that account gets added to the ban.
@@ -82,7 +100,7 @@ The session number is the one from `/id`. Most commands also take a Spell-Box id
 | `/note <id> <text>` | `admin.notes` |
 | `/dm <id> <message>` | `admin.dm` |
 | `/announce <message>` | `admin.announce` |
-| `/goto <id>`, `/bring <id>`, `/sendback <id>`, `/tp <x> <y> <z>`, `/tpm` | `admin.teleport` |
+| `/goto <id>`, `/return`, `/bring <id>`, `/sendback <id>`, `/tp <x> <y> <z>`, `/tpm` | `admin.teleport` |
 | `/spectate <id>` | `admin.spectate` |
 | `/freeze <id>` | `admin.freeze` |
 | `/heal [id]` | `admin.heal` |
@@ -116,7 +134,8 @@ Nobody can see you, bump into you or hurt you. Turn it off and you're put down o
 
 Server console: `sbadmin players`, `sbadmin kick|warn <who> <reason>`, `sbadmin ban <who> <time>
 <reason>`, `sbadmin unban <ban id>`, `sbadmin bans`, `sbadmin announce <text>`, `sbadmin restart
-<minutes>|cancel`, `sbadmin web`, and `sbadmin role add|remove <who> <role>`.
+<minutes>|cancel`, `sbadmin web`, `sbadmin web sessions`, `sbadmin web signout [who]`, and `sbadmin role add|remove
+<who> <role>`.
 
 ## Roles
 
@@ -145,13 +164,17 @@ Full permission list: `admin.panel`, `admin.players`, `admin.kick`, `admin.warn`
   "announce": { "seconds": 12 },
   "restarts": { "times": [], "warnAt": [30, 15, 5, 1], "exit": true },
   "world": { "weather": [] },
-  "web": { "enabled": true, "port": 40125, "host": "0.0.0.0", "publicUrl": "", "sessionHours": 12 }
+  "web": { "enabled": true, "port": 40125, "host": "0.0.0.0", "publicUrl": "", "sessionHours": 12, "idleMinutes": 120, "maxSessions": 5 },
+  "audit": { "keepDays": 180 },
+  "players": { "pageSize": 50 }
 }
 ```
 
 `restarts.times` takes daily restart times like `["06:00", "18:00"]` (server clock). With `exit` on,
 sb-admin saves everyone and stops the process at zero, so your host or process manager brings it
-back up. `world.weather` is the list of weather names offered in the menus.
+back up. `world.weather` is the list of weather names offered in the menus. `audit.keepDays` is how
+long the Log is kept (0 keeps it for good), and `players.pageSize` is how many players one page of
+the list shows.
 
 ## For other resources
 

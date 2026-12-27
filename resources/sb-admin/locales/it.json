@@ -625,5 +625,6 @@
   "admin.ui.c.amount": "Importo",
   "admin.ui.c.item": "Oggetto",
   "admin.ui.c.itemTitle": "{name}: oggetti",
-  "admin.ui.c.howMany": "Quanti"
+  "admin.ui.c.howMany": "Quanti",
+  "admin.r.itemGiven": "Oggetto consegnato."
 }

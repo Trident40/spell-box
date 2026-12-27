@@ -625,5 +625,6 @@
   "admin.ui.c.amount": "จำนวน",
   "admin.ui.c.item": "ไอเทม",
   "admin.ui.c.itemTitle": "{name}: ไอเทม",
-  "admin.ui.c.howMany": "กี่ชิ้น"
+  "admin.ui.c.howMany": "กี่ชิ้น",
+  "admin.r.itemGiven": "มอบไอเทมแล้ว"
 }

@@ -625,5 +625,6 @@
   "admin.ui.c.amount": "Beløp",
   "admin.ui.c.item": "Gjenstand",
   "admin.ui.c.itemTitle": "{name}: gjenstander",
-  "admin.ui.c.howMany": "Hvor mange"
+  "admin.ui.c.howMany": "Hvor mange",
+  "admin.r.itemGiven": "Gjenstand gitt."
 }

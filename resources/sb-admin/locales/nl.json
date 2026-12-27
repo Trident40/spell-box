@@ -625,5 +625,6 @@
   "admin.ui.c.amount": "Bedrag",
   "admin.ui.c.item": "Voorwerp",
   "admin.ui.c.itemTitle": "{name}: voorwerpen",
-  "admin.ui.c.howMany": "Hoeveel"
+  "admin.ui.c.howMany": "Hoeveel",
+  "admin.r.itemGiven": "Voorwerp gegeven."
 }
