@@ -456,7 +456,11 @@ export function register(sb: SpellBoxServerApi, options: JobsOptions): JobsApi {
   sb.callbacks.register('sb-jobs:view', async (p, i: { tab: string }) => answer(p, { ok: true }, i.tab), opts((v) => ({ tab: str(v, 'tab', 12) })));
   sb.callbacks.register('sb-jobs:close', (p) => { watching.delete(p.source); return { ok: true }; });
   // The job key: the page, wherever they are.
-  sb.callbacks.register('sb-jobs:open', async (p) => { await open(p, tasks.active(p) ? 'work' : 'job'); return { ok: true }; }, { perSecond: 2 });
+  sb.callbacks.register('sb-jobs:open', async (p) => {
+    // Straight to the rounds for someone on one, and for students (who have chores but no post).
+    await open(p, tasks.active(p) || (p.data.stage === 'student' && tasks.jobsFor(p).length) ? 'work' : 'job');
+    return { ok: true };
+  }, { perSecond: 2 });
   sb.callbacks.register('sb-jobs:keys', () => ({ page: config.key, work: config.workKey }), { perSecond: 2 });
   sb.callbacks.register('sb-jobs:start', async (p, i: { job: string; round: string }) => {
     const r = tasks.start(p, i.round, i.job);

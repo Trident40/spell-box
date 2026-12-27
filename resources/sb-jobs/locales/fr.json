@@ -269,7 +269,7 @@
   "jobs.ui.cooldown": "Souffle un peu. La prochaine tournée peut commencer dans",
   "jobs.ui.underWay": "En cours",
   "jobs.ui.noRoute": "Pas encore d'itinéraire",
-  "jobs.ui.start": "Commencer une tournée",
+  "jobs.ui.start": "Commencer",
   "jobs.ui.roundLine": "{count, plural, one {# arrêt} other {# arrêts}} · {action}",
   "jobs.ui.timed": "Contre la montre : {time}",
   "jobs.ui.chore": "Corvée",

@@ -269,7 +269,7 @@
   "jobs.ui.cooldown": "Biraz soluklan. Sonraki tur şu kadar sonra başlayabilir:",
   "jobs.ui.underWay": "Sürüyor",
   "jobs.ui.noRoute": "Henüz rota yok",
-  "jobs.ui.start": "Tur başlat",
+  "jobs.ui.start": "Başlat",
   "jobs.ui.roundLine": "{count, plural, one {# durak} other {# durak}} · {action}",
   "jobs.ui.timed": "Zamana karşı: {time}",
   "jobs.ui.chore": "Angarya",

@@ -269,7 +269,7 @@
   "jobs.ui.cooldown": "Verschnauf kurz. Die nächste Runde kann beginnen in",
   "jobs.ui.underWay": "Läuft",
   "jobs.ui.noRoute": "Noch keine Route",
-  "jobs.ui.start": "Runde beginnen",
+  "jobs.ui.start": "Starten",
   "jobs.ui.roundLine": "{count, plural, one {# Station} other {# Stationen}} · {action}",
   "jobs.ui.timed": "Gegen die Uhr: {time}",
   "jobs.ui.chore": "Hausarbeit",

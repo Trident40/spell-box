@@ -269,7 +269,7 @@
   "jobs.ui.cooldown": "Riprendi fiato. Il prossimo giro può iniziare tra",
   "jobs.ui.underWay": "In corso",
   "jobs.ui.noRoute": "Nessun percorso",
-  "jobs.ui.start": "Inizia un giro",
+  "jobs.ui.start": "Inizia",
   "jobs.ui.roundLine": "{count, plural, one {# tappa} other {# tappe}} · {action}",
   "jobs.ui.timed": "A tempo: {time}",
   "jobs.ui.chore": "Faccenda",

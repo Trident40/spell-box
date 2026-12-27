@@ -269,7 +269,7 @@
   "jobs.ui.cooldown": "Recupere o fôlego. A próxima ronda pode começar em",
   "jobs.ui.underWay": "Em andamento",
   "jobs.ui.noRoute": "Ainda sem rota",
-  "jobs.ui.start": "Começar uma ronda",
+  "jobs.ui.start": "Começar",
   "jobs.ui.roundLine": "{count, plural, one {# parada} other {# paradas}} · {action}",
   "jobs.ui.timed": "Contra o relógio: {time}",
   "jobs.ui.chore": "Tarefa",

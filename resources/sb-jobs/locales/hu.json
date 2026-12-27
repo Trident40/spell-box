@@ -269,7 +269,7 @@
   "jobs.ui.cooldown": "Fújd ki magad. A következő kör indulhat:",
   "jobs.ui.underWay": "Folyamatban",
   "jobs.ui.noRoute": "Még nincs útvonal",
-  "jobs.ui.start": "Kör indítása",
+  "jobs.ui.start": "Indítás",
   "jobs.ui.roundLine": "{count, plural, one {# megálló} other {# megálló}} · {action}",
   "jobs.ui.timed": "Időre megy: {time}",
   "jobs.ui.chore": "Házimunka",

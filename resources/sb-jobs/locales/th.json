@@ -269,7 +269,7 @@
   "jobs.ui.cooldown": "พักหายใจก่อน เริ่มรอบถัดไปได้ในอีก",
   "jobs.ui.underWay": "กำลังทำ",
   "jobs.ui.noRoute": "ยังไม่มีเส้นทาง",
-  "jobs.ui.start": "เริ่มรอบงาน",
+  "jobs.ui.start": "เริ่ม",
   "jobs.ui.roundLine": "{count, plural, other {# จุด}} · {action}",
   "jobs.ui.timed": "แข่งกับเวลา: {time}",
   "jobs.ui.chore": "งานบ้าน",

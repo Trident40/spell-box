@@ -269,7 +269,7 @@
   "jobs.ui.cooldown": "Catch your breath. The next round can start in",
   "jobs.ui.underWay": "Under way",
   "jobs.ui.noRoute": "No route yet",
-  "jobs.ui.start": "Start a round",
+  "jobs.ui.start": "Start",
   "jobs.ui.roundLine": "{count, plural, one {# stop} other {# stops}} · {action}",
   "jobs.ui.timed": "Against the clock: {time}",
   "jobs.ui.chore": "Chore",

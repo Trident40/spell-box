@@ -269,7 +269,7 @@
   "jobs.ui.cooldown": "Even op adem komen. De volgende ronde kan beginnen over",
   "jobs.ui.underWay": "Bezig",
   "jobs.ui.noRoute": "Nog geen route",
-  "jobs.ui.start": "Ronde beginnen",
+  "jobs.ui.start": "Starten",
   "jobs.ui.roundLine": "{count, plural, one {# stop} other {# stops}} · {action}",
   "jobs.ui.timed": "Tegen de klok: {time}",
   "jobs.ui.chore": "Klusje",

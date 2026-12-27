@@ -269,7 +269,7 @@
   "jobs.ui.cooldown": "Złap oddech. Następną rundę możesz zacząć za",
   "jobs.ui.underWay": "W toku",
   "jobs.ui.noRoute": "Brak trasy",
-  "jobs.ui.start": "Zacznij rundę",
+  "jobs.ui.start": "Zacznij",
   "jobs.ui.roundLine": "{count, plural, one {# przystanek} few {# przystanki} many {# przystanków} other {# przystanku}} · {action}",
   "jobs.ui.timed": "Na czas: {time}",
   "jobs.ui.chore": "Prace porządkowe",

@@ -53,6 +53,8 @@ let noteTimer = 0;
 /** Buttons that want a second click, by their key. */
 let arming: string | null = null;
 let search = '';
+/** The staff tab shows the team, or who did how many rounds. */
+let staffView: 'team' | 'rounds' = 'team';
 /** When the next wages land, on this page's clock. */
 let payAt = 0;
 /** When the next round may start, and when the one under way runs out of time (0: no clock). */
@@ -164,7 +166,7 @@ function jobTab(view: View): HTMLElement {
     el('div', { class: 'cards' }, dutyCard, wages),
     el('div', { class: 'stack' },
       ladder,
-      view.work ? el('div', { class: 'bossline work' }, glyph('tool'),
+      view.work ? el('div', { class: 'bossline work' }, glyph('pin'),
         el('span', {}, view.work.active ? t('jobs.ui.roundOn', { round: view.work.active.label, done: view.work.active.done, total: view.work.active.total }) : t('jobs.ui.workNote')),
         button(t('jobs.ui.toWork'), 'btn-gold small', () => go('work'))) : null,
       j.isBoss ? el('div', { class: 'bossline' }, glyph('crown'), el('span', {}, t('jobs.ui.bossNote')), button(t('jobs.ui.toStaff'), 'btn-gold small', () => go('staff'))) : null,
@@ -178,7 +180,7 @@ const meter = (part: number, whole: number) => el('div', { class: 'meter' }, el(
 
 function workTab(view: View): HTMLElement {
   const w = view.work;
-  if (!w) return empty(t('jobs.ui.noRounds'), 'tool', button(t('jobs.ui.toBoard'), 'btn-gold', () => go('board')));
+  if (!w) return empty(t('jobs.ui.noRounds'), 'pin', button(t('jobs.ui.toBoard'), 'btn-gold', () => go('board')));
   const cooling = !w.active && coolAt > Date.now();
   const capped = w.hour.rounds >= w.hour.maxRounds || w.hour.bonus >= w.hour.maxBonus;
 
@@ -186,7 +188,7 @@ function workTab(view: View): HTMLElement {
     el('div', { class: 'cardhead' }, glyph('coins'), el('span', {}, t('jobs.ui.today'))),
     el('div', { class: 'big' }, money(view.today.wages + view.today.bonus)),
     el('dl', { class: 'tally' },
-      el('dt', {}, t('jobs.ui.todayWages')), el('dd', {}, money(view.today.wages)),
+      ...(w.chores ? [] : [el('dt', {}, t('jobs.ui.todayWages')), el('dd', {}, money(view.today.wages))]),
       el('dt', {}, t(w.chores ? 'jobs.ui.todayChores' : 'jobs.ui.todayPiece')), el('dd', {}, money(view.today.bonus)),
       el('dt', {}, t('jobs.ui.todayRounds')), el('dd', {}, String(view.today.rounds))));
   const hourCard = el('div', { class: 'post hour' },
@@ -206,7 +208,7 @@ function workTab(view: View): HTMLElement {
         el('p', {}, a.point ? t('jobs.ui.nextStop', { action: a.point.action, place: a.point.label }) : '')),
       a.endsInMs !== null ? el('div', { class: `clock tight${a.endsInMs <= 0 ? ' late' : ''}` }, el('span', {}, t(a.endsInMs <= 0 ? 'jobs.ui.late' : 'jobs.ui.timeLeft')), el('b', { class: 'deadline' }, clock(dueAt - Date.now()))) : null,
       el('div', { class: 'round-pay' }, el('b', {}, `+${money(a.pay)}`), el('span', {}, t('jobs.ui.whenDone')))),
-    el('ol', { class: 'steps' }, ...a.stops.map((st, i) => el('li', { class: st.done ? 'done' : i === a.done ? 'now' : '' },
+    el('ol', { class: 'stops' }, ...a.stops.map((st, i) => el('li', { class: st.done ? 'done' : i === a.done ? 'now' : '' },
       el('span', { class: 'bead' }, st.done ? glyph('check') : String(i + 1)),
       el('span', { class: 'stop' }, st.label)))),
     el('div', { class: 'round-foot' },
@@ -235,7 +237,7 @@ function workTab(view: View): HTMLElement {
         el('p', {}, o.why ?? t('jobs.ui.roundLine', { count: o.stops, action: o.action })),
         el('div', { class: 'tags' },
           o.timeLimitSeconds ? ribbon(t('jobs.ui.timed', { time: clock(o.timeLimitSeconds * 1000) }), 'blue') : null,
-          o.chore ? ribbon(t('jobs.ui.chore'), 'dim') : null)),
+          o.chore && !w.chores ? ribbon(t('jobs.ui.chore'), 'dim') : null)),
       el('div', { class: 'round-pay' }, el('b', {}, `+${money(o.pay)}`), el('span', {}, t('jobs.ui.aRound'))),
       el('div', { class: 'round-act' }, state)));
   }
@@ -269,7 +271,7 @@ function boardTab(view: View): HTMLElement {
         el('p', { class: 'start' }, t('jobs.ui.startsAs', { grade: b.grade })),
         b.about ? el('p', { class: 'about' }, b.about) : null,
         el('div', { class: 'pay' }, el('b', {}, b.topPay > b.pay ? `${money(b.pay)} – ${money(b.topPay)}` : money(b.pay)), el('span', {}, t('jobs.ui.aPaycheck'))),
-        b.route === 'none' ? null : el('div', { class: 'piece' }, glyph('tool'), el('span', {}, t('jobs.ui.pieceWork', { amount: money(b.bonus) }))),
+        b.route === 'none' ? null : el('div', { class: 'piece' }, glyph('coins'), el('span', {}, t('jobs.ui.pieceWork', { amount: money(b.bonus) }))),
         b.route === 'empty' ? el('p', { class: 'noroute' }, glyph('alert'), el('span', {}, t('jobs.ui.noRouteBoard'))) : null,
         el('div', { class: 'tags' }, b.dutyRequired ? ribbon(t('jobs.ui.paidOnDuty'), 'blue') : null, ok ? ribbon(t('jobs.ui.qualify'), 'green') : null),
         ok ? null : el('ul', { class: 'needs' }, ...b.missing.map((m) => el('li', {}, glyph('lock'), el('span', {}, m)))),
@@ -309,6 +311,15 @@ function staffTab(view: View): HTMLElement {
       acts);
   });
 
+  // Workplaces with rounds get a second view: who did how many, today and this week.
+  const hasLedger = !!view.work || s.rounds.length > 0;
+  const ledgerOn = hasLedger && staffView === 'rounds';
+  const seg = (id: typeof staffView, icon: string, text: string) => {
+    const b = el('button', { class: `segbtn${staffView === id ? ' on' : ''}`, type: 'button' }, glyph(icon), el('span', {}, text));
+    b.onclick = () => { if (staffView !== id) { staffView = id; arming = null; render(); } };
+    return b;
+  };
+
   const box = el('input', { class: 'input', type: 'text', spellcheck: 'false', placeholder: t('jobs.ui.search') });
   box.value = search;
   const list = el('div', { class: 'cands' });
@@ -331,14 +342,15 @@ function staffTab(view: View): HTMLElement {
       el('div', { class: 'counts' },
         el('span', {}, glyph('users'), t('jobs.ui.onBooks', { count: s.members.length })),
         el('span', {}, el('i', { class: 'dot on' }), t('jobs.ui.inTownCount', { count: online })),
-        s.book ? null : el('span', { class: 'warn' }, t('jobs.ui.bookOff'))),
-      s.members.length > 1 || (s.members.length === 1 && !s.members[0]!.self) ? el('div', { class: 'list' }, ...rows) : empty(t('jobs.ui.noStaff'), 'users'),
-      view.work || s.rounds.length ? section(t('jobs.ui.ledger'),
-        s.rounds.length ? el('table', { class: 'ledger' },
+        s.book ? null : el('span', { class: 'warn' }, t('jobs.ui.bookOff')),
+        hasLedger ? el('div', { class: 'seg' }, seg('team', 'users', t('jobs.ui.tab.staff')), seg('rounds', 'pin', t('jobs.ui.ledger'))) : null),
+      ledgerOn
+        ? (s.rounds.length ? el('table', { class: 'ledger' },
           el('thead', {}, el('tr', {}, el('th', {}, t('jobs.ui.ledgerWho')), el('th', {}, t('jobs.ui.ledgerToday')), el('th', {}, t('jobs.ui.ledgerWeek')), el('th', {}, t('jobs.ui.ledgerPaid')))),
           el('tbody', {}, ...s.rounds.map((r) => el('tr', { class: r.citizenId === view.me.citizenId ? 'self' : '' },
             el('td', {}, r.name), el('td', {}, String(r.today)), el('td', {}, String(r.week)), el('td', {}, money(r.bonus))))))
-          : el('p', { class: 'hint' }, t('jobs.ui.ledgerEmpty'))) : null),
+          : empty(t('jobs.ui.ledgerEmpty'), 'pin'))
+        : s.members.length > 1 || (s.members.length === 1 && !s.members[0]!.self) ? el('div', { class: 'list' }, ...rows) : empty(t('jobs.ui.noStaff'), 'users')),
     el('aside', { class: 'hire' },
       el('h3', {}, t('jobs.boss.hire')),
       el('p', { class: 'fine' }, t('jobs.ui.hireHint')),
@@ -363,7 +375,7 @@ function render() {
   const list: { id: View['tab']; icon: string; label: string; badge?: number }[] = [
     { id: 'job', icon: 'briefcase', label: t('jobs.ui.tab.job') },
   ];
-  if (view.work) list.push({ id: 'work', icon: 'tool', label: t(view.work.chores ? 'jobs.ui.tab.chores' : 'jobs.ui.tab.work'), badge: view.work.active ? view.work.active.total - view.work.active.done : undefined });
+  if (view.work) list.push({ id: 'work', icon: 'pin', label: t(view.work.chores ? 'jobs.ui.tab.chores' : 'jobs.ui.tab.work'), badge: view.work.active ? view.work.active.total - view.work.active.done : undefined });
   list.push({ id: 'board', icon: 'scroll', label: t('jobs.ui.tab.board') });
   if (view.job.isBoss) list.push({ id: 'staff', icon: 'users', label: t('jobs.ui.tab.staff'), badge: view.staff?.members.filter((m) => m.online && !m.self).length });
   if (!list.some((x) => x.id === tab)) tab = 'job';
@@ -379,7 +391,7 @@ function render() {
   const j = view.job;
   const card = el('div', { class: 'office frame' },
     el('header', {},
-      el('div', { class: 'crest' }, glyph(tab === 'board' ? 'scroll' : tab === 'work' ? 'tool' : j.isBoss ? 'crown' : 'briefcase', '', true)),
+      el('div', { class: 'crest' }, glyph(tab === 'board' ? 'scroll' : tab === 'work' ? 'pin' : j.isBoss ? 'crown' : 'briefcase', '', true)),
       el('div', { class: 'titles' },
         el('h2', {}, tab === 'board' ? t('jobs.board.title') : j.unemployed && view.work?.chores ? t('jobs.ui.choresTitle') : j.label),
         el('div', { class: 'sub' },
@@ -412,7 +424,7 @@ function closeScreen() {
 
 on('open', (data: View) => {
   const wasHidden = root.hidden;
-  if (wasHidden) { arming = null; note = null; search = ''; }
+  if (wasHidden) { arming = null; note = null; search = ''; staffView = 'team'; }
   take(data);
   tab = data.tab;
   busy = false;

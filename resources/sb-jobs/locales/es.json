@@ -269,7 +269,7 @@
   "jobs.ui.cooldown": "Toma aire. La próxima ronda puede empezar en",
   "jobs.ui.underWay": "En curso",
   "jobs.ui.noRoute": "Aún sin ruta",
-  "jobs.ui.start": "Empezar una ronda",
+  "jobs.ui.start": "Empezar",
   "jobs.ui.roundLine": "{count, plural, one {# parada} other {# paradas}} · {action}",
   "jobs.ui.timed": "Contrarreloj: {time}",
   "jobs.ui.chore": "Tarea",
