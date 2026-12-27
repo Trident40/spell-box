@@ -310,6 +310,28 @@ importers:
         specifier: 5.9.3
         version: 5.9.3
 
+  resources/sb-menu:
+    dependencies:
+      '@spellbox/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+    devDependencies:
+      '@hogwartsmp/types':
+        specifier: 1.18.2
+        version: 1.18.2
+      '@spellbox/ui-kit':
+        specifier: workspace:*
+        version: link:../../packages/ui-kit
+      '@types/node':
+        specifier: 22.20.8
+        version: 22.20.8
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+
   resources/sb-owlpost:
     dependencies:
       '@spellbox/sdk':
@@ -388,6 +410,9 @@ importers:
       '@hogwartsmp/types':
         specifier: 1.20.0
         version: 1.20.0
+      '@spellbox/ui-kit':
+        specifier: workspace:*
+        version: link:../../packages/ui-kit
       '@types/node':
         specifier: 22.20.8
         version: 22.20.8
@@ -606,6 +631,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@hogwartsmp/types@1.18.2':
+    resolution: {integrity: sha512-MUtkTaoifYNsehRS8blUH8p/k3sfQKAIGqXtrroLByCbPb+Z11ABEfb951afQXflqRcg/v56jswIEEDJctRJJg==}
+
   '@hogwartsmp/types@1.20.0':
     resolution: {integrity: sha512-8sclX3Y6K6hd7YVAqE0zLoVsObCE4I1gkoI7ol+y7Ite86nQCOLLm3rDCzwIV/aeOmlD0OxBoIlBWmg306lJkQ==}
 
@@ -769,6 +797,8 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
+
+  '@hogwartsmp/types@1.18.2': {}
 
   '@hogwartsmp/types@1.20.0': {}
 
