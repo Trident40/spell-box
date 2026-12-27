@@ -646,12 +646,120 @@ export interface SpellBoxJobsApi {
   fire(boss: SpellBoxPlayer, target: SpellBoxPlayer): Result;
   /** True for the top grade of their job (and any grade marked isBoss): they get the staff page. */
   isBoss(player: SpellBoxPlayer): boolean;
-  /** Opens the jobs page on their screen ('job', 'board' or 'staff'). */
+  /** Opens the jobs page on their screen ('job', 'work', 'board' or 'staff'). */
   open(player: SpellBoxPlayer, tab?: string): Promise<void>;
   /** A boss promotes, demotes or fires someone by citizen id, in town or away (queued until they next play). */
   manage(boss: SpellBoxPlayer, citizenId: string, action: { fire: true } | { grade: number }): Promise<Result & { queued?: boolean }>;
   /** Milliseconds until the next round of wages. */
   nextPayday(): number;
+}
+
+/* =====================================================================================
+ * sb-jobs: rounds of work (task routes)
+ * ===================================================================================== */
+
+/** A point a round can send a worker to. World cm (what /getloc prints). */
+export interface JobTaskPoint {
+  id: string;
+  /** Where it is, in words: "Charms classroom". */
+  label: string;
+  x: number;
+  y: number;
+  z: number;
+  /** The map it's on, when that isn't the open world. */
+  area?: string;
+  /** How close they have to stand, in cm. Left out: sb-jobs' `tasks.reach`. */
+  radius?: number;
+}
+
+/** One kind of round a job offers. */
+export interface JobTaskRound {
+  id: string;
+  label: string;
+  /** What's done at each point: the progress bar's text. */
+  action: string;
+  /** A Spell-Box glyph by name. */
+  icon?: string;
+  /** The pool (or pools) the stops are picked from at random. "@shops" is every counter sb-shops knows. */
+  pool: string | string[];
+  /** How many points a round visits (1 to 12). */
+  stops: number;
+  /** Paid when the round is finished, on top of the wage. Knuts, or a string like "5g". */
+  bonus: number | string;
+  /** How long the bar takes at each point. Left out: sb-jobs' `tasks.holdSeconds`. */
+  holdSeconds?: number;
+  /** A delivery: the round starts with one stop from this pool. */
+  pickup?: string;
+  pickupAction?: string;
+  /** A round against the clock; late pays less. */
+  timeLimitSeconds?: number;
+  /** The lowest grade that may start it. */
+  minGrade?: number;
+}
+
+/** A job's work, as plain data: pools of points and the rounds that draw from them. */
+export interface JobTaskRoute {
+  /** What the job involves, for the job board. */
+  about?: string;
+  pools: Record<string, JobTaskPoint[]>;
+  rounds: JobTaskRound[];
+}
+
+/** A round under way (or just finished), as events and `tasks.active` hand it out. Knuts. */
+export interface JobRoundInfo {
+  job: string;
+  round: string;
+  label: string;
+  icon: string;
+  /** A student doing it as a chore, without holding the job. */
+  chore: boolean;
+  total: number;
+  done: number;
+  pay: number;
+  startedAt: string;
+  /** Milliseconds left on the clock, or null when the round has none. */
+  endsInMs: number | null;
+  /** Where they're headed now; null once the round is over. */
+  point: (JobTaskPoint & { action: string }) | null;
+  stops: { label: string; done: boolean }[];
+}
+
+export interface SpellBoxJobTasksApi {
+  /**
+   * Gives a job its work. The job must exist in jobs.json, and a route from sb-jobs' own
+   * config/routes.json wins. Pass your resource's name so the route is easy to trace.
+   */
+  register(job: string, route: JobTaskRoute, resource?: string): Result;
+  /** Takes a registered route away again (rounds under way are dropped). False for config routes. */
+  unregister(job: string): boolean;
+  /** Every route, with the points staff placed in game merged in. */
+  routes(): Record<string, { about?: string; pools: Record<string, JobTaskPoint[]>; rounds: (Omit<JobTaskRound, 'bonus'> & { bonus: number })[] }>;
+  /** Starts a round for this player: the one named, or any of theirs that has somewhere to go. Same checks as the job page. */
+  start(player: SpellBoxPlayer, round?: string, job?: string): Result;
+  /** Does the task at the point they're standing at. Resolves when the bar is done. */
+  work(player: SpellBoxPlayer): Promise<Result>;
+  /** Drops their round, unpaid. False when there is none. */
+  cancel(player: SpellBoxPlayer): boolean;
+  active(player: SpellBoxPlayer): JobRoundInfo | null;
+  /** Adds a point to a pool, as /jobpoint add does. Saved in the database. */
+  addPoint(job: string, pool: string, point: Omit<JobTaskPoint, 'id'> & { id?: string }): Promise<Result & { id?: string }>;
+  removePoint(job: string, pool: string, id: string): Promise<Result>;
+}
+
+export interface SpellBoxJobsApi {
+  /** Rounds of work: task routes, and the rounds players are on. */
+  tasks: SpellBoxJobTasksApi;
+}
+
+export interface SpellBoxEvents {
+  /** sb-jobs: a worker set off on a round. */
+  'jobs:roundStarted': [player: SpellBoxPlayer, round: JobRoundInfo];
+  /** sb-jobs: a point was done. `done` counts from 1. */
+  'jobs:pointDone': [player: SpellBoxPlayer, round: JobRoundInfo, done: number];
+  /** sb-jobs: the last point was done and the piece-work paid. `pay` is what landed, in Knuts (after the hourly cap). */
+  'jobs:roundFinished': [player: SpellBoxPlayer, round: JobRoundInfo, pay: number];
+  /** sb-jobs: a round ended unpaid (abandoned, off duty, timed out, hauled off by the Patrol). */
+  'jobs:roundAbandoned': [player: SpellBoxPlayer, round: JobRoundInfo];
 }
 
 /* =====================================================================================

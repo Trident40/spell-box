@@ -76,6 +76,35 @@ export const defaultJobs = {
       '2': { label: 'Head of House', pay: '60g' }, '3': { label: 'Headmaster', pay: '100g', isBoss: true },
     },
   },
+  // Working jobs: a modest wage, and rounds of real work on top (sb-jobs' task routes, config/routes.json there).
+  hogwarts_caretaker: {
+    label: "Hogwarts Caretaker's Office", dutyRequired: true, open: true, requires: { stage: 'graduate' },
+    grades: { '0': { label: 'Castle Cleaner', pay: '8g' }, '1': { label: 'Under-Caretaker', pay: '12g' }, '2': { label: 'Head Caretaker', pay: '20g', isBoss: true } },
+  },
+  hogsmeade_sweeper: {
+    label: 'Hogsmeade Village Upkeep', dutyRequired: true, open: true, requires: { stage: 'graduate' },
+    grades: { '0': { label: 'Street Sweeper', pay: '7g' }, '1': { label: 'Lamplighter', pay: '10g' }, '2': { label: 'Village Warden', pay: '18g', isBoss: true } },
+  },
+  window_cleaner: {
+    label: 'Scourgify & Shine Window Cleaners', dutyRequired: true, open: true, requires: { stage: 'graduate' },
+    grades: { '0': { label: 'Bucket Carrier', pay: '7g' }, '1': { label: 'Window Cleaner', pay: '11g' }, '2': { label: 'Master Window Cleaner', pay: '18g', isBoss: true } },
+  },
+  greenhouse: {
+    label: 'Hogwarts Greenhouses', dutyRequired: true, open: true, requires: { stage: 'graduate' },
+    grades: { '0': { label: 'Greenhouse Hand', pay: '8g' }, '1': { label: 'Gardener', pay: '12g' }, '2': { label: 'Head Gardener', pay: '20g', isBoss: true } },
+  },
+  owl_post: {
+    label: 'Hogsmeade Owl Post Office', dutyRequired: true, open: true, requires: { stage: 'graduate' },
+    grades: { '0': { label: 'Parcel Runner', pay: '8g' }, '1': { label: 'Post Clerk', pay: '12g' }, '2': { label: 'Postmaster', pay: '22g', isBoss: true } },
+  },
+  shop_assistant: {
+    label: "Hogsmeade Shopkeepers' Guild", dutyRequired: true, open: true, requires: { stage: 'graduate' },
+    grades: { '0': { label: 'Errand Runner', pay: '7g' }, '1': { label: 'Shop Assistant', pay: '11g' }, '2': { label: 'Guild Steward', pay: '20g', isBoss: true } },
+  },
+  creature_keeper: {
+    label: 'Magical Creature Keepers', dutyRequired: true, open: true, requires: { stage: 'graduate' },
+    grades: { '0': { label: 'Stable Hand', pay: '9g' }, '1': { label: 'Creature Keeper', pay: '14g' }, '2': { label: 'Head Keeper', pay: '24g', isBoss: true } },
+  },
 };
 
 export const defaultGangs = {
