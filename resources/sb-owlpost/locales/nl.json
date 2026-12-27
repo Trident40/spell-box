@@ -18,7 +18,7 @@
   "owlpost.empty": "Er liggen nog geen brieven in je uilenvleugel.",
   "owlpost.untitled": "Verzegelde brief",
   "owlpost.none": "Zonder pakje versturen",
-  "owlpost.pick": "Kies maximaal {count} stapels.",
+  "owlpost.pick": "Maximumaantal stapels: {count}.",
   "owlpost.sent": "Je uil is onderweg.",
   "owlpost.arrived": "Er landt een uil met een brief van {name}.",
   "owlpost.waiting": "Ongelezen brieven in je uilenvleugel: {count}.",

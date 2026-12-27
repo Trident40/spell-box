@@ -28,7 +28,7 @@
   "owlpost.invalid": "Ellenőrizd a címzést, a tárgyat és a levél hosszát.",
   "owlpost.full": "A címzett bagolyháza megtelt.",
   "owlpost.slow": "Hagyd egy kicsit pihenni a baglyodat, mielőtt újabb levelet küldesz.",
-  "owlpost.funds": "Ennyi pénz kell az erszényedben a postaköltségre: {amount}.",
+  "owlpost.funds": "A postaköltséghez {amount} kell az erszényedben.",
   "owlpost.office": "Csomagot a bagolypostán adhatsz fel.",
   "owlpost.inventory": "A táska nem érhető el. Levelet továbbra is küldhetsz.",
   "owlpost.items": "Ellenőrizd a csomagban lévő tárgyakat és a mennyiségeket.",
