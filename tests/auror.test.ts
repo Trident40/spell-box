@@ -540,3 +540,209 @@ describe('sb-auror: the head of the force runs personnel from the office', () =>
     assert.equal((await call(1, 'sb-auror:dismiss', { citizenId: head.citizenId })).ok, false, 'not themselves');
   });
 });
+
+describe('sb-auror: investigations, the evidence locker and ropes', () => {
+  /** Runs /search and answers each menu the officer is shown, in order. */
+  const searchAnd = async (officerId: number, targetId: number, answers: (string | ((menu: any) => string))[]) => {
+    const done = w.host.command(officerId, `/search ${targetId}`);
+    for (const a of answers) {
+      await flush();
+      await new Promise((r) => setTimeout(r, 5));
+      const menu = w.host.getPlayer(officerId)!.pushed('ui').at(-1);
+      await w.host.callClient(officerId, 'spellbox:uiResult', { id: menu.id, value: typeof a === 'function' ? a(menu) : a });
+    }
+    await done;
+  };
+
+  it('lets any resource flag contraband, and shows the worst first in a search', async () => {
+    const game = await start();
+    const a = officer(await adult(1, 'acc-1'), 'auror', 0);
+    const s = await adult(2, 'acc-2');
+    game.at(2, 100);
+    assert.equal(auror().contraband.flag('no_such_item', 2), false, 'only real items');
+    assert.equal(auror().contraband.flag('quill', 1, { source: 'test' }), true);
+    assert.equal(auror().contraband.get('quill')?.severity, 1);
+    assert.equal(auror().contraband.get('dark_artefact')?.severity, 3);
+    assert.ok(auror().contraband.list().some((c) => c.item === 'quill'));
+    s.items.add('parchment', 1);
+    s.items.add('quill', 2);
+    s.items.add('dark_artefact', 1);
+    await auror().restrain(s, a);
+
+    const done = w.host.command(1, '/search 2');
+    await flush();
+    const menu = w.host.getPlayer(1)!.pushed('ui').at(-1);
+    const labels = menu.items.map((i: any) => i.label);
+    assert.match(labels[0], /Seize all/i, 'one row takes the lot');
+    assert.match(labels[1], /⚠ Cursed Artefact/, 'Class A at the top');
+    assert.match(labels[2], /⚠ Quill/);
+    assert.match(menu.items[1].description, /Class A/);
+    await w.host.callClient(1, 'spellbox:uiResult', { id: menu.id, value: 'all' });
+    await done;
+    assert.equal(s.items.count('dark_artefact') + s.items.count('quill'), 0);
+    assert.equal(s.items.count('parchment'), 1, 'a trainee leaves the rest');
+
+    const locker = await auror().evidence();
+    assert.equal(locker.length, 2, 'kept in the locker, not destroyed');
+    assert.ok(locker.every((e) => e.status === 'held' && e.fromCitizenId === s.citizenId && /^E-/.test(e.ref)));
+    assert.equal(auror().contraband.unflag('quill'), true);
+    assert.equal(auror().contraband.get('quill'), null);
+  });
+
+  it('pays the officer a bounty once per suspect, or the treasury when told to', async () => {
+    const game = await start();
+    const a = officer(await adult(1, 'acc-1'), 'auror', 0);
+    const s = await adult(2, 'acc-2');
+    game.at(2, 100);
+    s.items.add('dark_artefact', 1);
+    await auror().restrain(s, a);
+    const vault = a.money.get('gringotts');
+    const artefact = () => String(s.items.list().find((i) => i.name === 'dark_artefact')!.slot);
+    await searchAnd(1, 2, [artefact()]);
+    assert.equal(a.money.get('gringotts'), vault + coins(8), 'Class A pays 8 Galleons');
+    // The same pair again straight away: no second bounty.
+    s.items.add('dark_artefact', 1);
+    await searchAnd(1, 2, [artefact()]);
+    assert.equal(a.money.get('gringotts'), vault + coins(8));
+    now += 31 * 60_000;
+    s.items.add('dark_artefact', 1);
+    await searchAnd(1, 2, [artefact()]);
+    assert.equal(a.money.get('gringotts'), vault + coins(16), 'after the cooldown it pays again');
+    await w.stop();
+
+    const second = await start({ search: { bounty: { payTo: 'treasury' } } });
+    const b = officer(await adult(1, 'acc-1'), 'auror', 0);
+    const t = await adult(2, 'acc-2');
+    second.at(2, 100);
+    t.items.add('dark_artefact', 1);
+    await auror().restrain(t, b);
+    const before = b.money.get('gringotts');
+    await searchAnd(1, 2, [String(t.items.list().find((i) => i.name === 'dark_artefact')!.slot)]);
+    assert.equal(b.money.get('gringotts'), before);
+    assert.equal(await auror().treasury(), coins(8));
+  });
+
+  it('takes a crime report, hangs evidence and a suspect on it, and closes it into a case', async () => {
+    const game = await start();
+    const head = officer(await adult(1, 'acc-1'), 'auror', 3);
+    const s = await adult(2, 'acc-2');
+    game.at(2, 100);
+    const heard: string[] = [];
+    w.sb.on('auror:reported', (r: any) => heard.push(`new ${r.kind}`));
+    w.sb.on('auror:reportClosed', (r: any) => heard.push(`closed ${r.outcome}`));
+
+    const r = await auror().report({ kind: 'Robbery', summary: 'A witch was tied up and robbed.', where: 'Hogsmeade', description: 'A wizard with red hair', source: 'test', notify: true, position: { x: 5, y: 6, z: 7 } });
+    assert.ok(r && /^R-/.test(r.ref));
+    assert.equal(r!.kind, 'robbery');
+    assert.equal(r!.suspectCitizenId, null, 'a report never names anyone by itself');
+    assert.match(w.host.getPlayer(1)!.pushed('notify').at(-1)?.message ?? '', /tied up and robbed/, 'officers on duty hear');
+    assert.equal((await auror().reports()).length, 1);
+
+    // Found on the suspect, and attached straight from the search.
+    s.items.add('dark_artefact', 1);
+    await auror().restrain(s, head);
+    await searchAnd(1, 2, [String(s.items.list().find((i) => i.name === 'dark_artefact')!.slot), r!.ref]);
+    const file = await call(1, 'sb-auror:reportFile', { ref: r!.ref });
+    assert.ok(file.ok, file.reason);
+    assert.equal(file.evidence.length, 1);
+    assert.equal(file.evidence[0].label, 'Cursed Artefact');
+    assert.equal(file.report.suspectCitizenId, s.citizenId, 'whoever it was found on becomes the suspect');
+
+    const office = await call(1, 'sb-auror:office');
+    assert.equal(office.state.investigations.reports.length, 1);
+    assert.equal(office.state.investigations.evidence.length, 1);
+
+    // Contraband never goes back, and getting rid of it is a senior call.
+    const eref = file.evidence[0].ref;
+    assert.equal((await call(1, 'sb-auror:evidenceSettle', { ref: eref, how: 'returned' })).ok, false);
+
+    const charged = await call(1, 'sb-auror:charge', { citizenId: s.citizenId, charges: ['robbery', 'dark_artefact'], outcome: 'fine', report: r!.ref });
+    assert.ok(charged.ok, charged.reason);
+    const closed = (await auror().reports('closed'))[0]!;
+    assert.equal(closed.outcome, 'charged');
+    assert.equal(closed.caseRef, charged.ref);
+    assert.equal((await auror().reports()).length, 0);
+    assert.deepEqual(heard, ['new robbery', 'closed charged']);
+
+    assert.ok((await call(1, 'sb-auror:evidenceSettle', { ref: eref })).ok);
+    assert.equal((await auror().evidence()).length, 0, 'destroyed evidence leaves the locker');
+  });
+
+  it('keeps reports and the locker to officers, and hands ordinary things back', async () => {
+    const game = await start();
+    const head = officer(await adult(1, 'acc-1'), 'auror', 3);
+    const s = await adult(2, 'acc-2');
+    game.at(2, 100);
+    assert.equal((await call(2, 'sb-auror:reportOpen', { summary: 'I saw something' })).ok, false, 'not an officer');
+    const opened = await call(1, 'sb-auror:reportOpen', { summary: 'Shouting behind the Hog\'s Head', where: 'Hogsmeade' });
+    assert.ok(opened.ok, opened.reason);
+    assert.equal((await call(1, 'sb-auror:reportOpen', { summary: 'no' })).ok, false, 'needs a few words');
+
+    s.items.add('quill', 2);
+    await auror().restrain(s, head);
+    await searchAnd(1, 2, [String(s.items.list().find((i) => i.name === 'quill')!.slot), '-']);
+    const [e] = await auror().evidence();
+    assert.equal(e!.reportRef, null, 'not attached: it waits in the locker');
+    assert.ok((await call(1, 'sb-auror:evidenceAttach', { ref: e!.ref, report: opened.ref })).ok);
+    assert.equal((await auror().evidence(opened.ref)).length, 1);
+    assert.ok((await call(1, 'sb-auror:reportSuspect', { ref: opened.ref, citizenId: s.citizenId })).ok);
+    assert.equal((await auror().reports())[0]!.suspectName, 'Ada Pennyfeather');
+
+    const back = await call(1, 'sb-auror:evidenceSettle', { ref: e!.ref, how: 'returned' });
+    assert.ok(back.ok, back.reason);
+    assert.equal(s.items.count('quill'), 2, 'handed back');
+    assert.equal((await call(1, 'sb-auror:evidenceSettle', { ref: e!.ref, how: 'returned' })).ok, false, 'only once');
+    assert.equal(s.items.count('quill'), 2);
+
+    assert.ok((await call(1, 'sb-auror:reportClose', { ref: opened.ref, outcome: 'Nothing in it' })).ok);
+    assert.equal((await auror().reports('closed'))[0]!.outcome, 'Nothing in it');
+  });
+
+  it('lets the oldest reports go cold rather than pile up', async () => {
+    await start({ investigations: { maxOpen: 3 } });
+    for (let i = 0; i < 5; i++) { now += 1000; await auror().report({ kind: 'noise', summary: `Report number ${i}` }); }
+    const open = await auror().reports();
+    assert.equal(open.length, 3);
+    assert.ok((await auror().reports('closed')).every((r) => r.outcome === 'cold'));
+    await w.stop();
+    await start({ investigations: { enabled: false } });
+    assert.equal(await auror().report({ kind: 'noise', summary: 'Nobody is listening' }), null);
+  });
+
+  it('ties with a rope for another resource, and the rope gives out by itself', async () => {
+    const game = await start();
+    const s = await adult(2, 'acc-2');
+    const freed: string[] = [];
+    w.sb.on('auror:released', (_p: unknown, _by: unknown, how: string) => freed.push(how));
+    assert.ok((await auror().restrain(s, undefined, { kind: 'rope', maxSeconds: 60, label: 'A stranger', quiet: true })).ok);
+    assert.equal(auror().restraint(s)?.kind, 'rope');
+    assert.equal(auror().isRestrained(s), true);
+    assert.ok(game.did.some((d) => d.startsWith('hold 2')));
+    now += 30_000;
+    await w.auror!.tick();
+    assert.equal(auror().isRestrained(s), true);
+    now += 31_000;
+    await w.auror!.tick();
+    assert.equal(auror().isRestrained(s), false, 'ropes don\'t last for ever');
+    assert.equal(auror().restraint(s), null);
+    assert.deepEqual(freed, ['expired']);
+
+    // An officer's Incarcerous is still an officer's: no time limit.
+    const a = officer(await adult(1, 'acc-1'), 'auror', 0);
+    game.at(2, 100);
+    await auror().restrain(s, a);
+    assert.equal(auror().restraint(s)?.kind, 'incarcerous');
+    now += 3_600_000;
+    await w.auror!.tick();
+    assert.equal(auror().isRestrained(s), true);
+  });
+
+  it('takes new charges from other resources without touching the owner\'s own', async () => {
+    await start({ charges: { hexing: { label: 'Hexing', fine: '9g', minutes: 0 } } });
+    assert.equal(auror().addCharge('poaching', { label: 'Poaching', fine: coins(4), minutes: 5 }), true);
+    assert.equal(auror().addCharge('hexing', { label: 'Something else', fine: 1, minutes: 1 }), false, 'the owner\'s stays');
+    const s = await adult(2, 'acc-2');
+    const r = await auror().charge({ citizenId: s.citizenId, charges: ['poaching'], outcome: 'fine' });
+    assert.ok(r.ok, r.ok ? '' : r.reason);
+  });
+});
