@@ -304,6 +304,8 @@ sb.characters.onCreate((draft, input) => {
 });
 ```
 
+The hook gets a third argument too, `source`: the connection making the character. They have no character in play yet, so that's how you tie the hook to something they did beforehand.
+
 That `return draft` matters: your resource gets a copy, so changes only land if you hand it back. Same with `player.updateSchool((s) => { s.year = 3; return s; })`.
 
 Need your own tables? Run migrations against the shared database (it's a [Kysely](https://kysely.dev) instance):

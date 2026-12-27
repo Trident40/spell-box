@@ -207,8 +207,9 @@ export type CommandHandler = (player: SpellBoxPlayer | undefined, args: string[]
 /**
  * Runs before a new character is saved. Return a string to refuse it, or return the (changed)
  * draft. From another resource the hook gets a copy, so changes only count if you return it.
+ * `source` is the connection making the character (they have no character in play yet).
  */
-export type CharacterHook = (draft: PlayerData, input: NewCharacterInput) => string | PlayerData | void | Promise<string | PlayerData | void>;
+export type CharacterHook = (draft: PlayerData, input: NewCharacterInput, source: number) => string | PlayerData | void | Promise<string | PlayerData | void>;
 
 export interface Migration {
   up(db: any): Promise<void>;
@@ -290,7 +291,7 @@ export interface SpellBoxServerApi {
     readonly max: number;
     /** Hooks run in order before a new character is saved. */
     onCreate(hook: CharacterHook): void;
-    /** Settings the character creator should know about (sb-school sets `sorting` and `allowMatureStudents`). */
+    /** Settings the character creator should know about (sb-school sets `sorting`, `sortingQuiz` and `allowMatureStudents`). */
     setOption(key: string, value: unknown): void;
     options(): Record<string, unknown>;
     /** Who a citizen id belongs to, in play or not. */

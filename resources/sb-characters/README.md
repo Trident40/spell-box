@@ -37,6 +37,10 @@ The mirror sits in the middle of the screen and the camera frames the character 
 
 The rules (slots, name checks, the house, saving) all live in sb-core and sb-school. This resource just shows the screen and passes picks along, so it's a nice one to rewrite if you want a different look.
 
+## The Sorting Hat's questions
+
+When sb-school has `"sorting": "quiz"`, the Sorting step is the Hat asking its questions one at a time. Click an answer or press its number; *Back* is the question before. After the last one the Hat thinks it over and calls the house, with the crest. They can sit under it again before moving on to the letter.
+
 ## Waking up
 
 After picking a character, players choose where they wake up. The choices are:
