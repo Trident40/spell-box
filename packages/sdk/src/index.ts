@@ -9,7 +9,7 @@ export { createManagedView, type ManagedView, type ManagedViewOptions } from './
 export { createDatabase, type SpellBoxDatabase, type SqlBridge } from './database.js';
 
 import type {
-  SpellBoxAdminApi, SpellBoxAurorApi, SpellBoxClientApi, SpellBoxGringottsApi, SpellBoxJobsApi, SpellBoxLevelingApi, SpellBoxBillboardsApi, SpellBoxSchoolApi, SpellBoxServerApi, SpellBoxShopsApi, SpellBoxSpellsApi, SpellBoxThirdEyeApi, SpellBoxUiApi,
+  SpellBoxAdminApi, SpellBoxAurorApi, SpellBoxClientApi, SpellBoxGringottsApi, SpellBoxJobsApi, SpellBoxLevelingApi, SpellBoxBillboardsApi, SpellBoxOwlPostApi, SpellBoxSchoolApi, SpellBoxServerApi, SpellBoxShopsApi, SpellBoxSpellsApi, SpellBoxThirdEyeApi, SpellBoxUiApi,
 } from './api.js';
 import { createDatabase } from './database.js';
 
@@ -26,6 +26,7 @@ export const RESOURCES = {
   jobs: 'sb-jobs',
   admin: 'sb-admin',
   gringotts: 'sb-gringotts',
+  owlPost: 'sb-owlpost',
   inventory: 'sb-inventory',
   leveling: 'sb-leveling',
   billboards: 'sb-billboards',
@@ -116,6 +117,11 @@ export function getJobs(): SpellBoxJobsApi | undefined {
 /** sb-gringotts on the server, or undefined when the server doesn't run it. */
 export function getGringotts(): SpellBoxGringottsApi | undefined {
   return optional(RESOURCES.gringotts, 'gringotts');
+}
+
+/** Owl Post is optional. Server resources can post notices without charging a player. */
+export function getOwlPost(): SpellBoxOwlPostApi | undefined {
+  return optional(RESOURCES.owlPost, 'owlPost');
 }
 
 /** sb-leveling on the server, or undefined when the server doesn't run it. */

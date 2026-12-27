@@ -181,6 +181,10 @@ export interface SpellBoxEvents {
   'auror:warrant': [warrant: AurorWarrant];
   /** sb-auror: an officer called for backup. */
   'auror:backup': [officer: SpellBoxPlayer, at: { x: number; y: number; z: number }];
+  /** sb-owlpost: a letter was stored. A named system sender has no citizen id. */
+  'owlpost:sent': [from: string | null, to: string, id: number];
+  /** sb-owlpost: the recipient was notified in play or when loading their character. */
+  'owlpost:delivered': [to: string, unread: number];
   /** A connected player's language changed (they picked one, or their browser's was detected). Redo any text you keep on their screen. */
   'player:languageChanged': [source: number, language: string];
 }
@@ -618,6 +622,35 @@ export interface SpellBoxJobsApi {
  * ===================================================================================== */
 
 export type BankResult = { ok: true; message: string } | { ok: false; reason: string };
+
+/** A letter sent by a trusted server resource through sb-owlpost. */
+export interface OwlLetter {
+  /** Citizen id for replies, or a display name. Defaults to the Owl Post Office. */
+  from?: string | { name: string };
+  /** The recipient's citizen id, even when away. */
+  to: string;
+  /** Optional heading shown in the list of letters. */
+  subject?: string;
+  /** The letter itself. Blank letters are refused. */
+  body: string;
+  /** New items granted by the resource. Nothing is taken from a sender's satchel. */
+  items?: {
+    /** Registered item name. */
+    name: string;
+    /** Quantity in this stack. */
+    count: number;
+    /** Item properties to preserve when collected. */
+    metadata?: Record<string, unknown>;
+  }[];
+}
+
+/** What `getOwlPost()` returns, the `owlPost` export of sb-owlpost. */
+export interface SpellBoxOwlPostApi {
+  /** Deliver a system letter without charging postage. */
+  send(letter: OwlLetter): Promise<Result>;
+  /** Number of unopened letters for this character. */
+  unread(citizenId: string): Promise<number>;
+}
 
 /** What `getGringotts()` returns: the `gringotts` export of sb-gringotts. Amounts in Knuts. */
 export interface SpellBoxGringottsApi {
