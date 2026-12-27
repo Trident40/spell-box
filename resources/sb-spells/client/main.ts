@@ -1,11 +1,12 @@
-import { getSpellBoxClient, catchErrors } from '@spellbox/sdk';
+import { createManagedView, getSpellBoxClient, catchErrors } from '@spellbox/sdk';
 
 // Errors in this script show up in the red error box (sb-core), labelled sb-spells.
 catchErrors('sb-spells');
 
 /*
  * sb-spells client: applies the spell locks the server sends, plays the game's own spell lesson
- * when a spell is learned, and keeps the list of known spells handy for other client scripts.
+ * when a spell is learned, keeps the list of known spells handy for other client scripts, and
+ * shows the spellbook (the spellbook key, or /spells).
  */
 
 const core = getSpellBoxClient();
@@ -110,4 +111,77 @@ core.on('characters', () => {
   if (lessonTimer) { clearTimeout(lessonTimer); lessonTimer = null; }
 });
 
-Exports.register('spells', { known: () => [...known] });
+/* ---------------- the spellbook ---------------- */
+
+const URL = 'fw://resources/sb-spells/dist/ui/index.html';
+const safe = <T>(what: string, fn: () => T, fallback: T): T => {
+  try { return fn(); } catch (e) { console.warn(`[sb-spells] ${what} failed`, e); return fallback; }
+};
+
+let bookOpen = false;
+const view = createManagedView(core, {
+  resource: 'sb-spells', name: 'spellbook', url: URL, zIndex: 17,
+  onRevoked: () => closeBook(),
+  onReset: () => { bookOpen = false; },
+});
+
+function showBook(data: { view?: unknown } | undefined) {
+  if (view.id < 0 || !data?.view) return;
+  view.emit(bookOpen ? 'update' : 'open', data.view);
+  if (!bookOpen) { bookOpen = true; view.take('screen', 'spellbook'); }
+}
+
+function closeBook() {
+  if (!bookOpen) return;
+  bookOpen = false;
+  view.emit('close');
+  view.give();
+}
+
+const fetchBook = async () => {
+  try { showBook(await core.callbacks.trigger<{ view?: unknown }>('sb-spells:book')); } catch { /* too quick, or no character yet */ }
+};
+
+/* The key is a proper keybind: it sits in Controls and players can move it. B is only the default
+   (the server's spells.json can pick another); F8, the obvious one, is the staff noclip key. */
+let keyDefined = '';
+function defineKey(key: string) {
+  if (keyDefined === key || typeof Keybinds === 'undefined') return;
+  if (safe('spellbook key', () => { Keybinds.define('spellbook', { label: 'Open spellbook', category: 'Spell-Box', key }); return true; }, false)) keyDefined = key;
+}
+/** The key the spellbook is on right now, or null when there isn't one. */
+const bookKey = (): string | null => (keyDefined && typeof Keybinds !== 'undefined' ? safe('read spellbook key', () => Keybinds.getKey('spellbook'), keyDefined) : null);
+
+let lastToggle = 0;
+function toggleBook() {
+  const now = Date.now();
+  if (now - lastToggle < 250) return;
+  lastToggle = now;
+  if (bookOpen) return closeBook();
+  if (!core.getPlayerData()) return;
+  // Another Spell-Box screen has the keyboard (the satchel, a shop): leave it alone.
+  if (safe('focus report', () => core.focus?.report().owner ?? null, null)) return;
+  void fetchBook();
+}
+
+defineKey('b');
+core.on('spells:key', ({ key }: { key?: string }) => { if (typeof key === 'string' && key) defineKey(key); });
+if (typeof Events !== 'undefined') {
+  safe('listen for the key', () => Events.on('keybindPressed', (id: string) => { if (id === 'spellbook') toggleBook(); }), undefined);
+}
+
+// /spells, the quick menu, or another resource (getSpells().open) opens it from the server.
+core.on('spells:open', (data: { view?: unknown; key?: string }) => {
+  if (typeof data?.key === 'string' && data.key) defineKey(data.key);
+  showBook(data);
+});
+view.on('close', closeBook);
+
+// A spell learned or forgotten while the book is open: turn to a fresh page.
+core.on('spellPolicy', () => { if (bookOpen) void fetchBook(); });
+// Character select (logout) closes it.
+core.on('characters', closeBook);
+
+Exports.register('spells', { known: () => [...known], isBookOpen: () => bookOpen });
+// For sb-menu's Keys list (any resource can offer this): the keys this resource is on right now.
+Exports.register('spellboxKeys', () => ({ spellbook: bookKey() }));
