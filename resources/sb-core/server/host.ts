@@ -46,6 +46,9 @@ export interface Host {
   getPlayers(): HostPlayer[];
   registerExport(name: string, value: unknown): void;
   setInterval(handler: () => void, ms: number): () => void;
+  /** Another resource finished starting / is stopping. Optional: without them the core only knows what is installed. */
+  onResourceStarted?(handler: (resourceName: string) => void): void;
+  onResourceStopped?(handler: (resourceName: string) => void): void;
 }
 
 function wrap(p: Player): HostPlayer {
@@ -85,5 +88,7 @@ export function createArcaneHost(resourceDir: string): Host {
     getPlayers: () => PlayerManager.getAll().map(wrap),
     registerExport: (name, value) => { Exports.register(name, value); },
     setInterval: (h, ms) => { const t = setInterval(h, ms); return () => clearInterval(t); },
+    onResourceStarted: (h) => { Events.on('resourceStart', (name) => h(name)); },
+    onResourceStopped: (h) => { Events.on('resourceStop', (name) => h(name)); },
   };
 }

@@ -1,5 +1,6 @@
 {
   "login.opening": "Nyílnak a kapuk…",
+  "login.openingSlow": "A kapuőrnek kell még egy kis idő. Maradj, a helyed megvan.",
   "login.showPassword": "Jelszó megjelenítése",
   "login.hidePassword": "Jelszó elrejtése",
   "login.capsLock": "A Caps Lock be van kapcsolva",
@@ -11,6 +12,7 @@
   "login.backToPin": "Vissza a PIN-kódhoz",
   "login.didNotWork": "Ez nem sikerült.",
   "login.retryIn": "Próbáld újra ennyi idő múlva: {time}",
+  "login.stillChecking": "Még ellenőrizzük. Ma este nagy a forgalom a kastélyban.",
   "login.step1": "I. lépés / II",
   "login.step2": "II. lépés / II",
   "login.field.accountName": "Fióknév",

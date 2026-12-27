@@ -14,6 +14,8 @@ Wrong answers shake the card and say how many tries are left before the account 
 
 On the keyboard: number keys, Backspace and Delete work the PIN pad (and a pasted PIN types itself in), Enter submits, Tab moves between the boxes and links, and Escape goes back a step. After a few wrong guesses the pad waits a moment between tries, so an honest player never runs into the server's "slow down". Their session number and Spell-Box id sit in the bottom corner, and there's a *Leave the server* link.
 
+If the server is slow to answer, the page says so instead of sitting still: a line under the button while a sign-in is being checked, and a note on the opening screen if the gate takes more than a few seconds. A locked account shows how long is left and clears the message when the time is up.
+
 There's no config here. The rules (PIN length, lockouts, whether new players can register at all) live in sb-core's `core.json` under `accounts`, and so does the switch to turn the whole thing off. With it off, players see the gate for a moment while they join and then go straight in.
 
 ## Building on it

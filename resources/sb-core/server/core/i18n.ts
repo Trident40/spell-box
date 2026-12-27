@@ -35,6 +35,8 @@ export class I18n {
   private readonly changeHandlers: ((source: number, lang: string) => void)[] = [];
   /** Saves a picked language on the account. Set by Accounts. */
   persist: (source: number, lang: string) => void = () => {};
+  /** Whether this client may change language right now (a rate limit, set by the core). */
+  allow: (source: number) => boolean = () => true;
   readonly available: string[];
   readonly fallback: string;
 
@@ -55,7 +57,7 @@ export class I18n {
       const msg = (typeof payload === 'string' ? safeJson(payload) : payload) as { detect?: unknown; choose?: unknown } | undefined;
       if (!msg) return;
       if (Array.isArray(msg.detect)) this.detect(p.id, msg.detect.filter((x): x is string => typeof x === 'string').slice(0, 8));
-      else if (typeof msg.choose === 'string') this.set(p.id, msg.choose);
+      else if (typeof msg.choose === 'string' && msg.choose.length <= 16 && this.allow(p.id)) this.set(p.id, msg.choose);
     });
   }
 
@@ -169,9 +171,11 @@ export class I18n {
     const seat = this.seats.get(source) ?? { lang: this.fallback, chosen: false, ready: true };
     this.seats.set(source, seat);
     const before = seat.lang;
+    const wasChosen = seat.chosen;
     seat.lang = pick;
     seat.chosen = true;
-    this.persist(source, pick);
+    // Picking the language they already have is nothing to write down again.
+    if (before !== pick || !wasChosen) this.persist(source, pick);
     if (before !== pick) this.changed(source); else this.push(source);
     return true;
   }

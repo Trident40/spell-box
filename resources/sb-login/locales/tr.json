@@ -1,5 +1,6 @@
 {
   "login.opening": "Kapılar açılıyor…",
+  "login.openingSlow": "Kapı bekçisi biraz oyalanıyor. Bekle, yerini kaybetmedin.",
   "login.showPassword": "Şifreyi göster",
   "login.hidePassword": "Şifreyi gizle",
   "login.capsLock": "Caps Lock açık",
@@ -11,6 +12,7 @@
   "login.backToPin": "PIN'e dön",
   "login.didNotWork": "Olmadı.",
   "login.retryIn": "{time} sonra yeniden dene",
+  "login.stillChecking": "Hâlâ kontrol ediliyor. Şato bu gece kalabalık.",
   "login.step1": "Adım I / II",
   "login.step2": "Adım II / II",
   "login.field.accountName": "Hesap adı",

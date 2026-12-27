@@ -295,9 +295,21 @@ function answer(r: Answer & { rid?: number }) {
 on('authResult', answer);
 
 /** While a request is out: the card's buttons and boxes are held still. */
+const slowNotes = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
 function busy(panel: HTMLElement, on: boolean) {
   panel.classList.toggle('busy', on);
   panel.setAttribute('aria-busy', String(on));
+  // Still no answer after a few seconds: a line under the card says it's being worked on.
+  clearTimeout(slowNotes.get(panel));
+  panel.querySelector('.slow-note')?.remove();
+  if (on) {
+    slowNotes.set(panel, setTimeout(() => {
+      if (!panel.isConnected || !panel.classList.contains('busy') || released) return;
+      const err = panel.querySelector('.error');
+      const note = el('p', { class: 'slow-note', role: 'status' }, t('login.stillChecking'));
+      if (err) err.before(note); else panel.append(note);
+    }, 4000));
+  }
   panel.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input').forEach((b) => {
     if (on) { if (!b.disabled) { b.disabled = true; b.dataset.held = '1'; } }
     else if (b.dataset.held) { b.disabled = false; delete b.dataset.held; }
@@ -326,7 +338,8 @@ function cooldown(r: Answer, hold: (on: boolean) => void, show: (text: string) =
   hold(true);
   const tick = () => {
     const left = waitUntil - Date.now();
-    if (left <= 0) { clearInterval(waitTimer); waitTimer = undefined; hold(false); show(''); return; }
+    // The countdown goes when it has run out; an ordinary "that was wrong" stays until they type again.
+    if (left <= 0) { clearInterval(waitTimer); waitTimer = undefined; hold(false); if (r.retryAfter) show(''); return; }
     if (r.retryAfter) show(t('login.retryIn', { time: clockText(left) }));
   };
   tick();
@@ -429,8 +442,14 @@ function show(panel: HTMLElement, focus?: () => HTMLElement | null | undefined, 
   focusSoon(focus ?? (() => card.querySelector<HTMLElement>('[data-first], input:not([readonly])')));
 }
 
+let veilTimer: ReturnType<typeof setTimeout> | undefined;
 function veil() {
-  show(el('div', { class: 'panel veil', role: 'status' }, el('div', { class: 'big-spin' }), el('p', {}, t('login.opening'))), () => null);
+  const words = el('p', {}, t('login.opening'));
+  const panel = el('div', { class: 'panel veil', role: 'status' }, el('div', { class: 'big-spin' }), words);
+  show(panel, () => null);
+  // A full server can take a while to look an account up: say so, instead of a spinner that looks stuck.
+  clearTimeout(veilTimer);
+  veilTimer = setTimeout(() => { if (panel.isConnected && !panel.closest('.out') && !released) { words.textContent = t('login.openingSlow'); words.classList.add('slow'); } }, 7000);
 }
 
 function welcome() {
@@ -481,7 +500,7 @@ function signIn(prefill: { username?: string } = {}) {
     flag(form);
     if (r.field === 'username') { mark(name, ''); name.select(); }
     else if (r.field === 'password') { mark(pw.input, ''); pw.input.select(); }
-    cooldown(r, (on) => { go.disabled = on; }, (text) => { if (text) err.textContent = text; });
+    cooldown(r, (on) => { go.disabled = on; }, (text) => { err.textContent = text; });
   });
   show(form, () => (name.value ? pw.input : name), info!.screen === 'welcome' || info!.screen === 'pin' ? home : undefined);
 }
@@ -599,7 +618,7 @@ function pinScreen() {
     err.textContent = r.error;
     if (r.field === 'pin' || r.retryAfter) {
       pad.clear();
-      cooldown(r, (on) => { pad.busy(on); }, (text) => { if (text) err.textContent = text; });
+      cooldown(r, (on) => { pad.busy(on); }, (text) => { err.textContent = text; });
     }
   });
   const panel = el('div', { class: 'panel' },

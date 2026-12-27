@@ -6,6 +6,7 @@ import type {
 import type { SpellBoxFocusApi } from './focus.js';
 import type { ErrorEntry, SpellBoxErrorsApi } from './errors.js';
 import type { LanguageState, Locales, TranslationVars } from './i18n.js';
+import type { Kysely } from 'kysely';
 
 /* =====================================================================================
  * sb-core (server)
@@ -19,10 +20,10 @@ export interface SpellBoxPlayer {
 
   /** Amounts are in Knuts. Use `coins(galleons, sickles, knuts)` to build them. */
   money: {
-    get(account: string): number;
-    add(account: string, amount: number, reason: string): boolean;
-    remove(account: string, amount: number, reason: string): boolean;
-    set(account: string, amount: number, reason: string): boolean;
+    get(account: MoneyAccount): number;
+    add(account: MoneyAccount, amount: number, reason: string): boolean;
+    remove(account: MoneyAccount, amount: number, reason: string): boolean;
+    set(account: MoneyAccount, amount: number, reason: string): boolean;
   };
 
   items: {
@@ -189,6 +190,12 @@ export interface SpellBoxEvents {
   'player:languageChanged': [source: number, language: string];
 }
 
+/**
+ * A money account on a character: the purse they carry and their Gringotts vault, plus any extra
+ * ones the server lists under economy.accounts in sb-core's config/core.json.
+ */
+export type MoneyAccount = 'purse' | 'gringotts' | (string & {});
+
 export type CallbackHandler<I = unknown, O = unknown> = (player: SpellBoxPlayer, input: I) => O | Promise<O>;
 
 export interface CommandOptions {
@@ -215,9 +222,10 @@ export type CommandHandler = (player: SpellBoxPlayer | undefined, args: string[]
  */
 export type CharacterHook = (draft: PlayerData, input: NewCharacterInput, source: number) => string | PlayerData | void | Promise<string | PlayerData | void>;
 
+/** One step of your resource's database schema. `db` is a Kysely instance (inside a transaction on MySQL-safe statements). */
 export interface Migration {
-  up(db: any): Promise<void>;
-  down?(db: any): Promise<void>;
+  up(db: Kysely<any>): Promise<void>;
+  down?(db: Kysely<any>): Promise<void>;
 }
 
 export interface SpellBoxLogger {
@@ -310,7 +318,7 @@ export interface SpellBoxServerApi {
      * Use it for things like bank transfers and owl-post payments. False if it can't (unknown
      * character or account, or not enough money).
      */
-    addOffline(citizenId: string, account: string, amount: number, reason: string): Promise<boolean>;
+    addOffline(citizenId: string, account: MoneyAccount, amount: number, reason: string): Promise<boolean>;
   };
 
   items: {
@@ -416,6 +424,7 @@ export interface SpellBoxServerApi {
    * `execute`, `reserve` and `release` are the raw calls underneath, you shouldn't need them.
    */
   database: {
+    /** Typed `any` so your own row types can be assigned from it. For checked queries: `const db = sb.database.db as Kysely<MyTables>`. */
     readonly db: any;
     readonly dialect: 'mysql' | 'sqlite';
     /** Runs your migrations once each, tracked per owner. Never edit one that has shipped; add a new one. */
@@ -448,10 +457,21 @@ export interface SpellBoxServerApi {
  * ===================================================================================== */
 
 /** What `getSpellBoxClient()` returns: the `client` export of sb-core. */
+/** What sb-core itself pushes to a client, by event name. Your own `player.push(event, payload)` events are untyped. */
+export interface SpellBoxClientEvents {
+  /** The character in play, every time it changes. */
+  data: PlayerData;
+  /** `player.notify(message, kind)`. */
+  notify: { message: string; kind: 'info' | 'success' | 'warning' | 'error' };
+  /** The player is past the login screen (or the server has none). Their character list follows. */
+  signedIn: Record<string, never>;
+}
+
 export interface SpellBoxClientApi {
   getPlayerData(): PlayerData | undefined;
   onPlayerData(handler: (data: PlayerData) => void): Unsubscribe;
-  /** Things the server sent with `push`. */
+  /** Things the server sent with `push`. The core's own events are typed (SpellBoxClientEvents). */
+  on<K extends keyof SpellBoxClientEvents>(event: K, handler: (payload: SpellBoxClientEvents[K]) => void): Unsubscribe;
   on(event: string, handler: (payload: any) => void): Unsubscribe;
   callbacks: { trigger<O = unknown>(name: string, input?: unknown, timeoutMs?: number): Promise<O> };
   /** Answer a server-side `player.ui.*` request. Only sb-ui (or your replacement for it) needs this. */

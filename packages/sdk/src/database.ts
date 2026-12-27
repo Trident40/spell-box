@@ -72,6 +72,15 @@ export function createDatabase(bridge: SqlBridge, log?: { info(m: string): void;
     db,
     dialect: bridge.dialect,
     async migrate(owner, migrations) {
+      if (typeof owner !== 'string' || !/^[a-z0-9_-]{1,40}$/i.test(owner)) {
+        throw new TypeError(`sb.database.migrate(owner, migrations): owner is your resource's short name (letters, numbers, - and _), got ${JSON.stringify(owner)}`);
+      }
+      if (!migrations || typeof migrations !== 'object' || Array.isArray(migrations)) {
+        throw new TypeError(`sb.database.migrate("${owner}", migrations): migrations must be an object like { '0001_first': { up } }`);
+      }
+      for (const [name, m] of Object.entries(migrations)) {
+        if (!m || typeof (m as Migration).up !== 'function') throw new TypeError(`sb.database.migrate("${owner}", migrations): "${name}" has no up(db) function`);
+      }
       const table = `sb_migrations_${owner.replace(/[^a-z0-9_]/gi, '_')}`;
       const migrator = new Migrator({
         db,
@@ -80,11 +89,17 @@ export function createDatabase(bridge: SqlBridge, log?: { info(m: string): void;
         migrationLockTableName: `${table}_lock`,
       });
       const { error, results } = await migrator.migrateToLatest();
+      const why = error instanceof Error ? error.message : error ? String(error) : '';
       for (const r of results ?? []) {
         if (r.status === 'Success') log?.info(`migration ${owner}/${r.migrationName} applied`);
-        if (r.status === 'Error') log?.error(`migration ${owner}/${r.migrationName} failed`);
+        if (r.status === 'Error') log?.error(`migration ${owner}/${r.migrationName} failed: ${why || 'unknown error'}`);
       }
-      if (error) throw error;
+      if (error) {
+        // Says whose tables these are and what to do, like sb-core's own migrations do.
+        const e = error instanceof Error ? error : new Error(String(error));
+        e.message = `database update for ${owner} failed: ${e.message}. Nothing after it was applied; fix the cause and restart the resource.`;
+        throw e;
+      }
     },
   };
 }

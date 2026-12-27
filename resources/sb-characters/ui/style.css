@@ -229,6 +229,15 @@
 .btn-ghost.busy::before { border-color: var(--hairline); border-top-color: var(--gold-hi); }
 .remove.busy { pointer-events: none; opacity: 1; }
 .remove.busy .sb-glyph { animation: spin .8s linear infinite; }
+/* The list of characters is on its way (a busy server): a quiet ring where the cards will be. */
+.select.waiting { min-height: 420px; justify-content: center; }
+.wait-ring {
+  width: 46px; height: 46px; margin: 34px auto 0; border-radius: 50%;
+  border: 2px solid var(--hairline); border-top-color: var(--gold-hi);
+  animation: spin .9s linear infinite, fade-in .4s var(--ease) both;
+}
+.select.waiting .select-actions { margin-top: 30px; animation: rise .4s var(--ease) both; }
+.select.waiting .hint { max-width: 520px; text-align: center; line-height: 1.35; }
 
 /* ---------- character select: deleting asks twice, with a fuse burning down ---------- */
 .card .remove .sb-glyph { width: 14px; height: 14px; }
@@ -279,6 +288,7 @@ body:has(#screen.studio) #motes { visibility: hidden; }
 
 @media (prefers-reduced-motion: reduce) {
   .card.confirm .fuse, .card.confirm .remove, .spawn-row.locked .spawn.active, .btn.busy::before { animation: none; }
+  .wait-ring { animation: none; border-top-color: var(--hairline); border-right-color: var(--gold-hi); }
 }
 
 /* ---------- the Sorting Hat's questions ---------- */
