@@ -36,6 +36,10 @@ export interface HudConfig {
   crests: string;
   /** Seconds of calm before the HUD fades back. 0: never. */
   fadeWhenIdle: number;
+  /** How the house shows on the card: a quiet line, a small crest beside it, or not at all. */
+  house: { style: 'text' | 'crest' | 'off' };
+  /** Our own strip of the four slotted spells (the client turns "auto" into yes or no). */
+  spells: boolean;
 }
 
 interface Vitals {
@@ -64,7 +68,7 @@ const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 /** 1 Galleon = 17 Sickles = 493 Knuts. */
 const split = (k: number) => ({ g: Math.floor(k / 493), s: Math.floor((k % 493) / 29), k: k % 29 });
 const coins = (k: number) => { const c = split(Math.abs(k)); return [c.g && `${c.g.toLocaleString()}G`, c.s && `${c.s}S`, c.k && `${c.k}K`].filter(Boolean).join(' ') || '0K'; };
-const yearName = (y: number) => (y >= 1 && y <= 7 ? t(`ui.hud.year${y}`) : t('ui.hud.yearN', { year: y }));
+const yearName = (y: number) => t('ui.hud.yearN', { year: y });
 const houseName = (h: string) => t(`ui.house.${h}`);
 const mmss = (ms: number) => { const s = Math.max(0, Math.ceil(ms / 1000)); const m = Math.floor(s / 60); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}:${String(s % 60).padStart(2, '0')}`; };
 /** Writes text only when it differs: an unchanged node is never touched. */
@@ -76,12 +80,14 @@ const flourish = (node: Element, frames: Keyframe[], ms: number) => { try { node
 /** A glyph from ui-kit (tracker lines can name any of them; unknown names get the star). */
 const icon = (name: string) => glyph(hasGlyph(name) ? name : 'star', 'ico');
 
+const HOUSES = ['Gryffindor', 'Hufflepuff', 'Ravenclaw', 'Slytherin'];
+
 /* ---------------- config ---------------- */
 
 let config: HudConfig = {
   health: { show: true, numbers: true, lowAt: 25 }, stamina: { show: true }, mounts: true,
   location: true, clock: true, tracker: true, session: true, brand: { show: true, text: '' }, scale: 1, vitals: 'bottom-centre', crests: 'crests/{house}.webp',
-  fadeWhenIdle: 12,
+  fadeWhenIdle: 12, house: { style: 'text' }, spells: false,
 };
 
 const applyScale = () => {
@@ -91,6 +97,7 @@ const applyScale = () => {
   document.documentElement.style.setProperty('--hud-scale', s.toFixed(3));
   measureVitals();
 };
+let configKey = '';
 let resizeQueued = false;
 window.addEventListener('resize', () => {
   if (resizeQueued) return;
@@ -110,13 +117,20 @@ on('hudConfig', (raw: Partial<HudConfig>) => {
     vitals: raw.vitals === 'bottom-left' ? 'bottom-left' : 'bottom-centre',
     crests: typeof raw.crests === 'string' && /^(https?:\/\/|[\w.\-\/{}]+$)/.test(raw.crests) ? raw.crests : '',
     fadeWhenIdle: Math.max(0, Math.min(600, num(raw.fadeWhenIdle, 12))),
+    house: { style: raw.house?.style === 'crest' || raw.house?.style === 'off' ? raw.house.style : 'text' },
+    spells: raw.spells === true,
   };
+  // The same settings again (a reconnect, a page given its state back): nothing to redraw.
+  const key = JSON.stringify(config);
+  if (key === configKey) return;
+  configKey = key;
   vitalsBox.classList.toggle('centre', config.vitals === 'bottom-centre');
   applyScale();
   renderStrip();
   renderBrand();
-  if (lastHud) drawCard(lastHud, false, true);
+  if (lastHud) drawCard(lastHud, false);
   if (lastVitals) drawVitals(lastVitals);
+  drawSpells();
   renderTracks();
   wake();
 });
@@ -162,6 +176,7 @@ on('hud', (raw: Partial<Hud> | null) => {
     clearTimeout(idleTimer);
     lastHud = null; shownPurse = null; lastVitals = null; cardShape = '';
     for (const m of [hp, st, boost, mount]) { m.last = -1; m.text = ''; }
+    loadout = null; drawSpells();
     trackList.clear(); renderTracks(true);
     measureVitals();
     return;
@@ -192,15 +207,23 @@ let crestEl: { key: string; node: Element } | null = null;
 let rolling = 0;
 
 function drawCard(h: Hud, animate: boolean, force = false) {
-  const role = h.stage === 'student'
-    ? (h.house === 'Unaffiliated' ? t('ui.hud.awaitingSorting', { year: yearName(h.year) }) : t('ui.hud.houseYear', { house: houseName(h.house), year: yearName(h.year) }))
-    : (h.job || t('ui.hud.betweenJobs'));
-  const shape = JSON.stringify([h.name, h.house, h.stage, role, h.onDuty, !!h.job, config.session ? h.session : null, config.crests]);
+  // A student's house is one quiet line with their year (or a small crest beside it, or nothing:
+  // config "house.style"). Someone who has left school reads as their job, never their house.
+  const student = h.stage === 'student';
+  const style = config.house.style;
+  const sorted = HOUSES.includes(h.house);
+  const role = !student ? (h.job || t('ui.hud.betweenJobs'))
+    : style === 'off' ? yearName(h.year)
+    : sorted ? t('ui.hud.houseYear', { house: houseName(h.house), year: yearName(h.year) })
+    : t('ui.hud.awaitingSorting', { year: yearName(h.year) });
+  const showCrest = student && style === 'crest' && sorted;
+  const colours = student && style !== 'off' && sorted ? h.house : 'none';
+  const shape = JSON.stringify([h.name, colours, showCrest, role, h.onDuty, !!h.job, config.session ? h.session : null, config.crests]);
   if (force || shape !== cardShape) {
     cardShape = shape;
     cancelAnimationFrame(rolling);
-    hud.dataset.house = h.house;
-    vitalsBox.dataset.house = h.house;
+    hud.dataset.house = colours;
+    vitalsBox.dataset.house = colours;
     const coin = (cls: string, label: string) => {
       const b = el('b', {}, '0');
       return { b, node: el('div', { class: `coin ${cls}`, title: label }, el('i', { class: 'sb-coin' }), b, el('small', {}, label)) };
@@ -218,7 +241,7 @@ function drawCard(h: Hud, animate: boolean, force = false) {
     vaultEl = h.stage === 'graduate' ? el('b', {}, '') : null;
     card.replaceChildren(
       el('div', { class: 'plate' },
-        el('div', { class: 'crestwrap' }, houseCrest(h.house)),
+        ...(showCrest ? [el('div', { class: 'crestwrap' }, houseCrest(h.house))] : []),
         el('div', { class: 'id' },
           el('div', { class: 'name' }, el('span', {}, h.name), ...(config.session && h.session !== null ? [el('span', { class: 'sess', title: t('ui.hud.session') }, el('i', {}, 'No.'), String(h.session))] : [])),
           el('div', { class: 'role' }, role),
@@ -275,7 +298,6 @@ function rollPurse(from: number, to: number) {
 }
 
 /** The house crest: the picture from config.crests (Spell-Box's own by default), or the drawn shield when there's none or it doesn't load. */
-const HOUSES = ['Gryffindor', 'Hufflepuff', 'Ravenclaw', 'Slytherin'];
 const failedCrests = new Set<string>();
 function houseCrest(house: string): Element {
   if (!config.crests || !HOUSES.includes(house)) return crest(house);
@@ -472,7 +494,93 @@ const st = meter('st', 'breath');
 const boost = meter('boost', 'broom', t('ui.hud.broom'));
 const mount = meter('mount', 'wing', t('ui.hud.mount'));
 const brand = el('div', { class: 'brand' });
-vitalsBox.append(mount.row, boost.row, hp.row, st.row, brand);
+
+/* ---- the four slotted spells, in a quiet row over the health bar ---- */
+
+interface Loadout { set: number; slots: (string | null)[] }
+/** "/Game/.../WingardiumLeviosa.WingardiumLeviosa" or "Spell_Lumos" -> "Wingardium Leviosa", "Lumos". Incantations aren't translated. */
+const spellName = (raw: string) => (raw.split(/[\/.]/).pop() ?? raw).replace(/^Spell_?/i, '').replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim().slice(0, 28) || raw.slice(0, 28);
+const ROMAN = ['I', 'II', 'III', 'IV'];
+const spellSet = el('div', { class: 'sset' });
+const spellSlots = [0, 1, 2, 3].map((i) => {
+  const name = el('span', { class: 'sname' });
+  const fill = el('i');
+  const node = el('div', { class: 'slot empty' }, el('b', { class: 'skey' }, el('span', {}, String(i + 1))), name, el('span', { class: 'scool' }, fill));
+  return { node, name, fill, spell: null as string | null, run: null as Animation | null, done: 0 as unknown as ReturnType<typeof setTimeout> };
+});
+const spellsRow = el('div', { class: 'spells' }, spellSet, ...spellSlots.map((s) => s.node));
+spellsRow.hidden = true;
+let loadout: Loadout | null = null;
+/** Cooldowns still running, by the game's name for the spell: when each ends and how long it is in all. */
+const cooling = new Map<string, { endsAt: number; total: number; paused: boolean; left: number }>();
+
+function drawSpells() {
+  const show = config.spells && !!loadout && loadout.slots.some(Boolean);
+  setHidden(spellsRow, !show);
+  if (!show || !loadout) return;
+  const set = ROMAN[loadout.set] ?? String(loadout.set + 1);
+  setText(spellSet, set);
+  spellSet.title = t('ui.hud.spellSet', { n: loadout.set + 1 });
+  spellSlots.forEach((s, i) => {
+    const spell = loadout!.slots[i] ?? null;
+    if (s.spell !== spell) {
+      s.spell = spell;
+      setText(s.name, spell ? spellName(spell) : '');
+      s.node.classList.toggle('empty', !spell);
+    }
+    drawCooldown(s);
+  });
+}
+
+/** A slot's cooldown: the name dims and a hairline under it fills back up, on the compositor. */
+function drawCooldown(s: (typeof spellSlots)[number]) {
+  const c = s.spell ? cooling.get(s.spell) : undefined;
+  const now = Date.now();
+  s.run?.cancel(); s.run = null;
+  clearTimeout(s.done);
+  const left = c ? (c.paused ? c.left : c.endsAt - now) : 0;
+  if (!c || left <= 0) {
+    if (c && s.spell) cooling.delete(s.spell);
+    if (s.node.classList.contains('cooling')) {
+      s.node.classList.remove('cooling');
+      // Ready again: a small glint, so it's noticed without looking.
+      if (c) flourish(s.node, [{ filter: 'brightness(1)' }, { filter: 'brightness(1.9)', offset: 0.3 }, { filter: 'brightness(1)' }], 600);
+    }
+    return;
+  }
+  s.node.classList.add('cooling');
+  const from = clamp01(1 - left / c.total);
+  s.fill.style.transform = `scaleX(${from.toFixed(4)})`;
+  if (c.paused) return;
+  try { s.run = s.fill.animate([{ transform: `scaleX(${from.toFixed(4)})` }, { transform: 'scaleX(1)' }], { duration: left, easing: 'linear', fill: 'forwards' }); } catch { /* old engine: the bar waits where it is */ }
+  s.done = setTimeout(() => drawCooldown(s), left + 30);
+}
+
+const keepCooldown = (spell: string, c: { remaining?: number; total?: number; paused?: boolean } | null) => {
+  const left = num(c?.remaining) * 1000;
+  const total = num(c?.total) * 1000;
+  if (!c || left <= 0 || total <= 0) {
+    // Over. A slot showing it gets a marker to clear (and glint); a spell that isn't slotted is just forgotten.
+    if (spellSlots.some((s) => s.spell === spell) && cooling.has(spell)) cooling.set(spell, { endsAt: 0, total: 1, paused: false, left: 0 });
+    else cooling.delete(spell);
+  }
+  else cooling.set(spell, { endsAt: Date.now() + left, total: Math.max(total, left), paused: c.paused === true, left });
+};
+on('spells', (raw: { set?: number; slots?: unknown[]; cooldowns?: Record<string, { remaining?: number; total?: number; paused?: boolean }> } | null) => {
+  if (!raw || !Array.isArray(raw.slots)) return;
+  loadout = { set: Math.max(0, Math.min(3, Math.floor(num(raw.set)))), slots: [0, 1, 2, 3].map((i) => (typeof raw.slots![i] === 'string' && raw.slots![i] ? (raw.slots![i] as string) : null)) };
+  cooling.clear();
+  for (const [spell, c] of Object.entries(raw.cooldowns ?? {})) keepCooldown(spell, c);
+  drawSpells();
+  wake();
+});
+on('spellCooldown', (raw: { spell?: string; cooldown?: { remaining?: number; total?: number; paused?: boolean } | null } | null) => {
+  if (!raw || typeof raw.spell !== 'string') return;
+  keepCooldown(raw.spell, raw.cooldown ?? null);
+  for (const s of spellSlots) if (s.spell === raw.spell) drawCooldown(s);
+});
+
+vitalsBox.append(mount.row, boost.row, spellsRow, hp.row, st.row, brand);
 
 /** Moves a bar to `f` (0..1). Losses leave a pale trail that drains after a beat; gains glow. */
 function setBar(m: ReturnType<typeof meter>, f: number) {
@@ -616,4 +724,5 @@ onLanguage(() => {
   for (const r of rows.values()) r.when.textContent = '';
   renderTracks();
   if (lastVitals) { st.value.textContent = ''; drawVitals(lastVitals); }
+  drawSpells();
 });

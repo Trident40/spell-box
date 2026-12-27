@@ -195,3 +195,140 @@ test('HUD config: fadeWhenIdle has a default and a range', () => {
   assert.equal(hudSchema.safeParse({ fadeWhenIdle: 0 }).success, true, '0 turns it off');
   assert.equal(hudSchema.safeParse({ fadeWhenIdle: -1 }).success, false);
 });
+
+/* ---- the game's own HUD, the spell strip, and the house line ---- */
+
+/** A client whose game has HUD groups, spell slots and HUD options to play with. */
+async function gameHudClient(groups: string[], config: Record<string, unknown> = {}) {
+  const game = new FakeGame();
+  const hud = { hidden: [] as string[], calls: [] as string[] };
+  const spell = { current: 0, slots: ['Lumos', 'Accio', null, null] as (string | null)[], cooldowns: [] as { spell: string; remaining: number; total: number; paused: boolean }[], reads: 0 };
+  const options: Record<string, unknown> = { spell: true, meters: true, map: true };
+  Object.assign(game.extra, {
+    LocalPlayer: { stateInfo: { getHealth: () => 100, getMaxHealth: () => 100, isNearDeathKneeling: () => false }, isSprinting: () => false, setSprintEnabled: () => {} },
+    Hud: {
+      groups: () => groups,
+      hideGroup: (g: string) => { hud.calls.push(`hide ${g}`); if (!groups.includes(g)) return false; hud.hidden.push(g); return true; },
+      showGroup: (g: string) => { hud.calls.push(`show ${g}`); const i = hud.hidden.indexOf(g); if (i >= 0) hud.hidden.splice(i, 1); return true; },
+    },
+    Spells: {
+      loadout: () => { spell.reads++; return { index: spell.current, current: spell.current, source: 'quick-actions', slots: spell.slots }; },
+      cooldowns: () => spell.cooldowns,
+    },
+    Settings: { getHud: () => ({ ...options }), setHud: (patch: Record<string, unknown>) => { Object.assign(options, patch); return Object.keys(patch).length; } },
+  });
+  await game.start('sb-core');
+  await game.start('sb-ui');
+  const parsed = hudSchema.safeParse(config);
+  assert.ok(parsed.success);
+  game.push('sb-ui:hud', { config: parsed.data, session: 1 });
+  game.push('data', { citizenId: 'C1', charinfo: { firstName: 'Ada', lastName: 'Pennyfeather' }, stage: 'student', school: { house: 'Ravenclaw', year: 3 }, money: { purse: 0, gringotts: 0 }, job: { label: 'Student', gradeLabel: 'Student', onDuty: false } });
+  await game.advance(300);
+  const got = (event: string) => game.view('sb-ui').received.filter((r) => r.event === event).map((r) => r.payload);
+  return { game, hud, spell, options, got, fire: (name: string, ...args: unknown[]) => (game as any).fire(name, null, ...args) };
+}
+
+const GROUPS = ['Minimap', 'PlayerHealth', 'SpellLoadout', 'EnemyHealth', 'SpellLearning', 'ToolWheel', 'Mission'];
+
+test('HUD config: hiding the game\'s health and spells is the default, and an old hud.json gets it', () => {
+  const on = { health: true, spells: true, groups: [], useGameSettings: false };
+  assert.deepEqual(DEFAULTS.hideGameHud, on);
+  const parse = (raw: unknown) => { const r = hudSchema.safeParse(raw); assert.ok(r.success); return r.data; };
+  assert.deepEqual(parse({}).hideGameHud, on, 'a file that never had the key');
+  assert.deepEqual(parse({ hideGameHud: [] }).hideGameHud, on, 'the empty list every hud.json was written with');
+  assert.deepEqual(parse({ hideGameHud: ['Mission'] }).hideGameHud, { health: false, spells: false, groups: ['Mission'], useGameSettings: false }, 'an owner\'s own list stays exactly that');
+  assert.deepEqual(parse({ hideGameHud: { spells: false } }).hideGameHud, { ...on, spells: false }, 'health and spells are separate switches');
+  assert.equal(hudSchema.safeParse({ hideGameHud: { health: 'yes' } }).success, false);
+  assert.equal(hudSchema.safeParse({ hideGameHud: 'all' }).success, false);
+  assert.equal(parse({}).house.style, 'text', 'the house is a quiet line by default');
+  assert.equal(parse({ house: { style: 'crest' } }).house.style, 'crest');
+  assert.equal(hudSchema.safeParse({ house: { style: 'huge' } }).success, false);
+  assert.equal(parse({}).spells, 'auto');
+  assert.equal(hudSchema.safeParse({ spells: 'sometimes' }).success, false);
+});
+
+test('HUD: the game\'s own health bar and spell diamond are hidden by default, and nothing else', async () => {
+  const { hud, game } = await gameHudClient(GROUPS);
+  assert.deepEqual([...hud.hidden].sort(), ['PlayerHealth', 'SpellLoadout'], 'not the enemy\'s bar, the spell lesson or the tool wheel');
+  assert.equal(hud.calls.filter((c) => c.startsWith('hide')).length, 2, 'each group is held once');
+  assert.ok(game.logs.some((l) => l.includes('PlayerHealth') && l.includes('ToolWheel')), 'the console says what the game calls its HUD groups');
+  // The settings arriving again (another character loads) takes no second hold.
+  game.push('sb-ui:hud', { config: DEFAULTS, session: 1 });
+  await game.advance(100);
+  assert.equal(hud.calls.filter((c) => c.startsWith('hide')).length, 2);
+});
+
+test('HUD: health and spells can be hidden separately, and a group can be named outright', async () => {
+  const { hud, game, got } = await gameHudClient(GROUPS, { hideGameHud: { spells: false, groups: ['Mission'] } });
+  assert.deepEqual([...hud.hidden].sort(), ['Mission', 'PlayerHealth']);
+  assert.equal(got('hudConfig').at(-1).spells, false, 'the game still draws its spells, so ours stays away');
+  assert.equal(got('spells').length, 0);
+  const parsed = hudSchema.safeParse({ hideGameHud: { health: false, spells: true } });
+  assert.ok(parsed.success);
+  game.push('sb-ui:hud', { config: parsed.data, session: 1 });
+  await game.advance(3500);
+  assert.deepEqual(hud.hidden, ['SpellLoadout'], 'the ones no longer wanted are given back');
+  assert.equal(got('hudConfig').at(-1).spells, true);
+  assert.equal(got('spells').length, 1);
+});
+
+test('HUD: the slotted spells and their cooldowns reach the page only when they change', async () => {
+  const { game, spell, got, fire } = await gameHudClient(GROUPS);
+  assert.equal(got('hudConfig').at(-1).spells, true, 'our strip stands in for the hidden diamond');
+  assert.deepEqual(got('spells').at(-1), { set: 0, slots: ['Lumos', 'Accio', null, null], cooldowns: {} });
+  await game.advance(10_000);
+  assert.equal(got('spells').length, 1, 'nothing changed, nothing sent');
+  assert.ok(spell.reads <= 6, `the slots are only checked every few seconds (${spell.reads})`);
+
+  spell.slots = ['Lumos', 'Accio', 'Stupefy', null];
+  spell.cooldowns = [{ spell: 'Accio', remaining: 4, total: 8, paused: false }];
+  fire('spellAssignment', { source: 'native-menu' });
+  fire('spellAssignment', { source: 'native-menu' });
+  await game.advance(100);
+  assert.equal(got('spells').length, 2, 'two writes, one message');
+  assert.deepEqual(got('spells').at(-1), { set: 0, slots: ['Lumos', 'Accio', 'Stupefy', null], cooldowns: { Accio: { remaining: 4, total: 8, paused: false } } });
+
+  spell.current = 1; spell.slots = ['Protego', null, null, null];
+  fire('spellLoadoutChanged', 1, 0);
+  await game.advance(100);
+  assert.equal(got('spells').at(-1).set, 1);
+
+  fire('spellCooldownChanged', 'Protego', { spell: 'Protego', remaining: 2.5, total: 5, paused: false });
+  fire('spellCooldownChanged', 'Protego', null);
+  await game.advance(10);
+  assert.deepEqual(got('spellCooldown'), [{ spell: 'Protego', cooldown: { remaining: 2.5, total: 5, paused: false } }, { spell: 'Protego', cooldown: null }]);
+
+  // Back at character select nothing more is read; the next character gets a fresh strip.
+  game.push('characters', {});
+  await game.advance(100);
+  const before = spell.reads;
+  fire('spellAssignment', { source: 'native-menu' });
+  await game.advance(5000);
+  assert.equal(spell.reads, before);
+});
+
+test('HUD: a game with no spell group keeps its own spell display, unless the owner allows the HUD options', async () => {
+  const bare = ['Minimap', 'Mission'];
+  const plain = await gameHudClient(bare);
+  assert.deepEqual(plain.hud.hidden, []);
+  assert.equal(plain.got('hudConfig').at(-1).spells, false, 'never two spell displays, never none');
+  assert.deepEqual(plain.options, { spell: true, meters: true, map: true }, 'the player\'s own options are left alone');
+  assert.ok(plain.game.logs.some((l) => l.includes('hideGameHud.groups')), 'and the console says what to do about it');
+
+  const allowed = await gameHudClient(bare, { hideGameHud: { useGameSettings: true } });
+  assert.deepEqual(allowed.options, { spell: false, meters: false, map: true });
+  assert.equal(allowed.got('hudConfig').at(-1).spells, true);
+  allowed.game.push('characters', {});
+  await allowed.game.advance(100);
+  assert.deepEqual(allowed.options, { spell: true, meters: true, map: true }, 'put back as they were when the character leaves');
+});
+
+test('HUD: "spells": true or false overrides the automatic choice', async () => {
+  const always = await gameHudClient(GROUPS, { spells: true, hideGameHud: { spells: false } });
+  assert.equal(always.got('hudConfig').at(-1).spells, true);
+  assert.equal(always.got('spells').length, 1);
+  const never = await gameHudClient(GROUPS, { spells: false });
+  assert.equal(never.got('hudConfig').at(-1).spells, false);
+  assert.equal(never.got('spells').length, 0);
+  assert.deepEqual([...never.hud.hidden].sort(), ['PlayerHealth', 'SpellLoadout']);
+});

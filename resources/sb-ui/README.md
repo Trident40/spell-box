@@ -7,11 +7,12 @@ The UI you see while playing: the HUD, the notifications, the side menu, the tex
 **Top right**
 
 - Where you are (Hogwarts Castle and the floor, Hogsmeade, the Highlands) and the castle clock, when sb-school runs the game's time.
-- Your name card: the house crest (Spell-Box's own crest art, made for the project), name, session number, house and year (or your job and whether you're on duty), and your purse in Galleons, Sickles and Knuts. Money coming in or going out glints and floats off the purse. Grown-ups get their Gringotts vault underneath.
+- Your name card: name, session number, one quiet line for house and year ("Ravenclaw · Year 3"; grown-ups read as their job and whether they're on duty), and your purse in Galleons, Sickles and Knuts. `"house": { "style": "crest" }` puts a small house crest beside the line (Spell-Box's own crest art, made for the project), `"off"` shows the year alone. Money coming in or going out glints and floats off the purse. Grown-ups get their Gringotts vault underneath.
 - The tracker: lines other resources keep on screen with a countdown. sb-school puts the lesson that's on there (then lunch, free time, curfew).
 
 **Bottom middle** (clear of the game's minimap; `"vitals": "bottom-left"` puts it back in the corner)
 
+- Your four slotted spells in a small row over the health bar, with the spell set (I to IV) beside it. A spell on cooldown dims and a hairline fills back up under it. It stands in for the game's own spell diamond, which is hidden by default (see `hideGameHud`).
 - Health, straight from the game, with a pale trail when you take a hit, a glow when you heal, and a heartbeat plus red screen edges when it's low.
 - Breath (stamina). Sprinting, jumping and dodging spend it, and it comes back once you stop. Run it dry and you're winded: no sprinting until you've got about a third back. It tucks itself away when full.
 - Broom boost while you're on a broom, and your mount's health while you're riding one.
@@ -44,7 +45,9 @@ The game is read ten times a second only while something is moving (sprinting, c
   "scale": 1,
   "vitals": "bottom-centre",
   "crests": "crests/{house}.webp",
-  "hideGameHud": [],
+  "house": { "style": "text" },
+  "spells": "auto",
+  "hideGameHud": { "health": true, "spells": true, "groups": [], "useGameSettings": false },
   "fadeWhenIdle": 12
 }
 ```
@@ -58,8 +61,27 @@ The game is read ten times a second only while something is moving (sprinting, c
 | `scale` | Bigger or smaller than the default, 0.6 to 1.6. The HUD already scales with screen height (and with width on narrow screens). |
 | `vitals` | `"bottom-centre"` (default) or `"bottom-left"`. The game's minimap sits bottom left. |
 | `crests` | Where the house crest pictures come from. The default is the crests that ship in `dist/ui/crests/` (the same art character select uses). Swap in your own files there, or point it at an address; `{house}` becomes Gryffindor, Hufflepuff, Ravenclaw or Slytherin (`{house_lower}` for lowercase). If a picture doesn't load (or it's `""`), a drawn shield shows instead. |
-| `hideGameHud` | The game's own HUD groups to hide while playing. The names are written to the client console when a character loads. |
+| `house.style` | `"text"` (default): house and year as one line under the name. `"crest"`: a small crest beside that line. `"off"`: the year only. Adults never show a house. |
+| `spells` | Our row of the four slotted spells. `"auto"` (default) shows it whenever the game's own spell display is hidden, so there's always exactly one. `true` and `false` force it. |
+| `hideGameHud.health` | Hide the game's own health bar (ours replaces it). On by default. |
+| `hideGameHud.spells` | Hide the game's own spell diamond (our row replaces it). On by default. |
+| `hideGameHud.groups` | More of the game's HUD groups to hide, by exact name. The client console lists the names when a character loads. |
+| `hideGameHud.useGameSettings` | Only matters if the game has no HUD group for health or spells: switch them off through the player's own HUD options instead, and put those back when they leave. Off by default. |
 | `fadeWhenIdle` | Seconds of calm before the meters and the card fade back (0 to 600). `0` keeps them at full strength. |
+
+### Hiding the game's own HUD
+
+The game draws its HUD in named groups, and which groups exist is up to the game. sb-ui asks for the list (`Hud.groups()`), hides the ones that are named like the health bar and the spell diamond, and leaves anything named like an enemy's bar, the spell lesson, the tool wheel or the minimap alone. It holds them with `Hud.hideGroup`, which doesn't touch the player's own HUD options and is dropped by the game when they disconnect.
+
+When a character loads, the client console says what it found:
+
+```
+[sb-ui] the game's HUD groups: Minimap, PlayerHealth, SpellLoadout, ... Hidden: PlayerHealth, SpellLoadout.
+```
+
+If nothing looked like the health bar or the spells, that line says so: pick the right names from the list and put them in `hideGameHud.groups`.
+
+An older `hud.json` has `"hideGameHud": []`. That empty list was the old default, so it now means the new one (health and spells hidden). A list with names in it was your own choice and still hides exactly those groups and nothing else. To keep the game's HUD as it is, set `"hideGameHud": { "health": false, "spells": false }`.
 
 ## Putting things on the tracker
 

@@ -56,9 +56,9 @@ body.covered #hud, body.covered #vitals, body.covered #vignette, body.covered #w
 
 /* who you are */
 #hud .idcard {
-  position: relative; overflow: hidden; padding: 16px 18px 14px 20px; border-radius: 4px;
+  position: relative; overflow: hidden; padding: 13px 18px 13px 20px; border-radius: 4px;
   background:
-    radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--house) 30%, transparent), transparent 60%),
+    radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--house) 18%, transparent), transparent 60%),
     linear-gradient(180deg, rgba(20,22,44,.9), rgba(8,9,20,.95));
   border: 1px solid rgba(212,175,55,.32);
   box-shadow: 0 18px 44px rgba(0,0,0,.5), 0 0 0 1px rgba(0,0,0,.4), var(--sheen);
@@ -68,33 +68,33 @@ body.covered #hud, body.covered #vitals, body.covered #vignette, body.covered #w
 #hud .idcard::before { /* house ribbon down the left edge */
   content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px;
   background: linear-gradient(180deg, var(--house-2), var(--house) 35%, var(--house) 65%, var(--house-2));
-  box-shadow: 0 0 14px color-mix(in srgb, var(--house) 70%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--house) 55%, transparent);
 }
+/* No house to show (an adult, the unsorted, or house.style "off"): a plain gold edge, no glow. */
+#hud[data-house="none"] .idcard::before { width: 2px; background: linear-gradient(180deg, transparent, var(--gold) 30%, var(--gold) 70%, transparent); box-shadow: none; opacity: .7; }
 #hud .idcard::after { /* gold filigree corners */
   content: ''; position: absolute; inset: 5px; pointer-events: none; opacity: .7;
   --c: linear-gradient(var(--gold), var(--gold));
   background: var(--c) top right / 14px 1px, var(--c) top right / 1px 14px, var(--c) bottom right / 14px 1px, var(--c) bottom right / 1px 14px;
   background-repeat: no-repeat;
 }
-#hud .plate { display: flex; align-items: center; gap: 14px; }
-#hud .crestwrap { position: relative; flex: none; width: 70px; height: 74px; display: grid; place-items: center; }
-#hud .crestwrap::before { content: ''; position: absolute; inset: -10px; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--house) 50%, transparent), transparent 68%); animation: breathe 5s ease-in-out infinite; will-change: transform, opacity; }
-body.idle #hud .crestwrap::before, body.paused #hud .crestwrap::before, body.covered #hud .crestwrap::before { animation-play-state: paused; }
-#hud .crestwrap svg { position: relative; width: 46px; filter: drop-shadow(0 4px 8px rgba(0,0,0,.6)); }
-#hud .crestwrap .crestimg { position: relative; width: 86px; height: 86px; margin: -6px -8px; object-fit: contain; filter: drop-shadow(0 4px 10px rgba(0,0,0,.65)); }
-@keyframes breathe { 50% { opacity: .55; transform: scale(.92); } }
+#hud .plate { display: flex; align-items: center; gap: 12px; }
+/* The crest (config "house.style": "crest") is a small mark beside the name, not the centrepiece. */
+#hud .crestwrap { position: relative; flex: none; width: 40px; height: 42px; display: grid; place-items: center; }
+#hud .crestwrap svg { position: relative; width: 30px; filter: drop-shadow(0 3px 6px rgba(0,0,0,.6)); }
+#hud .crestwrap .crestimg { position: relative; width: 50px; height: 50px; margin: -4px -5px; object-fit: contain; filter: drop-shadow(0 3px 6px rgba(0,0,0,.65)); }
 #hud .id { min-width: 0; flex: 1; }
 #hud .name { display: flex; align-items: baseline; gap: 8px; font-family: var(--display); font-size: 17px; font-weight: 600; letter-spacing: .06em; color: #fff6dc; text-shadow: 0 2px 10px rgba(0,0,0,.6); }
 #hud .name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #hud .sess { flex: none; font-size: 12px; font-weight: 400; letter-spacing: .06em; color: var(--gold); padding: 0 1px 1px; border-bottom: 1px solid rgba(212,175,55,.45); }
 #hud .sess i { font-family: var(--body); font-style: italic; font-size: 13px; letter-spacing: 0; margin-right: 2px; color: var(--text-dim); }
-#hud .role { margin-top: 1px; color: var(--text-dim); font-style: italic; font-size: 16.5px; line-height: 1.2; }
+#hud .role { margin-top: 1px; color: var(--text-dim); font-style: italic; font-size: 15.5px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #hud .tags { display: flex; gap: 6px; margin-top: 6px; }
 #hud .tag { gap: 5px; }
 @keyframes pulse { 50% { opacity: .35; } }
 
 /* the purse */
-#hud .purse { position: relative; display: flex; gap: 6px; margin-top: 13px; padding-top: 12px; border-top: 1px solid rgba(212,175,55,.16); }
+#hud .purse { position: relative; display: flex; gap: 6px; margin-top: 11px; padding-top: 11px; border-top: 1px solid rgba(212,175,55,.16); }
 #hud .coin { flex: 1; display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 8px; align-items: center; padding: 6px 8px; border-radius: 3px; background: rgba(0,0,0,.22); border: 1px solid rgba(255,255,255,.04); }
 #hud .coin i { grid-row: span 2; width: 21px; height: 21px; background: radial-gradient(circle at 35% 30%, #fff6c8, #e9c25a 45%, #a87a22 80%, #6e4d10); box-shadow: 0 0 10px rgba(212,175,55,.55), inset 0 -1px 2px rgba(0,0,0,.4); position: relative; }
 #hud .coin.sickle i { background: radial-gradient(circle at 35% 30%, #ffffff, #d2d8de 45%, #8b929a 80%, #555b62); box-shadow: 0 0 8px rgba(200,210,220,.4), inset 0 -1px 2px rgba(0,0,0,.4); }
@@ -138,7 +138,7 @@ body.idle #hud .crestwrap::before, body.paused #hud .crestwrap::before, body.cov
 
 #vitals {
   position: fixed; left: 30px; bottom: 30px; z-index: 3; width: 360px; zoom: var(--hud-scale);
-  display: grid; gap: 9px; animation: vitals-in .7s .1s var(--ease) backwards;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; animation: vitals-in .7s .1s var(--ease) backwards;
 }
 /* A soft shade behind the meters, so they read over snow and sunlit stone as well as at night. */
 #vitals::before { content: ''; position: absolute; inset: -26px -60px -18px; z-index: -1; pointer-events: none;
@@ -208,6 +208,32 @@ body.idle #hud .crestwrap::before, body.paused #hud .crestwrap::before, body.cov
 .vital.boost .fill { background: linear-gradient(90deg, #2a6ea8, #6fc3ff 70%, #e2f5ff); box-shadow: 0 0 12px rgba(110,190,255,.55); }
 .vital.mount .fill { background: linear-gradient(90deg, #8a5a20, #e0a854 70%, #ffe2a8); box-shadow: 0 0 10px rgba(224,168,84,.45); }
 
+/* The four slotted spells, over the health bar (the game's own spell diamond is hidden). Each slot is
+   as wide as its spell's name, and the row is centred on the meters: it only changes shape when a
+   spell is swapped, never while playing. */
+#vitals .spells { position: relative; display: flex; gap: 5px; width: max-content; margin: 0 0 3px 50%; transform: translateX(-50%); transition: opacity .6s var(--ease); }
+/* Meters in the bottom-left corner: no room to spread out, so two rows of two. */
+#vitals:not(.centre) .spells { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: auto; margin-left: 0; transform: none; }
+body.downed #vitals .spells { opacity: 0; }
+.spells .sset { position: absolute; right: 100%; top: 50%; transform: translateY(-50%); margin-right: 9px; font-family: var(--display); font-size: 11px; letter-spacing: .08em; color: var(--gold-hi); text-shadow: 0 1px 4px rgba(0,0,0,.9); opacity: .85; white-space: nowrap; }
+#vitals:not(.centre) .spells .sset { display: none; }
+#vitals:not(.centre) .spells .slot { min-width: 0; max-width: none; }
+.spells .slot {
+  position: relative; display: flex; align-items: center; gap: 9px; min-width: 92px; max-width: 200px; height: 26px; padding: 0 11px 0 9px; border-radius: 2px;
+  background: linear-gradient(180deg, rgba(20,22,44,.8), rgba(8,9,20,.88)); border: 1px solid rgba(212,175,55,.3);
+  box-shadow: 0 4px 12px rgba(0,0,0,.4);
+}
+.spells .skey { flex: none; width: 12px; height: 12px; display: grid; place-items: center; transform: rotate(45deg); border: 1px solid rgba(244,220,138,.7); background: rgba(212,175,55,.12); }
+.spells .skey span { transform: rotate(-45deg); font-family: var(--display); font-weight: 600; font-size: 9px; line-height: 1; color: var(--gold-hi); font-variant-numeric: lining-nums; }
+.spells .sname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--display); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--text); transition: opacity .25s var(--ease); }
+.spells .scool { position: absolute; left: 1px; right: 1px; bottom: 1px; height: 2px; overflow: hidden; opacity: 0; transition: opacity .25s var(--ease); }
+.spells .scool i { display: block; height: 100%; transform-origin: left; transform: scaleX(0); background: linear-gradient(90deg, var(--gold-lo), var(--gold-hi)); }
+.spells .slot.cooling .sname { opacity: .4; }
+.spells .slot.cooling .skey { opacity: .5; }
+.spells .slot.cooling .scool { opacity: 1; }
+.spells .slot.empty { background: rgba(8,9,20,.35); border-color: rgba(212,175,55,.14); box-shadow: none; }
+.spells .slot.empty .skey { opacity: .4; }
+
 /* the Spell-Box mark (or the server's name) under the meters */
 #vitals .brand { display: flex; align-items: center; gap: 8px; margin: 4px 0 0 4px; font-family: var(--display); font-size: 10px; letter-spacing: .32em; text-transform: uppercase; color: rgba(244,220,138,.55); text-shadow: 0 1px 4px rgba(0,0,0,.9); }
 #vitals .brand .mark { width: 15px; height: 15px; color: var(--gold); opacity: .85; }
@@ -243,7 +269,11 @@ body.downed #vignette { opacity: 1; animation: none; background: radial-gradient
 .toast .tcount { position: relative; flex: none; margin-left: auto; padding: 1px 8px; border-radius: 10px; font-family: var(--display); font-size: 12px; letter-spacing: .06em; color: #1a1206; background: linear-gradient(180deg, var(--gold-hi), var(--gold)); box-shadow: 0 0 10px rgba(212,175,55,.45); }
 
 /* Sits above the meters, and moves up with them when they grow (riding). Fills by transform. */
-#progress { bottom: max(13%, calc(var(--vitals-clear, 0px) + 34px)); transition: bottom .35s var(--ease), opacity .25s var(--ease), visibility .25s; }
+/* A menu is open on the right: toasts centre themselves in the room that's left instead of running under it. */
+#toasts { transition: opacity .25s var(--ease), visibility .25s, left .35s var(--ease); }
+body.asking-menu #toasts { left: max(300px, calc(50% - 207px)); }
+
+#progress { animation-name: progress-in; bottom: max(13%, calc(var(--vitals-clear, 0px) + 34px)); transition: bottom .35s var(--ease), opacity .25s var(--ease), visibility .25s; }
 #progress .bar { overflow: visible; }
 #progress .fill { position: absolute; inset: 0; width: auto; transform-origin: left; transform: scaleX(0); }
 #progress .rail { position: absolute; inset: 0; pointer-events: none; transform: translateX(-100%); }
@@ -253,4 +283,6 @@ body.downed #vignette { opacity: 1; animation: none; background: radial-gradient
 #progress.cancelled .fill { background: linear-gradient(90deg, #7a2a22, #e0675a); box-shadow: 0 0 14px rgba(224,103,90,.6); }
 #progress.cancelled .spark { opacity: 0; }
 #progress.cancelled { animation: progress-out .42s .12s var(--ease) forwards; }
+/* The theme's own entrance ends on "transform: none", which drops the centring while it plays. */
+@keyframes progress-in { from { opacity: 0; transform: translate(-50%, 18px); } to { opacity: 1; transform: translateX(-50%); } }
 @keyframes progress-out { to { opacity: 0; transform: translate(-50%, 6px); } }

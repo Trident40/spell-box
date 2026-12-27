@@ -10,14 +10,6 @@
   "ui.house.Ravenclaw": "Ravenclaw",
   "ui.house.Slytherin": "Slytherin",
   "ui.house.Unaffiliated": "Unsorted",
-
-  "ui.hud.year1": "First Year",
-  "ui.hud.year2": "Second Year",
-  "ui.hud.year3": "Third Year",
-  "ui.hud.year4": "Fourth Year",
-  "ui.hud.year5": "Fifth Year",
-  "ui.hud.year6": "Sixth Year",
-  "ui.hud.year7": "Seventh Year",
   "ui.hud.yearN": "Year {year}",
   "ui.hud.houseYear": "{house} · {year}",
   "ui.hud.awaitingSorting": "{year} · awaiting the Sorting",
@@ -35,6 +27,7 @@
   "ui.hud.broom": "Broom",
   "ui.hud.mount": "Mount",
   "ui.hud.winded": "Winded",
+  "ui.hud.spellSet": "Spell set {n}",
   "ui.hud.wounded": "Gravely wounded",
   "ui.hud.woundedSub": "Stay down. Help may yet come.",
 
