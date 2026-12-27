@@ -4,6 +4,7 @@ import { formatCoins, type SpellBoxServerApi, type SpellBoxPlayer as Player, typ
 import { locales } from '../locales/index.js';
 import { settings, type Spot } from './config.js';
 import { createStore } from './store.js';
+import { createDelivery, type DeliveryAdapter } from './delivery.js';
 
 type Stack = NonNullable<OwlLetter['items']>[number];
 type Picked = { slot: number; count: number; name: string };
@@ -14,6 +15,7 @@ type Options = {
   where(source: number): Spot | null;
   inventory(): boolean;
   eye?: () => SpellBoxThirdEyeApi | undefined;
+  delivery?: DeliveryAdapter;
   store?: Awaited<ReturnType<typeof createStore>>;
 };
 const clean = (s: string) => s.trim().replace(/\s+/gu, ' ');
@@ -42,6 +44,7 @@ export async function register(sb: SpellBoxServerApi, options: Options): Promise
   const store = options.store ?? await createStore(sb);
   const locked = queues();
   const placed = await store.placed();
+  const fly = createDelivery(sb, cfg.delivery, options.delivery);
   const offices = () => [...cfg.offices, ...placed];
   const recent = new Map<string, number[]>();
   sb.i18n.register('sb-owlpost', locales);
@@ -81,6 +84,7 @@ export async function register(sb: SpellBoxServerApi, options: Options): Promise
     p.notify(sender ? p.t('owlpost.arrived', { name: sender }) : p.t('owlpost.waiting', { count }));
     p.push('owlpost:changed', { unread: count });
     sb.emit('owlpost:delivered', id, count);
+    if (sender) fly?.(id, p.source);
   }
   sb.on('player:loaded', (p) => { void announce(p.citizenId).catch(console.error); });
 
