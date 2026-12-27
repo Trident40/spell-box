@@ -323,8 +323,9 @@ export function createGround(def: (name: string) => ItemDefinition | undefined, 
         const n = Number(/^g(\d{1,9})$/.exec(String(r.id))?.[1] ?? NaN);
         let items: ItemSlot[] = [];
         try { items = JSON.parse(r.items); } catch { /* unreadable: treated as empty */ }
-        // Things whose item no longer exists can't be picked up or shown; they go with the row.
-        items = Array.isArray(items) ? items.filter((s) => s && def(s.name) && Number.isInteger(s.slot) && s.slot >= 1 && s.slot <= o.slots && Number.isInteger(s.count) && s.count > 0) : [];
+        // Only what can't be an item at all is dropped. Something whose definition is missing right
+        // now, or that sits past a slot count that has since been lowered, is kept as it was.
+        items = Array.isArray(items) ? items.filter((s) => s && typeof s.name === 'string' && Number.isInteger(s.slot) && s.slot >= 1 && Number.isInteger(s.count) && s.count > 0) : [];
         if (!Number.isInteger(n) || !items.length || Number(r.expires_at) <= t) { dirty.add(String(r.id)); continue; }
         const id = `g${n}`;
         const p = make(id, { area: String(r.area), x: Number(r.x), y: Number(r.y), z: Number(r.z) }, items.map((s) => ({ slot: s.slot, name: s.name, count: s.count, metadata: s.metadata ?? {} })), Number(r.expires_at));
