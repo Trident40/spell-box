@@ -1,5 +1,6 @@
 {
   "login.opening": "Abrindo os portões…",
+  "login.openingSlow": "O guardião do portão está demorando. Aguarde, você não perdeu o lugar.",
   "login.showPassword": "Mostrar senha",
   "login.hidePassword": "Ocultar senha",
   "login.capsLock": "Caps Lock está ativado",
@@ -11,6 +12,7 @@
   "login.backToPin": "Voltar ao PIN",
   "login.didNotWork": "Não funcionou.",
   "login.retryIn": "Tente novamente em {time}",
+  "login.stillChecking": "Ainda verificando. O castelo está movimentado esta noite.",
   "login.step1": "Passo I de II",
   "login.step2": "Passo II de II",
   "login.field.accountName": "Nome da conta",

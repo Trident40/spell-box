@@ -1,5 +1,6 @@
 {
   "login.opening": "Ouverture des portes…",
+  "login.openingSlow": "Le gardien des portes prend son temps. Patiente, tu n'as pas perdu ta place.",
   "login.showPassword": "Afficher le mot de passe",
   "login.hidePassword": "Masquer le mot de passe",
   "login.capsLock": "Verr. Maj est activé",
@@ -11,6 +12,7 @@
   "login.backToPin": "Retour au code PIN",
   "login.didNotWork": "Ça n'a pas marché.",
   "login.retryIn": "Réessayez dans {time}",
+  "login.stillChecking": "Vérification en cours. Le château est très occupé ce soir.",
   "login.step1": "Étape I sur II",
   "login.step2": "Étape II sur II",
   "login.field.accountName": "Nom de compte",

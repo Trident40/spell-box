@@ -32,6 +32,10 @@
   "characters.select.toPlay": "to play",
   "characters.select.welcomeBack": "Welcome back. Who are you today?",
   "characters.select.welcomeNew": "Your letter has arrived. Who will you be?",
+  "characters.select.loading": "Fetching your characters from the castle records...",
+  "characters.select.loadFailed": "The castle records aren't answering.",
+  "characters.select.loadFailedHint": "Your characters are safe. The server is busy or its database is slow: try again, and tell the staff if it keeps happening.",
+  "characters.select.retry": "Try again",
 
   "characters.spawn.title": "Where will you wake up?",
   "characters.spawn.lede": "{name}, where shall the day begin?",
@@ -164,6 +168,7 @@
   "characters.error.didNotWork": "That did not work.",
   "characters.error.slowDown": "Easy there, one click is enough.",
   "characters.error.failed": "Something went wrong, try again.",
+  "characters.error.timeout": "The castle is slow to answer. Give it a moment, then try again.",
 
   "characters.help.characters": "List your characters",
   "characters.help.newchar": "/newchar <first> <last> [male|female] [mature] [house]",

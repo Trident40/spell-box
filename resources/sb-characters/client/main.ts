@@ -78,7 +78,8 @@ const call = async (name: string, input: unknown) => {
     if (typeof r === 'object' && r && r.ok === false) emit('characterError', { message: r.reason ?? t('characters.error.didNotWork') });
     return r;
   } catch (e) {
-    emit('characterError', { message: t((e as Error).message === 'slow down' ? 'characters.error.slowDown' : 'characters.error.failed') });
+    const why = (e as Error).message ?? '';
+    emit('characterError', { message: t(why === 'slow down' ? 'characters.error.slowDown' : / timed out$/.test(why) ? 'characters.error.timeout' : 'characters.error.failed') });
     return undefined;
   }
 };
@@ -144,6 +145,8 @@ handle('deleteCharacter', ({ citizenId }) => { void call('sb-characters:delete',
 
 core.on('characters', (p: { characters: unknown[]; max: number; options?: Record<string, unknown>; creator?: { camera?: any; scene?: Scene | null } }) => {
   const options = p.options ?? {};
+  listed = true;
+  clearTimeout(listTimer);
   creator.setFrames(p.creator?.camera);
   scene = p.creator?.scene ?? {};
   emit('characters', {
@@ -156,9 +159,47 @@ core.on('characters', (p: { characters: unknown[]; max: number; options?: Record
   goToScene();
 });
 
+/* ---- when the list is slow to come: a screen that says so, never a bare world with no way on ---- */
+
+let listed = false;
+let listTimer: ReturnType<typeof setTimeout> | undefined;
+let fetching = false;
+const pause = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
+
+/** Asks for the list (the answer arrives as the 'characters' push), a few times before giving up. */
+async function fetchList() {
+  if (fetching) return;
+  fetching = true;
+  try {
+    emit('charactersLoading');
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try { await core.callbacks.trigger('sb-characters:list', undefined, 12_000); return; } catch { /* slow or failing: wait, ask again */ }
+      if (!open || listed || core.getPlayerData()) return;
+      if (attempt < 3) await pause(1500 * attempt);
+    }
+    if (open && !listed && !core.getPlayerData()) emit('charactersFailed');
+  } finally {
+    fetching = false;
+  }
+}
+
+// Signed in: the list normally follows within a moment. If it hasn't, open up and go and get it.
+core.on('login', (p: { screen?: string }) => {
+  if (p?.screen !== 'done') return;
+  listed = false;
+  clearTimeout(listTimer);
+  listTimer = setTimeout(() => {
+    if (listed || open || view.id < 0 || core.getPlayerData()) return;
+    setOpen(true);
+    void fetchList();
+  }, 2500);
+});
+handle('retryCharacters', () => { listed = false; void fetchList(); });
+
 // A character loaded: get out of the way, and leave nothing of the creator behind. This runs once
 // whether sb-core's focus manager closed us first or the 'data' push got here first.
 function leave() {
+  clearTimeout(listTimer);
   if (!open) return;
   setOpen(false);
   creator.release();

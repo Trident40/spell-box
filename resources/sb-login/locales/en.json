@@ -1,5 +1,6 @@
 {
   "login.opening": "Opening the gates…",
+  "login.openingSlow": "The gatekeeper is taking a while. Hold on, you haven't lost your place.",
   "login.showPassword": "Show password",
   "login.hidePassword": "Hide password",
   "login.capsLock": "Caps Lock is on",
@@ -11,6 +12,7 @@
   "login.backToPin": "Back to PIN",
   "login.didNotWork": "That did not work.",
   "login.retryIn": "Try again in {time}",
+  "login.stillChecking": "Still checking. The castle is busy tonight.",
   "login.step1": "Step I of II",
   "login.step2": "Step II of II",
   "login.field.accountName": "Account name",

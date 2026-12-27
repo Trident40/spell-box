@@ -163,7 +163,9 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
 
   const modules = new Modules(gameHost.resourceDir);
   const callbacks = new Callbacks(host, (s) => players.get(s), limiter, log.child('callbacks'), reportError);
-  const commands = new Commands(host, (s) => players.get(s), perms, log.child('commands'), reportError, (s, key) => i18n.maybe(s, key));
+  const commands = new Commands(host, (s) => players.get(s), perms, log.child('commands'), reportError, (s, key) => i18n.maybe(s, key),
+    // Nobody types four commands a second; a script on a tampered client does.
+    (s) => limiter.take(`${s}:chat-command`, 4, 12));
   const consoleCmds = new ConsoleCommands(host, log.child('console'));
   const stats = (): string[] => {
     const q = repo.stats();
@@ -341,7 +343,19 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
     },
     characters: {
       list: (source) => players.list(hostPlayer(source)),
-      create: (source, input) => players.create(hostPlayer(source), newCharacter.parse(input) as NewCharacterInput),
+      create: async (source, input) => {
+        const hp = hostPlayer(source);
+        // What a client typed is theirs to get wrong: a refusal they can read, not a server error.
+        const parsed = newCharacter.safeParse(input);
+        if (!parsed.success) {
+          const field = String(parsed.error.issues[0]?.path[0] ?? '');
+          const cfg = config.characters;
+          return { ok: false as const, reason: field === 'firstName' || field === 'lastName'
+            ? i18n.t(source, 'core.characters.nameRules', { min: cfg.nameMinLength, max: cfg.nameMaxLength })
+            : i18n.t(source, 'core.characters.badDetails') };
+        }
+        return players.create(hp, parsed.data as NewCharacterInput);
+      },
       select: async (source, citizenId) => {
         need.text('sb.characters.select(source, citizenId)', 'citizenId', citizenId, 16);
         const r = await players.select(hostPlayer(source), citizenId);

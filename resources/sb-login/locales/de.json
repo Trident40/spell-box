@@ -1,5 +1,6 @@
 {
   "login.opening": "Die Tore öffnen sich…",
+  "login.openingSlow": "Der Torwächter braucht noch etwas. Bleib dran, dein Platz ist dir sicher.",
   "login.showPassword": "Passwort anzeigen",
   "login.hidePassword": "Passwort verbergen",
   "login.capsLock": "Feststelltaste ist aktiv",
@@ -11,6 +12,7 @@
   "login.backToPin": "Zurück zur PIN",
   "login.didNotWork": "Das hat nicht geklappt.",
   "login.retryIn": "Erneut versuchen in {time}",
+  "login.stillChecking": "Wird noch geprüft. Im Schloss ist heute viel los.",
   "login.step1": "Schritt I von II",
   "login.step2": "Schritt II von II",
   "login.field.accountName": "Kontoname",

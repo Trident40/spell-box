@@ -176,3 +176,70 @@ describe('core: the start-up summary', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe('core: what a client can send', () => {
+  const answers = (p: { events: { name: string; payload: any }[] }) => p.events.filter((e) => e.name === 'spellbox:cbr').map((e) => e.payload);
+
+  it('turns a made-up character away with a message, not a server error', async () => {
+    const world = await start();
+    const inputs = [{ firstName: 'A'.repeat(200), lastName: 'Pennyfeather' }, { firstName: 'Ada', lastName: 'Pennyfeather', birthdate: 'yesterday' }, 'nonsense'];
+    const got: any[] = [];
+    // One player each: making characters is limited to one request a second.
+    for (const [i, input] of inputs.entries()) {
+      const p = world.host.join(i + 1, `acc-${i + 1}`);
+      await flush();
+      await world.host.callClient(i + 1, 'spellbox:cb', { id: 1, name: 'sb-characters:create', input });
+      got.push(answers(p)[0]);
+    }
+    const [long, date, junk] = got;
+    assert.deepEqual(long.result, { ok: false, reason: 'Names need 2 to 20 letters (spaces, hyphens and apostrophes are fine).' });
+    assert.match(date.result.reason, /birthdate/);
+    assert.equal(junk.result.ok, false);
+    assert.equal(world.sb.errors.recent().length, 0, 'nothing for the error log');
+  });
+
+  it('holds a player to a handful of slow requests at once', async () => {
+    const world = await start();
+    await playable(world);
+    const p = world.host.getPlayer(1)!;
+    let running = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    world.sb.callbacks.register('test:slow', async () => { running++; await gate; return 'done'; }, { perSecond: 1000 });
+    for (let i = 1; i <= 40; i++) void world.host.callClient(1, 'spellbox:cb', { id: 100 + i, name: 'test:slow' });
+    await flush();
+    assert.equal(running, 24, 'the rest were told to slow down');
+    assert.equal(answers(p).filter((a) => a.error === 'slow down').length, 16);
+    release();
+    await flush();
+    assert.equal(answers(p).filter((a) => a.result === 'done').length, 24);
+    // And they're free to ask again afterwards.
+    await world.host.callClient(1, 'spellbox:cb', { id: 999, name: 'test:slow' });
+    assert.equal(answers(p).at(-1).result, 'done');
+  });
+
+  it('ignores requests it cannot make sense of', async () => {
+    const world = await start();
+    await playable(world);
+    const p = world.host.getPlayer(1)!;
+    const before = p.events.length;
+    for (const junk of [null, 5, 'not json', { id: 'x', name: 'y' }, { id: 1.5, name: 'spellbox:useItem' }, { id: 1, name: 'x'.repeat(500) }, { id: 1 }]) {
+      await world.host.callClient(1, 'spellbox:cb', junk);
+    }
+    assert.equal(p.events.length, before, 'no answer, no error');
+  });
+
+  it('slows down someone spamming chat commands, and says so once', async () => {
+    const world = await start();
+    const p = await playable(world);
+    let ran = 0;
+    world.sb.commands.register('ping', { help: 'Ping' }, () => { ran++; });
+    p.chat.length = 0;
+    for (let i = 0; i < 60; i++) await world.host.command(1, '/ping');
+    assert.ok(ran >= 10 && ran <= 16, `ran ${ran} of 60`);
+    assert.equal(p.chat.filter((m) => m === 'Slow down a moment.').length, 1);
+    // A command nobody registered isn't counted against them (another framework's, or a typo).
+    for (let i = 0; i < 30; i++) await world.host.command(1, '/someothercommand');
+    assert.equal(p.chat.filter((m) => m === 'Slow down a moment.').length, 1);
+  });
+});

@@ -44,7 +44,7 @@ const dropGlass = (restore: boolean) => {
 on('close', () => dropGlass(false));
 
 on('characters', (p: CharactersPayload) => {
-  lastCharacters = p; busy = false;
+  lastCharacters = p; busy = false; waitingFor = null;
   // Just made one: pick it and go on to where they'll wake up, no second click.
   const made = justMade && p.characters.find((c) => !justMade!.includes(c.citizenId));
   justMade = null;
@@ -59,6 +59,33 @@ on('characterError', ({ message }: { message: string }) => {
   screen.querySelectorAll('.spawn-row.locked').forEach((r) => r.classList.remove('locked'));
   screen.querySelectorAll('.card.leaving').forEach((c) => c.classList.remove('leaving'));
 });
+
+/* ---------------- the list is slow to come, or didn't ---------------- */
+
+/** Which of the two is on show, so a new language can redraw it. */
+let waitingFor: 'loading' | 'failed' | null = null;
+
+function renderWaiting(state: 'loading' | 'failed') {
+  dropGlass(false);
+  clearScreenTimers();
+  busy = false;
+  waitingFor = state;
+  const failed = state === 'failed';
+  const retry = el('button', { class: 'btn btn-gold', type: 'button' }, t('characters.select.retry')) as HTMLButtonElement;
+  const again = () => { if (waitingFor !== 'failed') return; working(retry, true); send('retryCharacters'); };
+  retry.addEventListener('click', again);
+  stage.show(el('div', { class: 'select waiting' },
+    el('div', { class: 'wordmark' },
+      el('h1', {}, 'Spell-Box'),
+      el('p', { role: 'status', 'aria-live': 'polite' }, t(failed ? 'characters.select.loadFailed' : 'characters.select.loading')),
+      ornament()),
+    failed
+      ? el('div', { class: 'select-actions' }, retry, el('div', { class: 'hint' }, t('characters.select.loadFailedHint')))
+      : el('div', { class: 'wait-ring', 'aria-hidden': 'true' }),
+  ), (e) => { if (e.key === 'Enter' && failed) { e.preventDefault(); again(); } });
+}
+on('charactersLoading', () => renderWaiting('loading'));
+on('charactersFailed', () => renderWaiting('failed'));
 
 /** Set by the select screen: plays a character as if its card was picked. */
 let startPlay: (citizenId: string) => void = () => {};
@@ -418,7 +445,10 @@ function renderCreate(p: CharactersPayload) {
 }
 
 // A new language on the select screen: draw it again. (Mid-creation, the next step picks it up.)
-onLanguage(() => { if (lastCharacters && !glass && screen.querySelector('.select')) renderSelect(lastCharacters); });
+onLanguage(() => {
+  if (waitingFor && screen.querySelector('.waiting')) renderWaiting(waitingFor);
+  else if (lastCharacters && !glass && screen.querySelector('.select')) renderSelect(lastCharacters);
+});
 
 /* ---------------- keys ---------------- */
 

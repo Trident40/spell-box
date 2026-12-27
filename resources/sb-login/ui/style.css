@@ -209,6 +209,9 @@ body.caps-on .control:focus-within .caps { display: block; animation: note-in .2
 .veil { justify-items: center; padding: 26px 0 10px; }
 .veil p { margin: 0; font-family: var(--display); font-size: 12px; letter-spacing: .3em; text-transform: uppercase; color: var(--gold-hi); }
 .big-spin { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--hairline); border-top-color: var(--gold-hi); animation: turn 1.1s linear infinite; }
+.veil p.slow { max-width: 360px; text-align: center; font-family: inherit; font-size: 17px; font-style: italic; letter-spacing: 0; text-transform: none; color: var(--text-dim); line-height: 1.3; animation: fade-in .4s var(--ease) both; }
+/* A request that takes its time: one calm line, in the space the error line keeps anyway. */
+.slow-note { margin: 0 0 -22px; min-height: 22px; text-align: center; font-size: 16px; font-style: italic; color: var(--text-dim); animation: fade-in .4s var(--ease) both; }
 
 .opened { grid-area: 1 / 1; z-index: 6; text-align: center; animation: opened 1.9s var(--ease) forwards; }
 .opened p { margin: 0; font-family: var(--display); font-size: 40px; letter-spacing: .16em; color: var(--gold-hi); text-shadow: 0 0 30px rgba(244, 220, 138, .6); }
