@@ -1,4 +1,8 @@
 {
+  "ui.voice.speaking": "Konuşuyorsun",
+  "ui.voice.whisper": "Fısıltı",
+  "ui.voice.normal": "Normal ses",
+  "ui.voice.shout": "Bağırma",
   "ui.menu.choose": "seç",
   "ui.menu.select": "seç",
   "ui.menu.close": "kapat",

@@ -1,4 +1,8 @@
 {
+  "ui.voice.speaking": "Stai parlando",
+  "ui.voice.whisper": "Sussurro",
+  "ui.voice.normal": "Voce normale",
+  "ui.voice.shout": "Grido",
   "ui.menu.choose": "scegli",
   "ui.menu.select": "seleziona",
   "ui.menu.close": "chiudi",
