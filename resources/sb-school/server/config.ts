@@ -36,7 +36,7 @@ export const schoolConfigSchema = z.object({
   sortingQuiz: z.object({
     /** How many questions each new character is asked, drawn at random from sorting.json. 0: all of them. */
     questions: z.number().int().min(0).max(50).default(6),
-    /** Ask in a different order every time, with the answers shuffled too. */
+    /** Ask in a different order every time, with the answers shuffled too. Off: the questions drawn keep the file's order. */
     shuffle: z.boolean().default(true),
   }).prefault({}),
   /** Lets a new character skip school and start as a graduate. */

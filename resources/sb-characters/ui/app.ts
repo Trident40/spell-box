@@ -4,6 +4,7 @@
 import { $, crest, createStage, el, glyph, hasGlyph, HOUSES, on, onLanguage, ornament, send, t, useLocales } from '@spellbox/ui-kit';
 import { lookingGlass, type LookingGlass } from './looking-glass.js';
 import { locales } from '../locales/index.js';
+import { answerForKey } from './quiz-keys.js';
 
 useLocales(locales);
 
@@ -336,8 +337,11 @@ function renderCreate(p: CharactersPayload) {
       el('h3', { class: 'quiz-question' }, q.text),
       list));
     stepKey = (e) => {
-      if (!/^[1-9]$/.test(e.key) || Number(e.key) > q.answers.length) return false;
-      pick(q.answers[Number(e.key) - 1]!.id);
+      // A held number key is swallowed here too, so it never falls through to anything else.
+      if (e.repeat && /^[1-9]$/.test(e.key)) return true;
+      const at = answerForKey(e, q.answers.length);
+      if (at === null) return false;
+      pick(q.answers[at]!.id);
       return true;
     };
   };

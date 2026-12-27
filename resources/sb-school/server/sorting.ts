@@ -24,8 +24,12 @@ export interface SortingQuiz {
   paper(source: number): SortingPaper;
   /** Their answers (question id -> answer id). Every question on their paper has to be answered. */
   answer(source: number, answers: unknown): { ok: true; house: RealHouse } | { ok: false; reason: 'noPaper' | 'unfinished' };
-  /** The house the Hat called for them, once: the character being made takes it. */
-  take(source: number): RealHouse | undefined;
+  /**
+   * The house the Hat called for them. It stands until `forget`, a fresh paper or them leaving, so
+   * a character that's refused and tried again still lands where they were told.
+   */
+  called(source: number): RealHouse | undefined;
+  /** Their character is made (or they left): the sitting is over. */
   forget(source: number): void;
   /** Adds the points up. Exported for anyone who wants the Hat's sums without a sitting. */
   tally(picks: Record<string, number>): Record<RealHouse, number>;
@@ -94,7 +98,9 @@ export function createSortingQuiz(o: SortingQuizOptions): SortingQuiz {
 
     paper(source) {
       const count = o.ask > 0 ? Math.min(o.ask, o.questions.length) : o.questions.length;
-      const drawn = (o.shuffle ? shuffled(o.questions) : o.questions).slice(0, count);
+      // Always a random draw from the file. Without shuffle, the ones drawn keep the file's order.
+      const picked = shuffled(o.questions).slice(0, count);
+      const drawn = o.shuffle ? picked : o.questions.filter((q) => picked.includes(q));
       papers.set(source, drawn.map((q) => q.id));
       verdicts.delete(source);
       return {
@@ -124,11 +130,8 @@ export function createSortingQuiz(o: SortingQuizOptions): SortingQuiz {
       return { ok: true, house };
     },
 
-    take(source) {
-      const house = verdicts.get(source);
-      verdicts.delete(source);
-      papers.delete(source);
-      return house;
+    called(source) {
+      return verdicts.get(source);
     },
 
     forget(source) {

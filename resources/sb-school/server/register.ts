@@ -178,6 +178,9 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
       const r = quiz.answer(source, input);
       return r.ok ? r : { ok: false, reason: sb.i18n.t(source, `school.sorting.${r.reason}`) };
     }, { perSecond: 2 });
+    // The verdict stands until their character is really made: a refusal further along (another
+    // resource's hook, the save) mustn't cost them the house they were just told.
+    sb.on('character:created', (source) => quiz.forget(source));
     sb.on('account:disconnected', (source) => quiz.forget(source));
   }
 
@@ -190,7 +193,7 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
     }
     if (config.sorting === 'random') draft.school.house = HOUSES[Math.floor(random() * HOUSES.length)]!;
     // Made without sitting the questions (through chat, say): the Hat makes up its own mind.
-    if (config.sorting === 'quiz') draft.school.house = quiz.take(source) ?? HOUSES[Math.floor(random() * HOUSES.length)]!;
+    if (config.sorting === 'quiz') draft.school.house = quiz.called(source) ?? HOUSES[Math.floor(random() * HOUSES.length)]!;
     if (config.sorting === 'choice' && input.house && input.house !== 'Unaffiliated') draft.school.house = input.house;
     if (draft.stage === 'student') {
       draft.school.enrolled = Object.entries(subjects).filter(([, s]) => s.core && s.years.includes(draft.school.year)).map(([id]) => id);
@@ -448,7 +451,7 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
   });
 
   registerCommands(sb, api, config, subjects, classes, cup, places, transcripts, world, now);
-  log.info(`Hogwarts is open: ${Object.keys(subjects).length} subjects, sorting is ${config.sorting === 'quiz' ? `quiz (${config.sortingQuiz.questions || sortingQuestions.length} of ${sortingQuestions.length} questions)` : config.sorting}, school day ${config.day.enabled ? `on (${schoolDay.classesPerCycle} classes a day, ${schoolDay.sections.length} sections)` : 'off'}`);
+  log.info(`Hogwarts is open: ${Object.keys(subjects).length} subjects, sorting is ${config.sorting === 'quiz' ? `quiz (${Math.min(config.sortingQuiz.questions || sortingQuestions.length, sortingQuestions.length)} of ${sortingQuestions.length} questions)` : config.sorting}, school day ${config.day.enabled ? `on (${schoolDay.classesPerCycle} classes a day, ${schoolDay.sections.length} sections)` : 'off'}`);
   return { api, config, allowance, remind: () => classes.remind(), tick };
 }
 

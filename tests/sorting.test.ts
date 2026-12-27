@@ -4,6 +4,7 @@ import { boot, flush, type World } from './harness.js';
 import { schoolConfigSchema, sortingSchema } from '../resources/sb-school/server/config.js';
 import { defaultSorting } from '../resources/sb-school/server/defaults.js';
 import { checkSorting, createSortingQuiz, sortingLabels, type SortingPaper } from '../resources/sb-school/server/sorting.js';
+import { answerForKey } from '../resources/sb-characters/ui/quiz-keys.js';
 import en from '../resources/sb-school/locales/en.json' with { type: 'json' };
 
 const HOUSES = ['Gryffindor', 'Hufflepuff', 'Ravenclaw', 'Slytherin'] as const;
@@ -34,8 +35,10 @@ describe('the Sorting Hat\'s questions', () => {
     for (const house of HOUSES) {
       assert.deepEqual(quiz.answer(1, leaning(paper, house)), { ok: true, house });
     }
-    assert.equal(quiz.take(1), 'Slytherin', 'the last verdict is the one that counts');
-    assert.equal(quiz.take(1), undefined, 'and it is used once');
+    assert.equal(quiz.called(1), 'Slytherin', 'the last verdict is the one that counts');
+    assert.equal(quiz.called(1), 'Slytherin', 'and it stands until the sitting is over');
+    quiz.forget(1);
+    assert.equal(quiz.called(1), undefined);
   });
 
   it('asks only as many as the owner set, and wants all of them answered', () => {
@@ -49,6 +52,30 @@ describe('the Sorting Hat\'s questions', () => {
     assert.deepEqual(quiz.answer(1, { ...answers, [first!]: 99 }), { ok: false, reason: 'unfinished' });
     assert.deepEqual(quiz.answer(1, 'Slytherin please'), { ok: false, reason: 'unfinished' });
     assert.deepEqual(quiz.answer(1, answers), { ok: true, house: 'Hufflepuff' });
+  });
+
+  it('draws at random even with shuffle off, keeping the file\'s order', () => {
+    const ids = shipped.map((q) => q.id);
+    const seen = new Set<string>();
+    let i = 0;
+    const quiz = quizOf({ ask: 3, shuffle: false, random: () => ((i++ * 0.37) % 1) });
+    for (let n = 0; n < 12; n++) {
+      const paper = quiz.paper(1);
+      const drawn = paper.questions.map((q) => q.id);
+      assert.equal(drawn.length, 3);
+      assert.deepEqual(drawn, [...drawn].sort((a, b) => ids.indexOf(a) - ids.indexOf(b)), 'file order');
+      assert.deepEqual(paper.questions[0]!.answers.map((a) => a.id), [0, 1, 2, 3], 'answers as written');
+      drawn.forEach((id) => seen.add(id));
+    }
+    assert.ok(seen.size > 3, 'not just the first three every time');
+  });
+
+  it('a held number key answers one question, not all of them', () => {
+    assert.equal(answerForKey({ key: '1' }, 4), 0);
+    assert.equal(answerForKey({ key: '4', repeat: false }, 4), 3);
+    assert.equal(answerForKey({ key: '1', repeat: true }, 4), null);
+    assert.equal(answerForKey({ key: '5' }, 4), null);
+    assert.equal(answerForKey({ key: 'Enter' }, 4), null);
   });
 
   it('breaks a tie between the houses level at the top', () => {
@@ -109,6 +136,32 @@ describe('sorting: quiz on a server', () => {
     await w!.host.command(1, '/play 1');
     assert.equal(w!.sb.getPlayer(1)!.data.school.house, 'Hufflepuff');
     assert.equal(p.house, 'Hufflepuff');
+  });
+
+  it('keeps the house the Hat called when the character is refused and tried again', async () => {
+    await start();
+    w!.host.join(1, 'acc-1');
+    await flush();
+    let refusals = 1;
+    w!.sb.characters.onCreate(() => (refusals-- > 0 ? 'The owls are on strike.' : undefined));
+    const paper = (await call(1, 'sb-school:sorting:quiz')).result as SortingPaper;
+    await new Promise((r) => setTimeout(r, 600));
+    await call(1, 'sb-school:sorting:answer', leaning(paper, 'Gryffindor'));
+
+    const input = { firstName: 'Ada', lastName: 'Pennyfeather', gender: 'female' };
+    const refused = (await call(1, 'sb-characters:create', input)).result;
+    assert.deepEqual(refused, { ok: false, reason: 'The owls are on strike.' });
+    await new Promise((r) => setTimeout(r, 1050));
+    const made = (await call(1, 'sb-characters:create', input)).result;
+    assert.equal(made.ok, true);
+    await w!.host.command(1, '/play 1');
+    assert.equal(w!.sb.getPlayer(1)!.data.school.house, 'Gryffindor', 'random here would be Ravenclaw');
+
+    // That sitting is over: a second character made without one doesn't inherit it.
+    await w!.host.command(1, '/logout');
+    await w!.host.command(1, '/newchar Bea Smith');
+    await w!.host.command(1, '/play 2');
+    assert.equal(w!.sb.getPlayer(1)!.data.school.house, 'Ravenclaw');
   });
 
   it('half a quiz gets a reason, and a character made without one is still sorted', async () => {
