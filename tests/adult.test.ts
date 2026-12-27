@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { coins, getGringotts, getJobs } from '@spellbox/sdk';
-import { boot, flush, playable, type World } from './harness.js';
+import { ALL, boot, flush, playable, type World } from './harness.js';
 import type { JobsApi } from '../resources/sb-jobs/server/register.js';
 
 /** sb-jobs' export, with what it adds to the SDK's shape. */
@@ -254,6 +254,9 @@ describe('Gringotts counter', () => {
     const a = w.sb.getPlayer(1)!;
     const b = w.sb.getPlayer(2)!;
     a.money.add('gringotts', coins(100), 'test');
+    assert.equal((await call(1, 'sb-gringotts:quote', { to: b.citizenId, amount: coins(50) })).ok, false, 'the page only talks while the counter is open');
+    await w.host.command(1, '/gringotts');
+    await flush();
     const q = await call(1, 'sb-gringotts:quote', { to: b.citizenId.toLowerCase(), amount: coins(50) });
     assert.equal(q.ok, true);
     assert.equal(q.name, 'Ada Pennyfeather');
@@ -299,6 +302,153 @@ describe('Gringotts counter', () => {
     await flush();
     assert.equal(b.money.get('gringotts'), coins(5, 3));
     assert.match((await w.sb.money.history(b.citizenId))[0]!.reason, /rent for May/);
+  });
+});
+
+describe('Gringotts: limits, the statement and the tellers', () => {
+  type Bank = import('../resources/sb-gringotts/server/register.js').GringottsApi;
+  const bank = () => getGringotts() as unknown as Bank;
+
+  it('holds a character to the daily limit, and makes them wait between transfers', async () => {
+    let clock = Date.parse('2026-03-01T10:00:00Z');
+    await start({ gringotts: { dailyLimit: '30g', transferCooldownSeconds: 5, transferFee: 0 } });
+    await adult(1, 'acc-1');
+    await adult(2, 'acc-2');
+    const a = w.sb.getPlayer(1)!;
+    const b = w.sb.getPlayer(2)!;
+    a.money.add('gringotts', coins(100), 'test');
+    const real = Date.now;
+    Date.now = () => clock;
+    try {
+      // The bank reads the time through Date.now unless it's handed a clock.
+      assert.equal((await bank().transfer(a, b.citizenId, coins(20))).ok, true);
+      const soon = await bank().transfer(a, b.citizenId, coins(5));
+      assert.equal(soon.ok, false, 'five seconds between transfers');
+      clock += 6000;
+      const over = await bank().transfer(a, b.citizenId, coins(15)) as { ok: false; reason: string };
+      assert.equal(over.ok, false);
+      assert.match(over.reason, /10 Galleons more today/);
+      assert.equal((await bank().transfer(a, b.citizenId, coins(10))).ok, true);
+      assert.equal(bank().sentToday(a), coins(30));
+      clock += 6000;
+      assert.match(((await bank().transfer(a, b.citizenId, coins(1))) as { reason: string }).reason, /Come back tomorrow/);
+      clock += 24 * 3600 * 1000;
+      assert.equal(bank().sentToday(a), 0, 'a new day, a new allowance');
+      assert.equal((await bank().transfer(a, b.citizenId, coins(1))).ok, true);
+      assert.equal(b.money.get('gringotts'), coins(31));
+      assert.equal(a.money.get('gringotts'), coins(69));
+    } finally { Date.now = real; }
+  });
+
+  it('never lets two racing actions spend the same coin, or a vault go below nothing', async () => {
+    await start({ gringotts: { transferFee: 0, transferCooldownSeconds: 0 } });
+    await adult(1, 'acc-1');
+    await adult(2, 'acc-2');
+    await adult(3, 'acc-3');
+    const a = w.sb.getPlayer(1)!;
+    const b = w.sb.getPlayer(2)!;
+    const c = w.sb.getPlayer(3)!;
+    a.money.add('gringotts', coins(10), 'test');
+    const purse = a.money.get('purse');
+    // A transfer of everything, and a withdrawal of everything while the goblins are still counting.
+    const sending = bank().transfer(a, b.citizenId, coins(10));
+    const out = bank().withdraw(a, coins(10));
+    const sent = await sending;
+    assert.deepEqual([sent.ok, out.ok].sort(), [false, true], 'one of them, never both');
+    assert.equal(a.money.get('gringotts'), 0);
+    assert.equal(a.money.get('purse') + b.money.get('gringotts'), purse + coins(10), 'ten Galleons left the vault once');
+
+    // Two people paying the same vault at once both land.
+    b.money.add('gringotts', coins(10), 'test');
+    c.money.add('gringotts', coins(10), 'test');
+    const before = a.money.get('gringotts');
+    const both = await Promise.all([bank().transfer(b, a.citizenId, coins(3)), bank().transfer(c, a.citizenId, coins(4))]);
+    assert.deepEqual(both.map((r) => r.ok), [true, true]);
+    assert.equal(a.money.get('gringotts'), before + coins(7));
+    for (const p of [a, b, c]) assert.ok(p.money.get('gringotts') >= 0 && p.money.get('purse') >= 0);
+  });
+
+  it('keeps the coin when the sender logs out halfway through a transfer', async () => {
+    await start({ gringotts: { transferFee: 0 } });
+    await adult(2, 'acc-2');
+    const to = w.sb.getPlayer(2)!.citizenId;
+    w.host.leave(2);
+    await flush();
+    await adult(1, 'acc-1');
+    const a = w.sb.getPlayer(1)!;
+    const from = a.citizenId;
+    a.money.add('gringotts', coins(10), 'test');
+    const sending = bank().transfer(a, to, coins(6));
+    w.host.leave(1);
+    await sending;
+    for (let i = 0; i < 6; i++) await flush();
+    w.host.join(1, 'acc-1'); w.host.join(2, 'acc-2');
+    await flush();
+    await w.host.command(1, '/play 1');
+    await w.host.command(2, '/play 1');
+    const total = w.sb.getPlayerByCitizenId(from)!.money.get('gringotts') + w.sb.getPlayerByCitizenId(to)!.money.get('gringotts');
+    assert.equal(total, coins(10), 'ten Galleons before, ten after: sent or not, never both or neither');
+  });
+
+  it('says what each statement line is, in any language it was written in', async () => {
+    await start({ resources: [...ALL, 'sb-auror'] });
+    await adult(1, 'acc-1');
+    await adult(2, 'acc-2');
+    const a = w.sb.getPlayer(1)!;
+    const b = w.sb.getPlayer(2)!;
+    a.money.add('gringotts', coins(40), a.t('jobs.wages', { job: 'Auror' }));
+    a.money.add('gringotts', coins(40), w.sb.i18n.t('de', 'jobs.wages', { job: 'Auror' }));
+    a.money.remove('gringotts', coins(2), a.t('auror.case.ledger'));
+    a.money.remove('gringotts', coins(1), 'Honeydukes');
+    bank().withdraw(a, coins(5));
+    await bank().transfer(a, b.citizenId, coins(3), 'rent');
+    await flush();
+    const mine = (await bank().statement(a, 20)).map((l) => l.kind);
+    assert.deepEqual(mine, ['transferOut', 'withdrawal', 'other', 'fine', 'wage', 'wage']);
+    assert.equal((await bank().statement(b, 5))[0]!.kind, 'transferIn');
+
+    await w.host.command(1, '/gringotts statement');
+    await flush();
+    const view = w.host.players.get(1)!.pushed('gringotts:open').at(-1);
+    assert.equal(view.tab, 'statement');
+    assert.equal(view.lines[0].kind, 'transferOut');
+    assert.equal(view.confirmAbove, coins(500));
+    a.money.add('gringotts', coins(40), a.t('jobs.wages', { job: 'Auror' }));
+    assert.equal(w.host.players.get(1)!.pushed('gringotts:balance').at(-1).line.kind, 'wage', 'a live line is marked too');
+  });
+
+  it('puts tellers on the 3rd eye, offers people standing nearby, and can insist on a counter', async () => {
+    const at = new Map<number, { x: number; y: number; z: number }>();
+    await start({ gringotts: { counters: [{ x: 1000, y: 0, z: 0, radius: 200 }], requireCounter: true, nearbyRadius: 500 } });
+    bank().useWorld({ position: (s) => at.get(s) ?? { x: 0, y: 0, z: 0 } });
+    await adult(1, 'acc-1');
+    await adult(2, 'acc-2');
+    await adult(3, 'acc-3');
+    const a = w.sb.getPlayer(1)!;
+    a.money.add('gringotts', coins(10), 'test');
+    assert.equal(bank().attachEye(), 1);
+    assert.equal(bank().attachEye(), 1, 'attaching again replaces, never doubles');
+    assert.equal(w.eye!.api.list().filter((r) => r.resource === 'sb-gringotts').length, 1);
+
+    at.set(1, { x: 9000, y: 0, z: 0 });
+    const away = bank().deposit(a, coins(1)) as { ok: false; reason: string };
+    assert.match(away.reason, /Visit a Gringotts counter/);
+    await w.host.command(1, '/gringotts');
+    await flush();
+    assert.equal(w.host.players.get(1)!.pushed('gringotts:open').length, 0, 'no counter from the far side of the map');
+
+    at.set(1, { x: 1100, y: 0, z: 0 }); at.set(2, { x: 1300, y: 0, z: 0 }); at.set(3, { x: 5000, y: 0, z: 0 });
+    assert.equal(bank().deposit(a, coins(1)).ok, true);
+    await w.host.command(1, '/gringotts send');
+    await flush();
+    const view = w.host.players.get(1)!.pushed('gringotts:open').at(-1);
+    assert.deepEqual(view.nearby, [{ id: w.sb.getPlayer(2)!.citizenId, name: 'Ada Pennyfeather' }], 'only the one within reach');
+  });
+
+  it('reads the new settings, and says which one is wrong', async () => {
+    await assert.rejects(() => start({ gringotts: { dailyLimit: 'plenty' } }), /dailyLimit|amount like/);
+    await w?.stop();
+    await assert.rejects(() => start({ gringotts: { counters: [{ x: 1 }] } }), /counter/);
   });
 });
 

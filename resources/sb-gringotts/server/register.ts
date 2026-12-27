@@ -1,33 +1,66 @@
-import { formatCoins, parseCoins, type BankResult, type SpellBoxGringottsApi, type SpellBoxPlayer, type SpellBoxServerApi } from '@spellbox/sdk';
+import { formatCoins, getThirdEye, parseCoins, type BankResult, type SpellBoxGringottsApi, type SpellBoxPlayer, type SpellBoxServerApi } from '@spellbox/sdk';
 import { loadConfig, type ConfigSchema } from '@spellbox/sdk/config';
 import type { TranslationVars } from '@spellbox/sdk';
 import { locales } from '../locales/index.js';
+
+/** A spot in the world where a teller stands: look at it with the 3rd eye to open the counter. */
+export interface CounterSpot { x: number; y: number; z: number; radius: number; areaId?: string }
 
 export interface GringottsConfig {
   /** The goblins' cut on transfers to another vault, 0 to 0.2 (0.01 is 1%). At least one Knut when above 0. */
   transferFee: number;
   /** Most that can be sent in one transfer, in Knuts (config takes Galleons or "1000g"). 0 means no limit. */
   maxTransfer: number;
+  /** Most one character can send in a day (midnight to midnight, UTC), fees not counted. 0 means no limit. */
+  dailyLimit: number;
+  /** Seconds a character waits between two transfers. 0 for none. */
+  transferCooldownSeconds: number;
+  /** The counter asks "are you sure?" for a deposit, withdrawal or transfer of this much or more. 0 never asks. */
+  confirmAbove: number;
+  /** Where the tellers are. Each one becomes a 3rd-eye spot ("Speak to a teller") when sb-3rdeye is running. */
+  counters: CounterSpot[];
+  /** With this on, the bank only works within reach of one of `counters` (the page, and the chat commands). */
+  requireCounter: boolean;
+  /** People standing this close (cm) are offered as payees on the transfer tab. 0 offers nobody. */
+  nearbyRadius: number;
 }
 
-const DEFAULTS = { transferFee: 0.01, maxTransfer: 0 };
+const DEFAULTS = { transferFee: 0.01, maxTransfer: 0, dailyLimit: 0, transferCooldownSeconds: 2, confirmAbove: '500g' as string | number, counters: [] as unknown[], requireCounter: false, nearbyRadius: 800 };
 
 const schema: ConfigSchema<GringottsConfig> = {
   safeParse(raw) {
     const c = { ...DEFAULTS, ...(raw as Record<string, unknown> | null) };
     const issue = (path: string, message: string) => ({ success: false as const, error: { issues: [{ path: [path], message }] } });
     if (typeof c.transferFee !== 'number' || c.transferFee < 0 || c.transferFee > 0.2) return issue('transferFee', 'should be between 0 and 0.2 (0.01 is 1%)');
-    const max = parseCoins(c.maxTransfer as string | number);
-    if (max === null || max < 0) return issue('maxTransfer', 'should be an amount like 1000 or "1000g", or 0 for no limit');
-    return { success: true, data: { transferFee: c.transferFee, maxTransfer: max } };
+    const amount = (v: unknown) => { const n = parseCoins(v as string | number); return n === null || n < 0 || !Number.isSafeInteger(n) ? null : n; };
+    const max = amount(c.maxTransfer);
+    if (max === null) return issue('maxTransfer', 'should be an amount like 1000 or "1000g", or 0 for no limit');
+    const daily = amount(c.dailyLimit);
+    if (daily === null) return issue('dailyLimit', 'should be an amount like 5000 or "5000g", or 0 for no limit');
+    const confirm = amount(c.confirmAbove);
+    if (confirm === null) return issue('confirmAbove', 'should be an amount like "500g", or 0 to never ask');
+    const num = (v: unknown, min: number) => typeof v === 'number' && Number.isFinite(v) && v >= min;
+    if (!num(c.transferCooldownSeconds, 0)) return issue('transferCooldownSeconds', 'should be a number of seconds, 0 or more');
+    if (!num(c.nearbyRadius, 0)) return issue('nearbyRadius', 'should be a distance in cm, 0 or more');
+    if (typeof c.requireCounter !== 'boolean') return issue('requireCounter', 'should be true or false');
+    if (!Array.isArray(c.counters)) return issue('counters', 'should be a list of spots like { "x": 0, "y": 0, "z": 0, "radius": 250 }');
+    const counters: CounterSpot[] = [];
+    for (const raw of c.counters as Record<string, unknown>[]) {
+      if (!raw || !num(raw.x, -Infinity) || !num(raw.y, -Infinity) || !num(raw.z, -Infinity)) return issue('counters', 'every counter needs x, y and z (cm)');
+      if (raw.radius !== undefined && !num(raw.radius, 10)) return issue('counters', 'a counter\'s radius is in cm, 10 or more');
+      counters.push({ x: raw.x as number, y: raw.y as number, z: raw.z as number, radius: (raw.radius as number | undefined) ?? 250, ...(typeof raw.areaId === 'string' && raw.areaId ? { areaId: raw.areaId } : {}) });
+    }
+    return { success: true, data: { transferFee: c.transferFee, maxTransfer: max, dailyLimit: daily, transferCooldownSeconds: c.transferCooldownSeconds as number, confirmAbove: confirm, counters, requireCounter: c.requireCounter, nearbyRadius: c.nearbyRadius as number } };
   },
 };
 
 type Result = BankResult;
 const fail = (reason: string): { ok: false; reason: string } => ({ ok: false, reason });
 
+/** What a statement line is, so the page can mark wages and fines and filter by them. */
+export type LineKind = 'wage' | 'fine' | 'transferIn' | 'transferOut' | 'deposit' | 'withdrawal' | 'refund' | 'other';
 /** One line of a vault statement, newest first. */
-export interface StatementLine { at: string; delta: number; balance: number; reason: string }
+export interface StatementLine { at: string; delta: number; balance: number; reason: string; kind: LineKind }
 /** Someone this character sent money to lately, for the counter's quick picks. */
 export interface Payee { id: string; name: string }
 /** What a transfer would look like, before the player confirms it. */
@@ -42,7 +75,22 @@ export interface BankView {
   fee: number;
   maxTransfer: number;
   payees: Payee[];
+  /** Graduates standing close by, nearest first: one click instead of asking for their vault number. */
+  nearby: Payee[];
+  /** Ask before moving this much or more (0: never). */
+  confirmAbove: number;
+  /** The day's transfer allowance and how much of it is used (limit 0: none). */
+  dailyLimit: number;
+  sentToday: number;
   lines: StatementLine[];
+}
+
+/** What sb-gringotts needs from the game. main.ts has the real one; tests pass a fake. */
+export interface BankWorld {
+  /** Where this player is, in cm. */
+  position(source: number): { x: number; y: number; z: number } | null;
+  /** The map this player is on, when the game says. */
+  areaId?(source: number): string | null;
 }
 
 export type GringottsApi = SpellBoxGringottsApi & {
@@ -52,12 +100,19 @@ export type GringottsApi = SpellBoxGringottsApi & {
   statement(player: SpellBoxPlayer, limit?: number): Promise<StatementLine[]>;
   /** Opens the counter on the player's screen. */
   open(player: SpellBoxPlayer, tab?: string): Promise<void>;
+  /** Puts the teller spots on the 3rd eye (again, after sb-3rdeye restarts). Returns how many. */
+  attachEye(): number;
+  /** Hands the game in after the fact (positions, for counters and people nearby). */
+  useWorld(world: BankWorld): void;
+  /** How much of today's transfer allowance this character has used, in Knuts. */
+  sentToday(player: SpellBoxPlayer): number;
 };
 
-export interface GringottsOptions { resourceDir: string; config?: unknown }
+export interface GringottsOptions { resourceDir: string; config?: unknown; world?: BankWorld; now?: () => number }
 
 const PAYEES_KEY = 'gringotts.payees';
-const MAX_PAYEES = 6;
+const SENT_KEY = 'gringotts.sent';
+const MAX_PAYEES = 8;
 const TABS = ['counter', 'send', 'statement'];
 
 /** Whole Knuts only. Anything else (fractions, NaN, Infinity) comes out as NaN and is refused. */
@@ -83,6 +138,71 @@ export function register(sb: SpellBoxServerApi, options: GringottsOptions): Grin
   const coins = (p: SpellBoxPlayer, n: number, style: 'long' | 'short' = 'long') => formatCoins(n, style, p.language());
   const vaultCheck = (p: SpellBoxPlayer) => (p.data.stage === 'graduate' ? null : tr(p, 'noVault'));
   const fee = (amount: number) => (config.transferFee > 0 && amount > 0 ? Math.max(1, Math.round(amount * config.transferFee)) : 0);
+  const now = options.now ?? (() => Date.now());
+  let world: BankWorld | undefined = options.world;
+
+  /* ---- where the tellers are ---- */
+
+  const dist = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  /** Slack on "are you at a counter": the page stays usable a few steps back from the desk. */
+  const COUNTER_REACH = 600;
+  /** With `requireCounter`, null when they're at one, else why not. Without it, always null. */
+  const counterCheck = (p: SpellBoxPlayer): string | null => {
+    if (!config.requireCounter || !config.counters.length) return null;
+    const at = world?.position(p.source);
+    if (!at) return null; // no positions to go by: don't lock everyone out of their vault
+    const area = world?.areaId?.(p.source) ?? null;
+    const near = config.counters.some((c) => (!c.areaId || !area || c.areaId === area) && dist(at, c) <= c.radius + COUNTER_REACH);
+    return near ? null : tr(p, 'visitCounter');
+  };
+
+  /* ---- how much a character has sent today ---- */
+
+  const today = () => new Date(now()).toISOString().slice(0, 10);
+  const sentToday = (p: SpellBoxPlayer): number => {
+    const s = p.metadata.get<{ day?: unknown; total?: unknown }>(SENT_KEY);
+    return s && s.day === today() && typeof s.total === 'number' && Number.isFinite(s.total) && s.total > 0 ? Math.floor(s.total) : 0;
+  };
+  /** When each character last sent a transfer, for the pause between two. */
+  const lastSent = new Map<string, number>();
+
+  /* ---- what a statement line is ---- */
+
+  // Ledger lines are stored as text in whatever language the player had then. To tell wages from
+  // fines from transfers, each known line is turned into a pattern in every language we ship.
+  let patterns: { kind: LineKind; re: RegExp }[] | null = null;
+  let patternsAt = 0;
+  const KINDS: [LineKind, string, string[]][] = [
+    ['wage', 'jobs.wages', ['job']],
+    ['fine', 'auror.case.ledger', []],
+    ['deposit', 'gringotts.ledger.deposit', []],
+    ['withdrawal', 'gringotts.ledger.withdrawal', []],
+    ['transferOut', 'gringotts.ledger.transferTo', ['name', 'id', 'memo']],
+    ['transferIn', 'gringotts.ledger.transferFrom', ['name', 'id', 'memo']],
+    ['refund', 'gringotts.ledger.refunded', []],
+    ['refund', 'gringotts.ledger.returned', []],
+  ];
+  const buildPatterns = () => {
+    const out: { kind: LineKind; re: RegExp }[] = [];
+    const seen = new Set<string>();
+    for (const [kind, key, vars] of KINDS) {
+      for (const lang of Object.keys(locales)) {
+        const text = sb.i18n.t(lang, key, Object.fromEntries(vars.map((v) => [v, '\u0000'])));
+        if (!text || text === key) continue; // that resource isn't running
+        const source = `^${text.split('\u0000').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}`;
+        if (seen.has(`${kind}|${source}`)) continue;
+        seen.add(`${kind}|${source}`);
+        out.push({ kind, re: new RegExp(source, 'i') });
+      }
+    }
+    return out;
+  };
+  const kindOf = (reason: string): LineKind => {
+    // Built again every minute: sb-jobs or sb-auror may start after the bank does.
+    if (!patterns || now() - patternsAt > 60_000) { patterns = buildPatterns(); patternsAt = now(); }
+    return patterns.find((p) => p.re.test(reason))?.kind ?? 'other';
+  };
+
   /** Still the same character in play? Anything awaited can outlive a logout. */
   const stillHere = (p: SpellBoxPlayer) => sb.getPlayer(p.source)?.citizenId === p.citizenId;
 
@@ -114,6 +234,10 @@ export function register(sb: SpellBoxServerApi, options: GringottsOptions): Grin
     const amount = whole(rawAmount);
     if (!(amount > 0)) return no(p, 'howMuchSend');
     if (config.maxTransfer > 0 && amount > config.maxTransfer) return no(p, 'maxTransfer', { amount: coins(p, config.maxTransfer) });
+    if (config.dailyLimit > 0) {
+      const left = Math.max(0, config.dailyLimit - sentToday(p));
+      if (amount > left) return left > 0 ? no(p, 'dailyLeft', { amount: coins(p, left), limit: coins(p, config.dailyLimit) }) : no(p, 'dailyDone', { limit: coins(p, config.dailyLimit) });
+    }
     const to = String(rawTo ?? '').trim().toUpperCase();
     if (!/^[A-Z0-9-]{3,32}$/.test(to)) return no(p, 'noVaultFor', { id: to || '?' });
     if (to === p.citizenId) return no(p, 'ownVault');
@@ -132,13 +256,13 @@ export function register(sb: SpellBoxServerApi, options: GringottsOptions): Grin
     const n = Math.max(1, Math.min(50, whole(limit) || 30));
     // The money log mixes every account; ask for enough to fill a statement with vault lines.
     const rows = await sb.money.history(p.citizenId, 100);
-    return rows.filter((r) => r.account === 'gringotts').slice(0, n).map((r) => ({ at: r.at, delta: r.delta, balance: r.balance, reason: r.reason }));
+    return rows.filter((r) => r.account === 'gringotts').slice(0, n).map((r) => ({ at: r.at, delta: r.delta, balance: r.balance, reason: r.reason, kind: kindOf(r.reason) }));
   };
 
   const api: GringottsApi = {
     fee,
     deposit(p, rawAmount) {
-      const closed = vaultCheck(p);
+      const closed = vaultCheck(p) ?? counterCheck(p);
       if (closed) return fail(closed);
       const amount = whole(rawAmount);
       if (!(amount > 0)) return no(p, 'howMuchDeposit');
@@ -147,7 +271,7 @@ export function register(sb: SpellBoxServerApi, options: GringottsOptions): Grin
       return { ok: true, message: tr(p, 'deposited', { amount: coins(p, amount), vault: coins(p, p.money.get('gringotts')) }) };
     },
     withdraw(p, rawAmount) {
-      const closed = vaultCheck(p);
+      const closed = vaultCheck(p) ?? counterCheck(p);
       if (closed) return fail(closed);
       const amount = whole(rawAmount);
       if (!(amount > 0)) return no(p, 'howMuchWithdraw');
@@ -157,6 +281,9 @@ export function register(sb: SpellBoxServerApi, options: GringottsOptions): Grin
     },
     async transfer(p, to, amount, note) {
       if (sending.has(p.citizenId)) return no(p, 'stillCounting');
+      const away = counterCheck(p);
+      if (away) return fail(away);
+      if (config.transferCooldownSeconds > 0 && now() - (lastSent.get(p.citizenId) ?? -Infinity) < config.transferCooldownSeconds * 1000) return no(p, 'stillCounting');
       sending.add(p.citizenId);
       try {
         const q = await quote(p, to, amount);
@@ -181,7 +308,12 @@ export function register(sb: SpellBoxServerApi, options: GringottsOptions): Grin
           return no(p, 'bounced');
         }
         if (them) them.notify(tr(them, 'received', { name: sender, amount: coins(them, q.amount), memo }), 'success');
-        if (stillHere(p)) rememberPayee(p, { id: q.to, name: q.name });
+        lastSent.set(p.citizenId, now());
+        if (lastSent.size > 2000) { const old = now() - 60_000; for (const [k, t] of lastSent) if (t < old) lastSent.delete(k); }
+        if (stillHere(p)) {
+          rememberPayee(p, { id: q.to, name: q.name });
+          if (config.dailyLimit > 0) p.metadata.set(SENT_KEY, { day: today(), total: sentToday(p) + q.amount });
+        }
         return { ok: true, message: q.fee ? tr(p, 'sentFee', { amount: coins(p, q.amount), name: q.name, fee: coins(p, q.fee) }) : tr(p, 'sent', { amount: coins(p, q.amount), name: q.name }) };
       } finally {
         sending.delete(p.citizenId);
@@ -190,18 +322,58 @@ export function register(sb: SpellBoxServerApi, options: GringottsOptions): Grin
     quote,
     statement,
     async open(p, tab = 'counter') {
-      if (vaultCheck(p)) { p.notify(tr(p, 'noVault'), 'error'); return; }
+      const closed = vaultCheck(p) ?? counterCheck(p);
+      if (closed) { p.notify(closed, 'error'); return; }
       const view = await viewFor(p, tab);
       if (!stillHere(p)) return;
       watching.add(p.source);
       p.push('gringotts:open', view);
     },
+    attachEye() {
+      let eye: ReturnType<typeof getThirdEye>;
+      try { eye = getThirdEye(); } catch { return 0; }
+      if (!eye) return 0;
+      try { eye.removeResource('sb-gringotts'); } catch { /* an older sb-3rdeye */ }
+      config.counters.forEach((c, i) => {
+        eye!.addSphereZone({ center: { x: c.x, y: c.y, z: c.z }, radius: c.radius, ...(c.areaId ? { areaId: c.areaId } : {}) }, [{
+          name: 'teller', label: 'gringotts.eye.teller', icon: 'coins', distance: c.radius + COUNTER_REACH, group: 'gringotts.eye.group',
+          canInteract: ({ player }) => player.data.stage === 'graduate',
+          onSelect: ({ player }) => { void api.open(player, 'counter'); },
+        }, {
+          name: 'statement', label: 'gringotts.eye.statement', icon: 'scroll', distance: c.radius + COUNTER_REACH, group: 'gringotts.eye.group', order: 1,
+          canInteract: ({ player }) => player.data.stage === 'graduate',
+          onSelect: ({ player }) => { void api.open(player, 'statement'); },
+        }, {
+          // Students see the desk too, and are told why it isn't for them yet.
+          name: 'tooYoung', label: 'gringotts.eye.teller', icon: 'coins', distance: c.radius + COUNTER_REACH, group: 'gringotts.eye.group',
+          canInteract: ({ player }) => player.data.stage !== 'graduate', disabled: 'gringotts.eye.noVault',
+        }], { resource: 'sb-gringotts', id: `sb-gringotts:counter:${i}` });
+      });
+      return config.counters.length;
+    },
+    useWorld(w) { world = w; },
+    sentToday,
   };
 
   /* ---- the counter page ---- */
 
   /** Who has the counter open, by source: they hear about every coin that moves while it is. */
   const watching = new Set<number>();
+
+  /** Graduates standing close enough to hand a vault number over, nearest first. */
+  const nearby = (p: SpellBoxPlayer): Payee[] => {
+    if (!world || !(config.nearbyRadius > 0)) return [];
+    const me = world.position(p.source);
+    if (!me) return [];
+    const out: { id: string; name: string; d: number }[] = [];
+    for (const other of sb.getPlayers()) {
+      if (other.source === p.source || other.data.stage !== 'graduate') continue;
+      const at = world.position(other.source);
+      const d = at ? dist(me, at) : Infinity;
+      if (d <= config.nearbyRadius) out.push({ id: other.citizenId, name: fullName(other), d });
+    }
+    return out.sort((a, b) => a.d - b.d).slice(0, 8).map(({ id, name }) => ({ id, name }));
+  };
 
   const viewFor = async (p: SpellBoxPlayer, tab: string): Promise<BankView> => ({
     tab: TABS.includes(tab) ? tab : 'counter',
@@ -211,6 +383,10 @@ export function register(sb: SpellBoxServerApi, options: GringottsOptions): Grin
     fee: config.transferFee,
     maxTransfer: config.maxTransfer,
     payees: payees(p),
+    nearby: nearby(p),
+    confirmAbove: config.confirmAbove,
+    dailyLimit: config.dailyLimit,
+    sentToday: sentToday(p),
     lines: await statement(p, 30),
   });
 
@@ -221,10 +397,15 @@ export function register(sb: SpellBoxServerApi, options: GringottsOptions): Grin
     p.push('gringotts:balance', {
       purse: p.money.get('purse'),
       vault: p.money.get('gringotts'),
-      line: account === 'gringotts' ? { at: new Date().toISOString(), delta, balance: amount, reason } : null,
+      line: account === 'gringotts' ? { at: new Date(now()).toISOString(), delta, balance: amount, reason, kind: kindOf(reason) } : null,
+      sentToday: sentToday(p),
     });
   });
   sb.on('player:unloaded', (_c: string, source: number) => { watching.delete(source); });
+
+  /** The page only talks while it's open: a callback from a closed counter is somebody typing packets. */
+  const atDesk = <I, O>(fn: (p: SpellBoxPlayer, i: I) => O) => (p: SpellBoxPlayer, i: I): O | { ok: false; reason: string } =>
+    (watching.has(p.source) ? fn(p, i) : no(p, 'refusedCounter'));
 
   const amountIn = (v: unknown): number => {
     const a = (v as { amount?: unknown } | null)?.amount;
@@ -238,10 +419,10 @@ export function register(sb: SpellBoxServerApi, options: GringottsOptions): Grin
   };
   const opts = <T>(validate: (v: unknown) => T) => ({ validate, perSecond: 5 });
 
-  sb.callbacks.register('sb-gringotts:deposit', (p, i: { amount: number }) => api.deposit(p, i.amount), opts((v) => ({ amount: amountIn(v) })));
-  sb.callbacks.register('sb-gringotts:withdraw', (p, i: { amount: number }) => api.withdraw(p, i.amount), opts((v) => ({ amount: amountIn(v) })));
-  sb.callbacks.register('sb-gringotts:quote', (p, i: { to: string; amount: number }) => quote(p, i.to, i.amount), opts((v) => ({ to: toIn(v), amount: amountIn(v) })));
-  sb.callbacks.register('sb-gringotts:transfer', (p, i: { to: string; amount: number; note: string }) => api.transfer(p, i.to, i.amount, i.note), opts((v) => ({
+  sb.callbacks.register('sb-gringotts:deposit', atDesk((p, i: { amount: number }) => api.deposit(p, i.amount)), opts((v) => ({ amount: amountIn(v) })));
+  sb.callbacks.register('sb-gringotts:withdraw', atDesk((p, i: { amount: number }) => api.withdraw(p, i.amount)), opts((v) => ({ amount: amountIn(v) })));
+  sb.callbacks.register('sb-gringotts:quote', atDesk((p, i: { to: string; amount: number }) => quote(p, i.to, i.amount)), opts((v) => ({ to: toIn(v), amount: amountIn(v) })));
+  sb.callbacks.register('sb-gringotts:transfer', atDesk((p, i: { to: string; amount: number; note: string }) => api.transfer(p, i.to, i.amount, i.note)), opts((v) => ({
     to: toIn(v), amount: amountIn(v), note: cleanNote((v as { note?: unknown } | null)?.note),
   })));
   sb.callbacks.register('sb-gringotts:statement', async (p) => ({ ok: true, lines: await statement(p, 50) }), { perSecond: 2 });
@@ -256,6 +437,8 @@ export function register(sb: SpellBoxServerApi, options: GringottsOptions): Grin
   const amountOf = (args: string[]) => parseCoins(args.join(' '));
 
   const chatStatement = async (p: SpellBoxPlayer, source: number) => {
+    const away = counterCheck(p);
+    if (away) return say(source, away);
     const rows = await statement(p, 10);
     say(source, tr(p, 'statement.vault', { id: p.citizenId, amount: coins(p, p.money.get('gringotts')) }));
     if (!rows.length) return say(source, tr(p, 'statement.empty'));
@@ -283,7 +466,15 @@ export function register(sb: SpellBoxServerApi, options: GringottsOptions): Grin
   sb.commands.register('statement', { help: 'gringotts.help.statement', graduatesOnly: true }, (p, _a, source) => chatStatement(p!, source));
 
   /** The counter: a page with deposits, withdrawals, transfers and the statement. */
-  sb.commands.register('gringotts', { help: 'gringotts.help.gringotts', graduatesOnly: true }, async (p, args) => {
+  sb.commands.register('gringotts', { help: 'gringotts.help.gringotts', graduatesOnly: true }, async (p, args, source) => {
+    // Staff: where am I standing, written the way config/gringotts.json wants a counter.
+    if ((args[0] ?? '').toLowerCase() === 'here') {
+      if (!sb.permissions.has(source, 'admin.gringotts')) return say(source, tr(p!, 'refusedCounter'));
+      const at = world?.position(source);
+      if (!at) return say(source, tr(p!, 'ui.wentWrong'));
+      const area = world?.areaId?.(source);
+      return say(source, JSON.stringify({ x: Math.round(at.x), y: Math.round(at.y), z: Math.round(at.z), radius: 250, ...(area ? { areaId: area } : {}) }));
+    }
     const tab = ({ send: 'send', transfer: 'send', statement: 'statement' } as Record<string, string>)[(args[0] ?? '').toLowerCase()] ?? 'counter';
     await api.open(p!, tab);
   });
