@@ -410,3 +410,269 @@ describe('sb-shops', () => {
     assert.equal(JSON.parse(row.stock)[0].count, 0);
   });
 });
+
+describe('sb-shops config: what ships with it', () => {
+  it('keeps new price lists and ready-made shops under an owner\'s own file', () => {
+    // A file from before clothiers and pubs: four price lists, nothing else.
+    const old = { levy: 0.05, catalogues: { honeydukes: { label: 'Sweets by Flume', items: { chocolate_frog: '9s' } } }, shops: [] };
+    const merged = shopsSchema.safeParse(old);
+    assert.ok(merged.success);
+    assert.equal(merged.data.catalogues.honeydukes!.label, 'Sweets by Flume', 'theirs wins by name');
+    assert.deepEqual(Object.keys(merged.data.catalogues.honeydukes!.items), ['chocolate_frog']);
+    assert.equal(merged.data.catalogues.gladrags!.items.Head_020, coins(5), 'the clothiers arrive anyway');
+    assert.equal(merged.data.templates.gladrags!.type, 'clothing');
+    assert.equal(merged.data.consumables.items.butterbeer!.heal, 8);
+
+    const own = shopsSchema.safeParse({ ...old, shipped: false });
+    assert.ok(own.success);
+    assert.deepEqual(Object.keys(own.data.catalogues), ['honeydukes']);
+    assert.deepEqual(Object.keys(own.data.templates), ['honeydukes'], 'ready-made shops without their price list are not offered');
+
+    const tuned = shopsSchema.safeParse({ consumables: { items: { butterbeer: { kind: 'drink', heal: 50 }, pumpkin_juice: false } }, templates: { hogs_head: false } });
+    assert.ok(tuned.success);
+    assert.equal(tuned.data.consumables.items.butterbeer!.heal, 50);
+    assert.equal(tuned.data.consumables.items.pumpkin_juice, undefined);
+    assert.equal(tuned.data.consumables.items.tea!.kind, 'drink');
+    assert.equal(tuned.data.templates.hogs_head, undefined);
+
+    assert.equal(shopsSchema.safeParse({ wholesale: 2 }).success, false);
+    assert.equal(shopsSchema.safeParse({ shops: [{ ...SHOPS[0], type: 'weapons' }] }).success, false);
+    assert.equal(shopsSchema.safeParse({ consumables: { items: { tea: { heal: 500 } } } }).success, false);
+  });
+});
+
+describe('sb-shops: clothiers, food and drink', () => {
+  let w: World;
+  afterEach(async () => { await w?.stop(); });
+
+  const PREMISES = [
+    { id: 'gladrags', label: 'Gladrags Wizardwear', kind: 'ministry', type: 'clothing', catalogue: 'gladrags', spot: here },
+    { id: 'broomsticks', label: 'The Three Broomsticks', kind: 'ministry', type: 'food', catalogue: 'three_broomsticks', spot: { ...here, x: 2000 } },
+    { id: 'tailor', label: 'Twilfitt and Tatting\'s', kind: 'deed', type: 'clothing', catalogue: 'malkins', deedPrice: '10g', spot: { ...here, x: 4000 } },
+  ];
+  const X: Record<string, number> = { gladrags: 0, broomsticks: 2000, tailor: 4000 };
+  const spots = new Map<number, typeof here>();
+  /** What the pretend game was asked to do. */
+  const drawn: { source: number; slot: string; gear: string | null }[] = [];
+  const healed: { source: number; percent: number }[] = [];
+  const put: string[] = [];
+  const start = async (shops: Record<string, unknown> = {}) => {
+    spots.clear(); drawn.length = 0; healed.length = 0; put.length = 0;
+    w = await boot({
+      school: { allowMatureStudents: true },
+      resources: ['sb-characters', 'sb-school', 'sb-jobs', 'sb-gringotts', 'sb-shops'],
+      shops: { shops: PREMISES, ...shops },
+      shopsWorld: {
+        where: (s) => spots.get(s) ?? here,
+        tryOn: (source, slot, gear) => { drawn.push({ source, slot, gear }); return true; },
+        heal: (source, percent) => { healed.push({ source, percent }); return true; },
+        wear: (_p, item) => { put.push(item); return true; },
+      },
+    });
+  };
+  const visit = async (id: number, shop: string) => {
+    spots.set(id, { ...here, x: X[shop]! });
+    await w.host.command(id, '/shop');
+  };
+  let cbId = 1000;
+  const call = async (player: number, name: string, input: unknown) => {
+    const id = ++cbId;
+    await w.host.callClient(player, 'spellbox:cb', { id, name, input });
+    await flush();
+    const reply = w.host.players.get(player)!.events.find((e) => e.name === 'spellbox:cbr' && e.payload.id === id)!.payload;
+    return reply.ok ? reply.result : { ok: false, reason: reply.error };
+  };
+  const ask = (id: number) => w.host.players.get(id)!.events.filter((e) => e.name === 'spellbox:push' && e.payload.event === 'ui').at(-1)?.payload.payload;
+  const answer = async (id: number, value: unknown) => {
+    await flush();
+    await w.host.callClient(id, 'spellbox:uiResult', { id: ask(id).id, value });
+    await flush();
+  };
+  const opened = (id: number) => w.host.players.get(id)!.events.filter((e) => e.name === 'spellbox:push' && e.payload.event === 'shops:open').map((e) => e.payload.payload);
+  const said = (id: number) => w.host.players.get(id)!.chat.join('\n');
+
+  it('fills a clothier from GearIDs, sorted by where things are worn', async () => {
+    await start();
+    await playable(w, 1, 'acc-1', 'female mature');
+    await visit(1, 'gladrags');
+    const view = opened(1).at(-1);
+    assert.equal(view.shop.type, 'clothing');
+    assert.equal(view.fitting, true);
+    assert.equal(view.shelves.length, 67);
+    const hat = view.shelves.find((s: { item: string }) => s.item === 'hat_top');
+    assert.ok(hat, 'the Stylish Top Hat is the wardrobe\'s own hat_top');
+    assert.deepEqual([hat.label, hat.group, hat.wear, hat.price], ['Stylish Top Hat', 'head', 'head', coins(5)]);
+    assert.deepEqual(w.sb.items.get('gear_head_055')?.gear, { slot: 'head', id: 'Head_055' });
+    assert.deepEqual([...new Set(view.shelves.map((s: { group: string }) => s.group))].sort(), ['back', 'face', 'hands', 'head', 'neck', 'outfit']);
+    assert.equal(getShops()!.get('gladrags')!.type, 'clothing');
+  });
+
+  it('draws what you try on, and takes it off when you leave without buying', async () => {
+    await start();
+    await playable(w, 1, 'acc-1', 'female mature');
+    await visit(1, 'gladrags');
+    const on = await call(1, 'sb-shops:tryon', { shop: 'gladrags', item: 'hat_top' });
+    assert.equal(on.ok, true, on.reason);
+    assert.deepEqual(on.view.trying, { head: 'hat_top' });
+    assert.deepEqual(drawn.at(-1), { source: 1, slot: 'head', gear: 'Head_020' });
+    // Another hat takes its place; a scarf goes on as well.
+    await call(1, 'sb-shops:tryon', { shop: 'gladrags', item: 'gear_head_055' });
+    const two = await call(1, 'sb-shops:tryon', { shop: 'gladrags', item: 'scarf_wool' });
+    assert.deepEqual(two.view.trying, { head: 'gear_head_055', neck: 'scarf_wool' });
+    // The same piece again takes it off.
+    const off = await call(1, 'sb-shops:tryon', { shop: 'gladrags', item: 'scarf_wool' });
+    assert.deepEqual(off.view.trying, { head: 'gear_head_055' });
+    assert.deepEqual(drawn.at(-1), { source: 1, slot: 'neck', gear: null });
+    assert.equal((await call(1, 'sb-shops:tryon', { shop: 'gladrags', item: 'chocolate_frog' })).ok, false, 'only what is on these shelves, and only clothes');
+
+    assert.equal(w.sb.getPlayer(1)!.items.count('gear_head_055'), 0, 'trying on gives nothing');
+    await call(1, 'sb-shops:close', { shop: 'gladrags' });
+    assert.deepEqual(drawn.at(-1), { source: 1, slot: 'head', gear: null }, 'it comes off at the door');
+    assert.equal((await call(1, 'sb-shops:tryon', { shop: 'gladrags', item: 'hat_top' })).ok, false, 'not from the street');
+  });
+
+  it('puts bought clothes in the satchel, and on you if you had them on', async () => {
+    await start();
+    await playable(w, 1, 'acc-1', 'female mature');
+    const p = w.sb.getPlayer(1)!;
+    p.money.set('purse', coins(10), 'test');
+    await visit(1, 'gladrags');
+    await call(1, 'sb-shops:tryon', { shop: 'gladrags', item: 'hat_top' });
+    await call(1, 'sb-shops:tryon', { shop: 'gladrags', item: 'scarf_wool' });
+    const r = await call(1, 'sb-shops:buy', { shop: 'gladrags', basket: [{ item: 'hat_top', count: 1 }, { item: 'gloves_leather_black', count: 1 }], total: coins(5) + coins(1, 6), pay: 'purse' });
+    assert.equal(r.ok, true, r.reason);
+    assert.equal(p.items.count('hat_top'), 1);
+    assert.equal(p.items.count('gloves_leather_black'), 1);
+    assert.deepEqual(put, ['hat_top'], 'only the piece that was on is worn out of the shop');
+    assert.deepEqual(r.view.trying, { neck: 'scarf_wool' }, 'the scarf they did not buy is still only tried on');
+    assert.equal(p.money.get('purse'), coins(10) - coins(6, 6));
+  });
+
+  it('leaves the looking glass out when try-on is off', async () => {
+    await start({ clothing: { tryOn: false } });
+    await playable(w, 1, 'acc-1', 'female mature');
+    await visit(1, 'gladrags');
+    assert.equal(opened(1).at(-1).fitting, false);
+    assert.equal((await call(1, 'sb-shops:tryon', { shop: 'gladrags', item: 'hat_top' })).ok, false);
+    assert.equal(drawn.length, 0);
+  });
+
+  it('makes food and drink usable: a moment to have it, a little health back', async () => {
+    await start();
+    await playable(w, 1, 'acc-1', 'female mature');
+    const p = w.sb.getPlayer(1)!;
+    p.money.set('purse', coins(1), 'test');
+    await visit(1, 'broomsticks');
+    const view = opened(1).at(-1);
+    assert.equal(view.fitting, false, 'no looking glass in a pub');
+    const beer = view.shelves.find((s: { item: string }) => s.item === 'butterbeer');
+    assert.deepEqual([beer.group, beer.heal], ['drink', 8]);
+    assert.equal(view.shelves.find((s: { item: string }) => s.item === 'beef_stew').group, 'food');
+    const r = await call(1, 'sb-shops:buy', { shop: 'broomsticks', basket: [{ item: 'butterbeer', count: 2 }], total: coins(0, 4), pay: 'purse' });
+    assert.equal(r.ok, true, r.reason);
+
+    const slot = p.items.list().find((i) => i.name === 'butterbeer')!.slot;
+    // Walking off before it's finished: nothing is drunk.
+    const spilt = w.sb.items.use(p, slot);
+    await flush();
+    assert.equal(ask(1).kind, 'progress');
+    await answer(1, false);
+    assert.equal(await spilt, false);
+    assert.equal(p.items.count('butterbeer'), 2);
+    assert.equal(healed.length, 0);
+
+    const drunk = w.sb.items.use(p, slot);
+    await answer(1, true);
+    assert.equal(await drunk, true);
+    assert.equal(p.items.count('butterbeer'), 1);
+    assert.deepEqual(healed, [{ source: 1, percent: 8 }]);
+  });
+
+  it('keeps firewhisky from students', async () => {
+    await start();
+    await playable(w, 1, 'acc-1', 'female');
+    const p = w.sb.getPlayer(1)!;
+    assert.equal(p.data.stage, 'student');
+    p.money.set('purse', coins(2), 'test');
+    await visit(1, 'broomsticks');
+    assert.equal(opened(1).at(-1).me.ofAge, false);
+    const no = await call(1, 'sb-shops:buy', { shop: 'broomsticks', basket: [{ item: 'firewhisky', count: 1 }], total: coins(0, 7), pay: 'purse' });
+    assert.equal(no.ok, false);
+    assert.equal(p.items.count('firewhisky'), 0);
+    // One slipped to them by an older student stays corked too.
+    p.items.add('firewhisky', 1);
+    assert.equal(await w.sb.items.use(p, p.items.list().find((i) => i.name === 'firewhisky')!.slot), false);
+    assert.equal(p.items.count('firewhisky'), 1);
+  });
+
+  it('leaves food alone when consumables are off', async () => {
+    await start({ consumables: { enabled: false } });
+    await playable(w, 1, 'acc-1', 'female mature');
+    const p = w.sb.getPlayer(1)!;
+    p.items.add('butterbeer', 1);
+    assert.equal(await w.sb.items.use(p, p.items.list().find((i) => i.name === 'butterbeer')!.slot), false);
+    assert.equal(p.items.count('butterbeer'), 1);
+  });
+
+  it('lets a Proprietor order stock from the supplier out of the till', async () => {
+    await start({ wholesale: 0.5, levy: 0 });
+    await playable(w, 1, 'acc-1', 'female mature');
+    await playable(w, 2, 'acc-2', 'female mature');
+    const owner = w.sb.getPlayer(1)!;
+    owner.money.set('gringotts', coins(10), 'test');
+    owner.money.set('purse', coins(10), 'test');
+    await visit(1, 'tailor');
+    assert.equal((await call(1, 'sb-shops:deed', { shop: 'tailor', action: 'buy' })).ok, true);
+    const view = (await call(1, 'sb-shops:view', { shop: 'tailor', tab: 'stock' })).view;
+    assert.equal(view.can.order, true);
+    const robe = view.supply.find((x: { item: string }) => x.item === 'robe_traditional');
+    assert.deepEqual([robe.list, robe.cost], [coins(3), Math.round(coins(3) / 2)]);
+
+    const broke = await call(1, 'sb-shops:order', { shop: 'tailor', item: 'robe_traditional', count: 2, price: robe.cost });
+    assert.equal(broke.ok, false, 'an empty till orders nothing');
+    await call(1, 'sb-shops:till', { shop: 'tailor', action: 'deposit', amount: coins(5) });
+    assert.equal((await call(1, 'sb-shops:order', { shop: 'tailor', item: 'robe_traditional', count: 2, price: 1 })).ok, false, 'at the price on the page only');
+    assert.equal((await call(1, 'sb-shops:order', { shop: 'tailor', item: 'butterbeer', count: 1, price: 1 })).ok, false, 'only what the supplier carries');
+    const ok = await call(1, 'sb-shops:order', { shop: 'tailor', item: 'robe_traditional', count: 2, price: robe.cost });
+    assert.equal(ok.ok, true, ok.reason);
+    const shop = getShops()!.get('tailor')!;
+    assert.equal(shop.till, coins(5) - 2 * robe.cost);
+    assert.deepEqual(shop.stock, [{ item: 'robe_traditional', count: 2, price: coins(3) }]);
+    assert.equal(ok.view.till.ledger[0].kind, 'supply');
+
+    // A customer buys one, tries it on first, and the takings land in the till.
+    const buyer = w.sb.getPlayer(2)!;
+    buyer.money.set('purse', coins(5), 'test');
+    await visit(2, 'tailor');
+    assert.equal(opened(2).at(-1).can.order, false);
+    assert.equal(opened(2).at(-1).supply, null);
+    assert.equal((await call(2, 'sb-shops:order', { shop: 'tailor', item: 'robe_traditional', count: 1, price: robe.cost })).ok, false);
+    assert.equal((await call(2, 'sb-shops:tryon', { shop: 'tailor', item: 'robe_traditional' })).ok, true);
+    assert.equal((await call(2, 'sb-shops:buy', { shop: 'tailor', basket: [{ item: 'robe_traditional', count: 1 }], total: coins(3), pay: 'purse' })).ok, true);
+    assert.equal(getShops()!.get('tailor')!.till, coins(8) - 2 * robe.cost);
+    assert.deepEqual(put, ['robe_traditional']);
+  });
+
+  it('puts up a ready-made shop, remembers what it is for, and restocks it from a list', async () => {
+    await start({ shops: [] });
+    await playable(w, 1, 'acc-owner', 'female mature');
+    const making = w.host.command(1, '/shopadmin create');
+    await flush();
+    assert.ok(ask(1).items.some((i: { value: string }) => i.value === 'hogs_head'), 'the ready-made shops are offered first');
+    await answer(1, 'hogs_head');
+    await answer(1, '');
+    await making;
+    const pub = getShops()!.get('the_hog_s_head')!;
+    assert.deepEqual([pub.label, pub.kind, pub.type, pub.catalogue], ["The Hog's Head", 'ministry', 'food', 'hogs_head']);
+    assert.equal(pub.stock.length, 6);
+
+    await w.host.command(1, '/shopadmin restock the_hog_s_head honeydukes');
+    assert.equal(getShops()!.get('the_hog_s_head')!.stock.length, 18);
+    await w.host.command(1, '/shopadmin type the_hog_s_head general');
+    assert.equal(getShops()!.get('the_hog_s_head')!.type, 'general');
+    await w.shops!.flush();
+    const row = (await w.core.db.selectFrom('sb_shops' as never).selectAll().execute() as { id: string; type: string; catalogue: string }[]).find((r) => r.id === 'the_hog_s_head')!;
+    assert.deepEqual([row.type, row.catalogue], ['general', 'honeydukes']);
+    assert.match(said(1), /Added 12 lines from Honeydukes/);
+  });
+});

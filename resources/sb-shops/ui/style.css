@@ -232,9 +232,26 @@
 .coinbox .reads .bad { color: #ffcbc3; font-family: var(--display); font-size: 12px; }
 
 /* ---------- shelf search, quiet states ---------- */
-.toolbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; margin-bottom: 12px; padding: 6px 12px; border: 1px solid rgba(212,175,55,.18); border-radius: 4px; background: rgba(8,9,20,.92); backdrop-filter: blur(4px); }
+.toolbar { position: sticky; top: 0; z-index: 2; display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; padding: 6px 12px 8px; border: 1px solid rgba(212,175,55,.18); border-radius: 4px; background: rgba(8,9,20,.96); }
+.toolbar .find { display: flex; align-items: center; gap: 10px; }
 .toolbar .sicon { color: var(--gold); font-size: 16px; display: grid; }
-.toolbar .search { flex: 1; font-size: 17px; padding: 4px 2px; border: 0; background: transparent; }
+.toolbar .search { flex: 1; min-width: 0; font-size: 17px; padding: 4px 2px; border: 0; background: transparent; }
+
+/* ---------- chips: one for each kind of ware on the shelves ---------- */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; border-top: 1px solid rgba(212,175,55,.12); }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer; padding: 4px 10px 3px; border-radius: 14px;
+  background: transparent; border: 1px solid rgba(212,175,55,.2); color: var(--text-dim);
+  font-family: var(--display); font-size: 10.5px; letter-spacing: .13em; text-transform: uppercase; white-space: nowrap;
+  transition: color .15s, border-color .15s, background .15s;
+}
+.chip .sb-glyph { font-size: 14px; color: var(--gold); }
+.chip em { font-style: normal; font-size: 10px; letter-spacing: 0; opacity: .6; font-variant-numeric: lining-nums tabular-nums; }
+.chip:hover { color: var(--gold-hi); border-color: rgba(212,175,55,.5); }
+.chip:focus-visible, .try:focus-visible, .worn:focus-visible { outline: 1px solid var(--gold-hi); outline-offset: 2px; }
+.chip.on { color: #1a1206; background: linear-gradient(180deg, var(--gold-hi), var(--gold)); border-color: var(--gold-hi); }
+.chip.on .sb-glyph { color: #1a1206; }
+.chip.on em { opacity: .75; }
 .nomatch { padding: 30px 0; text-align: center; }
 .ware.full { cursor: default; }
 .ware.full:hover { transform: none; }
@@ -258,3 +275,73 @@
 .coinbox .reads { opacity: 0; transition: opacity .15s; }
 .coinbox:focus-within .reads { opacity: 1; }
 .purse .coins { gap: .7em; letter-spacing: .02em; }
+
+/* ---------- wares: what you can't have yet, what restores you, what you can try on ---------- */
+.ware.dear .price .coins, .ware.dear .price .cn { color: #b9a6a2; }
+.ware.dear .price .disc { filter: saturate(.35) brightness(.8); }
+.ware.dear .pic { opacity: .7; }
+.ware .heal { display: inline-flex; align-items: center; gap: 4px; font-family: var(--display); font-size: 11px; letter-spacing: .06em; color: #a9dcae; font-variant-numeric: lining-nums; }
+.ware .heal .sb-glyph { font-size: 12px; }
+.ware .try {
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer; margin-top: 2px; padding: 4px 12px 3px; border-radius: 12px;
+  background: rgba(10,11,24,.6); border: 1px solid rgba(212,175,55,.3); color: var(--text-dim);
+  font-family: var(--display); font-size: 10px; letter-spacing: .16em; text-transform: uppercase; transition: color .15s, border-color .15s, background .15s;
+}
+.ware .try .sb-glyph { font-size: 13px; color: var(--gold); }
+.ware .try:hover:not(:disabled) { color: var(--gold-hi); border-color: var(--gold); background: rgba(212,175,55,.1); }
+.ware .try.on { color: #1a1206; background: linear-gradient(180deg, var(--gold-hi), var(--gold)); border-color: var(--gold-hi); }
+.ware .try.on .sb-glyph { color: #1a1206; }
+.ware.wearing { border-color: rgba(244,220,138,.7); box-shadow: 0 0 0 1px rgba(244,220,138,.35), 0 0 22px rgba(212,175,55,.2); }
+.sub .trade { font-family: var(--display); font-style: normal; font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: var(--gold); padding-right: 12px; border-right: 1px solid rgba(212,175,55,.25); }
+.sub .lic { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- ordering from the supplier ---------- */
+.supplyrow .facts { align-items: center; gap: 12px; }
+.coins.each { font-size: 15px; }
+.intill { font-style: normal; white-space: nowrap; }
+.intill .coins { font-size: 14px; }
+.supplyrow .doit .btn { min-width: 170px; }
+
+/* ---------- the looking glass: a clothier's counter stands beside a mirror ---------- */
+#shop.fitting { grid-template-columns: auto auto; justify-content: center; gap: clamp(16px, 1.8vw, 34px); --glass-h: min(640px, 72vh); }
+#shop.fitting .counter { width: min(1180px, calc(94vw - var(--glass-h) * .5 - clamp(16px, 1.8vw, 34px))); }
+/* Dark everywhere but the glass, where the game stands the figure: the veil sits on the glass and its shadow is the dark. */
+#shop.fitting .veil { inset: auto; background: none; box-shadow: 0 0 0 200vmax rgba(5,6,14,.84); }
+.fitroom { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; width: calc(var(--glass-h) * .5); animation: fade-in .3s var(--ease); }
+.fit-title { font-family: var(--display); font-size: 12px; letter-spacing: .34em; text-transform: uppercase; color: var(--gold); text-shadow: 0 0 12px rgba(0,0,0,.9); }
+.mirror { position: relative; width: 100%; height: var(--glass-h); cursor: ew-resize; }
+.mirror .glass { position: absolute; inset: 12px; border-radius: 2px; }
+/* Square-cornered on purpose: the game draws the backdrop behind the figure as a rectangle. */
+.mirror .arch {
+  position: absolute; inset: 0; border-radius: 4px; pointer-events: none;
+  border: 2px solid rgba(212,175,55,.75);
+  box-shadow: inset 0 0 0 5px rgba(10,11,24,.35), inset 0 0 0 6px rgba(212,175,55,.35), 0 0 0 1px rgba(0,0,0,.6), 0 0 40px rgba(212,175,55,.12), inset 0 0 60px rgba(212,175,55,.08);
+}
+.mirror .arch::before, .mirror .arch::after { content: ''; position: absolute; left: 50%; transform: translateX(-50%); width: 16px; height: 16px; background: var(--gold-hi); -webkit-mask: var(--sb-twinkle) center / contain no-repeat; mask: var(--sb-twinkle) center / contain no-repeat; }
+.mirror .arch::before { top: -10px; }
+.mirror .arch::after { bottom: -9px; width: 12px; height: 12px; -webkit-mask-image: var(--sb-lozenge); mask-image: var(--sb-lozenge); }
+/* No live figure (the game said no, or a browser): an engraved one stands in. */
+.mirror.off .glass {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 220'%3E%3Cg fill='%23d4af37' fill-opacity='.16' stroke='%23f4dc8a' stroke-opacity='.4' stroke-width='.6'%3E%3Ccircle cx='50' cy='24' r='11'/%3E%3Cpath d='M50 37c-12 0-20 6-22 16l-7 54c-1 5 6 6 7 1l6-38 2 60-6 76c0 4 7 5 8 1l10-70 2 0 10 70c1 4 8 3 8-1l-6-76 2-60 6 38c1 5 8 4 7-1l-7-54c-2-10-10-16-22-16Z'/%3E%3C/g%3E%3C/svg%3E") 50% 58% / 60% auto no-repeat,
+    radial-gradient(ellipse at 50% 30%, rgba(40,46,92,.55), rgba(8,9,20,.9) 75%);
+}
+.wornlist { display: flex; flex-direction: column; gap: 5px; width: 100%; min-height: 26px; justify-content: center; }
+.worn {
+  display: grid; grid-template-columns: 16px 1fr 12px; align-items: center; gap: 8px; cursor: pointer; padding: 5px 10px; border-radius: 3px; text-align: left;
+  background: rgba(10,11,24,.8); border: 1px solid rgba(212,175,55,.28); color: var(--text);
+  font-family: var(--display); font-size: 11px; letter-spacing: .06em; transition: border-color .15s, color .15s;
+}
+.worn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.worn .sb-glyph { font-size: 14px; color: var(--gold); }
+.worn .sb-glyph:last-child { font-size: 9px; color: var(--text-dim); }
+.worn:hover:not(:disabled) { border-color: var(--err); color: #ffcbc3; }
+.fitroom .fine { text-shadow: 0 1px 6px rgba(0,0,0,.9); font-size: 13px; line-height: 1.3; }
+#shop.fitting .split { grid-template-columns: 1fr 300px; gap: 16px; }
+#shop.fitting .wares { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px; }
+@media (min-width: 1600px) {
+  #shop.fitting { --glass-h: min(760px, 74vh); }
+  #shop.fitting .split { grid-template-columns: 1fr 340px; gap: 22px; }
+  #shop.fitting .wares { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+}
+@media (prefers-reduced-motion: reduce) { .fitroom { animation: none !important; } }

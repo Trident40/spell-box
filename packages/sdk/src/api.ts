@@ -1079,6 +1079,10 @@ export interface ShopInfo {
   id: string;
   label: string;
   kind: ShopKind;
+  /** What it's for: 'general', 'clothing' (a clothier with a looking glass) or 'food' (a pub, a sweet shop). */
+  type: 'general' | 'clothing' | 'food';
+  /** The price list (config `catalogues`) a Ministry shop was filled from, or a trade or deed shop orders from. */
+  catalogue: string | null;
   /** Trade shops: the job that runs it. */
   job: string | null;
   /** Deed shops: what the deed costs, in Knuts. */
