@@ -26,9 +26,11 @@ body.menu-open::before { content: ''; position: fixed; inset: 0; background: lin
 
 .adm-tabs { display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--sbx-line); }
 .adm-tab {
-  all: unset; cursor: pointer; position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 8px 2px 11px; border-radius: 6px 6px 0 0;
-  color: var(--text-dim); font-family: var(--display); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; transition: color .15s, background .15s;
+  all: unset; cursor: pointer; position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 8px 2px 11px; border-radius: 6px 6px 0 0;
+  color: var(--text-dim); font-family: var(--display); font-size: 10.5px; letter-spacing: .07em; text-transform: uppercase; transition: color .15s, background .15s;
 }
+/* Long words in other languages (Signalements, Előzmények) share the row instead of pushing the last tab out. */
+.adm-tab > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .adm-tab .ic { width: 21px; height: 21px; transition: transform .2s var(--ease); }
 .adm-tab:hover { color: var(--gold-hi); background: rgba(212,175,55,.04); }
 .adm-tab:hover .ic { transform: translateY(-1px); }

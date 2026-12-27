@@ -677,7 +677,7 @@ export function historyScreen(ctx: Context) {
   const count = el('span', { class: 'sbx-count' });
   const chips = el('div', { class: 'sbx-chips' });
   const chip = (value: string, labelText: string) => {
-    const c = el('button', { type: 'button', class: `sbx-chip${value === kind && !active ? ' on' : ''}` }, labelText);
+    const c = el('button', { type: 'button', class: `sbx-chip sb-ribbon${value === kind && !active ? ' on' : ''}` }, labelText);
     c.addEventListener('click', () => { kind = value === 'active' ? 'ban' : value; active = value === 'active'; offset = 0; paintChips(); void load(); });
     c.dataset.v = value;
     return c;
@@ -823,7 +823,7 @@ export function activityScreen(ctx: Context) {
   const search = el('input', { type: 'search', class: 'sbx-search', placeholder: T('log.search') }) as HTMLInputElement;
   const more = btn(T('more'), { kind: 'quiet', onClick: () => void load(true) });
   const chips = el('div', { class: 'sbx-chips' }, ...(['', 'game', 'web', 'console'] as const).map((v) => {
-    const c = el('button', { type: 'button', class: `sbx-chip${v === via ? ' on' : ''}` }, v ? T(`via.${v}`) : T('all'));
+    const c = el('button', { type: 'button', class: `sbx-chip sb-ribbon${v === via ? ' on' : ''}` }, v ? T(`via.${v}`) : T('all'));
     c.addEventListener('click', () => { via = v; chips.querySelectorAll('.sbx-chip').forEach((x) => x.classList.toggle('on', x === c)); void load(); });
     return c;
   }));
