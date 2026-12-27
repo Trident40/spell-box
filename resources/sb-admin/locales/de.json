@@ -84,6 +84,6 @@
   "admin.edit.student": "Ein Teammitglied hat dich nach Hogwarts zurückgeschickt, Jahrgang {year}.",
   "admin.edit.pointsReason": "eine Entscheidung des Teams",
   "admin.edit.level": "Ein Teammitglied hat deine Stufe auf {level} gesetzt.",
-  "admin.edit.job": "Ein Teammitglied hat dich zu {job} gemacht.",
+  "admin.edit.job": "Ein Teammitglied hat dir eine neue Stelle zugewiesen: {job}.",
   "admin.edit.jobRemoved": "Ein Teammitglied hat dir deine Arbeit genommen. Du bist jetzt {job}."
 }

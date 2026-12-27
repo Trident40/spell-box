@@ -23,7 +23,7 @@
   "eye.papers.level": "{level}. szint",
   "eye.papers.hogwarts": "Roxforti iratok",
   "eye.papers.identity": "Személyi iratok",
-  "eye.papers.shows": "{name} megmutatja az irataikat",
+  "eye.papers.shows": "{name} megmutatja neked az iratait",
   "eye.coin.title": "Pénz adása neki: {name}",
   "eye.coin.prompt": "{amount} van az erszényedben",
   "eye.coin.example": "pl. 2g 5s",

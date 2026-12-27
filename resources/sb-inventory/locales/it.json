@@ -137,7 +137,7 @@
   "inventory.ui.dblUse": "Doppio clic per usare",
   "inventory.ui.goesIn": "Va nello slot {slot}.",
   "core.item.robe_traditional": "Divisa scolastica tradizionale",
-  "core.item.robe_traditional.description": "La divisa su cui viene preso le misure ogni studente del primo anno.",
+  "core.item.robe_traditional.description": "La divisa per cui si prendono le misure a ogni studente del primo anno.",
   "core.item.robe_classical": "Divisa scolastica classica",
   "core.item.robe_trimmed": "Divisa scolastica bordata",
   "core.item.robe_scholars": "Veste da studioso",

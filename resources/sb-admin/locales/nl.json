@@ -84,6 +84,6 @@
   "admin.edit.student": "Een stafmedewerker heeft je teruggestuurd naar Zweinstein, jaar {year}.",
   "admin.edit.pointsReason": "een beslissing van de staf",
   "admin.edit.level": "Een stafmedewerker heeft je niveau op {level} gezet.",
-  "admin.edit.job": "Een stafmedewerker heeft je {job} gemaakt.",
+  "admin.edit.job": "Een stafmedewerker heeft je een nieuwe functie gegeven: {job}.",
   "admin.edit.jobRemoved": "Een stafmedewerker heeft je baan afgenomen. Je bent nu {job}."
 }

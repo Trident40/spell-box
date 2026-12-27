@@ -84,6 +84,6 @@
   "admin.edit.student": "Un miembro del staff te devolvió a Hogwarts, curso {year}.",
   "admin.edit.pointsReason": "una decisión del staff",
   "admin.edit.level": "Un miembro del staff puso tu nivel en {level}.",
-  "admin.edit.job": "Un miembro del staff te hizo {job}.",
+  "admin.edit.job": "Un miembro del equipo te ha asignado un nuevo puesto: {job}.",
   "admin.edit.jobRemoved": "Un miembro del staff te quitó el trabajo. Ahora eres {job}."
 }

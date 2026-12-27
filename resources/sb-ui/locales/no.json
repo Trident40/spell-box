@@ -27,7 +27,7 @@
   "ui.hud.knuts": "Knuter",
   "ui.hud.session": "Øktnummeret ditt",
   "ui.hud.vault": "Hvelv i Flirgots",
-  "ui.hud.crest": "{house}s våpen",
+  "ui.hud.crest": "Husvåpen for {house}",
   "ui.hud.groundFloor": "Første etasje",
   "ui.hud.floor": "Etasje {floor}",
   "ui.hud.broom": "Sopelime",
