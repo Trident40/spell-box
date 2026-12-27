@@ -8,6 +8,17 @@ Leave this resource out and you've got an adults-only server: set `characters.st
 
 The full write-up (every setting and command) is on the docs site, under Modules > sb-school. The short version:
 
+## The Sorting
+
+`sorting` in `config/school.json` decides how new characters get their house:
+
+- `"random"`: the Sorting Hat decides when the character is made. The default.
+- `"quiz"`: the Hat asks a few questions in the character creator and sorts them by their answers. Nobody knows their house until the Hat calls it.
+- `"choice"`: players pick their own house.
+- `"staff"`: they arrive unsorted and a professor sorts them with `/sortplayer`.
+
+The Hat's questions are in `config/sorting.json` (written on first boot). Every answer has a `houses` entry saying how many points it's worth to which house, like `{ "Ravenclaw": 1 }`, and the most points wins. `sortingQuiz.questions` in `school.json` is how many each character is asked, drawn at random from the file. The scoring stays on the server, so the house a character gets is the one the Hat called.
+
 ## The school day
 
 A 4 hour cycle that repeats around the clock: 5 classes of 15 minutes, lunch, 5 more classes, free time, curfew. The game clock follows it (morning lessons in daylight, curfew at night) and the Great Hall tables are laid to match.

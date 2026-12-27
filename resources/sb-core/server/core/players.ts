@@ -129,7 +129,7 @@ export class Players {
         data.appearance = look;
       }
       for (const hook of this.hooks) {
-        const result = await hook(data, { ...input, firstName: first, lastName: last });
+        const result = await hook(data, { ...input, firstName: first, lastName: last }, host.id);
         if (typeof result === 'string') return { ok: false as const, reason: result };
         // Hooks in other resources work on a copy and hand it back. Only the parts a hook may shape.
         if (result && typeof result === 'object') {

@@ -4,6 +4,7 @@
 import { $, crest, createStage, el, glyph, hasGlyph, HOUSES, on, onLanguage, ornament, send, t, useLocales } from '@spellbox/ui-kit';
 import { lookingGlass, type LookingGlass } from './looking-glass.js';
 import { locales } from '../locales/index.js';
+import { answerForKey } from './quiz-keys.js';
 
 useLocales(locales);
 
@@ -14,7 +15,9 @@ on('close', () => stage.hide());
 /* ---------------- character select ---------------- */
 
 interface CharacterSummary { citizenId: string; slot: number; name: string; stage: 'student' | 'graduate'; house: string; year: number; job: string }
-interface CharactersPayload { characters: CharacterSummary[]; max: number; sorting: 'random' | 'choice' | 'staff' | 'none'; allowMatureStudents: boolean }
+interface CharactersPayload { characters: CharacterSummary[]; max: number; sorting: 'random' | 'quiz' | 'choice' | 'staff' | 'none'; allowMatureStudents: boolean }
+/** One sitting under the Sorting Hat: the questions the school dealt this player. */
+interface SortingPaper { questions: { id: string; text: string; answers: { id: number; text: string }[] }[] }
 
 let lastCharacters: CharactersPayload | null = null;
 let busy = false;
@@ -257,6 +260,11 @@ function renderSpawns(citizenId: string, options: SpawnOption[]) {
   choose(at >= 0 ? at : 0);
 }
 
+/** The creator on show, for the Sorting Hat's replies. */
+let hat: { paper(r: any): void; verdict(r: any): void } | null = null;
+on('sortingQuiz', (r) => hat?.paper(r));
+on('sortingVerdict', (r) => hat?.verdict(r));
+
 function renderCreate(p: CharactersPayload) {
   clearScreenTimers();
   const state = { firstName: '', lastName: '', gender: 'female', birthdate: '1879-09-01', mature: false, house: undefined as string | undefined };
@@ -265,6 +273,10 @@ function renderCreate(p: CharactersPayload) {
   const HOUSE = 2;
   const LETTER = 3;
   let step = 0;
+  /** The Hat's questions (sorting: quiz): where they are in them, and what they've answered. */
+  const quiz = { paper: null as SortingPaper | null, at: 0, answers: {} as Record<string, number>, waiting: false };
+  /** Keys for the step on show, on top of Enter and Escape. */
+  let stepKey: ((e: KeyboardEvent) => boolean) | null = null;
 
   const stepper = el('div', { class: 'steps' });
   const body = el('div');
@@ -276,8 +288,92 @@ function renderCreate(p: CharactersPayload) {
   /** "  ada  " -> "Ada": spaces squeezed and a capital to start, the rest left as typed (McGonagall). */
   const tidyName = (n: string) => n.trim().replace(/\s+/g, ' ').replace(/^\p{Ll}/u, (c) => c.toUpperCase());
 
+  /* ---- the Sorting Hat's questions ---- */
+  const hatNote = (text: string, cls = '') => el('div', { class: `sorting-note${cls ? ` ${cls}` : ''}` }, el('span', { class: 'hat' }, glyph('sorting', '', true)), text);
+  const drawQuiz = () => {
+    if (step !== HOUSE) return;
+    stepKey = null;
+    const sorted = !!state.house;
+    // Continue only once the Hat has spoken. Until then the answers move things along.
+    next.style.visibility = sorted ? 'visible' : 'hidden';
+    if (sorted) {
+      const again = el('button', { class: 'quiz-again', type: 'button' }, t('characters.create.quizAgain'));
+      again.onclick = () => { state.house = undefined; askHat(); };
+      body.replaceChildren(el('div', { class: 'step' }, el('div', { class: 'quiz-verdict', 'data-house': state.house! },
+        el('small', {}, t('characters.create.quizVerdict')),
+        crest(state.house),
+        el('b', {}, houseName(state.house!)),
+        el('i', {}, t(`characters.house.${state.house}.traits`)),
+        again)));
+      return;
+    }
+    if (quiz.waiting || !quiz.paper) {
+      body.replaceChildren(el('div', { class: 'step' }, hatNote(t(quiz.paper ? 'characters.create.quizThinking' : 'characters.create.quizIntro'), quiz.paper ? 'thinking' : '')));
+      return;
+    }
+    const total = quiz.paper.questions.length;
+    const q = quiz.paper.questions[quiz.at]!;
+    const pick = (id: number) => {
+      quiz.answers[q.id] = id;
+      if (quiz.at < total - 1) { quiz.at++; drawQuiz(); return; }
+      // Last one: off to the Hat. It takes a moment over it, as it should.
+      quiz.waiting = true; err.textContent = '';
+      thinkingSince = Date.now();
+      send('sortingAnswers', { answers: quiz.answers });
+      drawQuiz();
+    };
+    const list = el('div', { class: 'quiz-answers', role: 'radiogroup', 'aria-label': q.text });
+    q.answers.forEach((a, i) => {
+      const b = el('button', { type: 'button', role: 'radio', 'aria-checked': String(quiz.answers[q.id] === a.id), class: `quiz-answer${quiz.answers[q.id] === a.id ? ' on' : ''}` },
+        el('kbd', {}, String(i + 1)), el('span', {}, a.text));
+      b.onclick = () => pick(a.id);
+      list.append(b);
+    });
+    body.replaceChildren(el('div', { class: 'step quiz' },
+      state.mature && el('p', { class: 'quiz-note' }, t('characters.create.leftYearsAgo')),
+      el('div', { class: 'quiz-progress' },
+        el('span', {}, t('characters.create.quizProgress', { n: quiz.at + 1, total })),
+        el('div', { class: 'quiz-pips' }, ...quiz.paper.questions.map((_, i) => el('i', { class: i < quiz.at ? 'done' : i === quiz.at ? 'on' : '' })))),
+      el('h3', { class: 'quiz-question' }, q.text),
+      list));
+    stepKey = (e) => {
+      // A held number key is swallowed here too, so it never falls through to anything else.
+      if (e.repeat && /^[1-9]$/.test(e.key)) return true;
+      const at = answerForKey(e, q.answers.length);
+      if (at === null) return false;
+      pick(q.answers[at]!.id);
+      return true;
+    };
+  };
+  let thinkingSince = 0;
+  const askHat = () => {
+    quiz.paper = null; quiz.at = 0; quiz.answers = {}; quiz.waiting = false;
+    send('sortingQuiz');
+    drawQuiz();
+  };
+  const onPaper = (r: SortingPaper | { ok: false; reason?: string }) => {
+    if (!card.isConnected) return;
+    if (!('questions' in r) || !r.questions.length) { err.textContent = ('reason' in r && r.reason) || t('characters.create.quizFailed'); return; }
+    quiz.paper = r; quiz.at = 0; quiz.answers = {}; quiz.waiting = false;
+    drawQuiz();
+  };
+  const onVerdict = (r: { ok: boolean; house?: string; reason?: string }) => {
+    if (!card.isConnected || !quiz.waiting) return;
+    const settle = () => {
+      quiz.waiting = false;
+      if (r.ok && r.house) state.house = r.house;
+      else { err.textContent = r.reason || t('characters.create.quizFailed'); quiz.at = Math.max(0, (quiz.paper?.questions.length ?? 1) - 1); }
+      drawQuiz();
+    };
+    // However quick the server is, the Hat gets its moment.
+    screenTimers.push(window.setTimeout(settle, Math.max(0, 1800 - (Date.now() - thinkingSince))));
+  };
+  hat = { paper: onPaper, verdict: onVerdict };
+
   const render = () => {
     err.textContent = '';
+    stepKey = null;
+    next.style.visibility = 'visible';
     stepper.replaceChildren(...steps.map((s, i) => el('span', { class: i === step ? 'on' : i < step ? 'done' : '' }, el('i', {}, i < step ? glyph('check') : String(i + 1)), s)));
     back.textContent = step === 0 ? (lastCharacters?.characters.length ? t('characters.create.back') : '') : t('characters.create.back');
     back.style.visibility = back.textContent ? 'visible' : 'hidden';
@@ -342,7 +438,9 @@ function renderCreate(p: CharactersPayload) {
         ? el('div', { class: 'sorting-note' }, el('span', { class: 'hat' }, glyph('mortarboard', '', true)),
           t('characters.create.leftYearsAgo'), ' ', el('br'), t(p.sorting === 'choice' ? 'characters.create.whichHouse' : 'characters.create.houseOnRecord'))
         : null;
-      if (p.sorting === 'choice') {
+      if (p.sorting === 'quiz') {
+        if (state.house || quiz.paper) drawQuiz(); else askHat();
+      } else if (p.sorting === 'choice') {
         const row = el('div', { class: 'houses', role: 'radiogroup' });
         const pennants: HTMLButtonElement[] = [];
         const pickHouse = (b: HTMLButtonElement, name: string) => {
@@ -379,6 +477,9 @@ function renderCreate(p: CharactersPayload) {
 
   back.onclick = () => {
     if (step === 0) { dropGlass(true); renderSelect(p); return; }
+    // Mid-questions, Back is the question before.
+    if (step === HOUSE && p.sorting === 'quiz' && !state.house && quiz.paper && !quiz.waiting && quiz.at > 0) { quiz.at--; drawQuiz(); return; }
+    if (step === HOUSE && quiz.waiting) return;
     step--; render();
   };
   next.onclick = () => {
@@ -387,6 +488,7 @@ function renderCreate(p: CharactersPayload) {
       if (!validName(state.firstName) || !validName(state.lastName)) { err.textContent = t('characters.create.badName'); return; }
     }
     if (step === HOUSE && p.sorting === 'choice' && !state.house) { err.textContent = t('characters.create.chooseHouse'); return; }
+    if (step === HOUSE && p.sorting === 'quiz' && !state.house) { err.textContent = t('characters.create.quizFinish'); return; }
     if (step < LETTER) { step++; render(); return; }
     if (busy) return;
     busy = true; working(next, true); back.disabled = true;
@@ -407,6 +509,7 @@ function renderCreate(p: CharactersPayload) {
     stepper, body, err, actions);
   const keys = (e: KeyboardEvent) => {
     if (glass && step === LOOK && glass.key(e)) { e.preventDefault(); return; }
+    if (stepKey?.(e)) { e.preventDefault(); return; }
     if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); next.click(); }
     if (e.key === 'Escape') { e.preventDefault(); if (back.style.visibility !== 'hidden' && !busy) back.click(); }
   };

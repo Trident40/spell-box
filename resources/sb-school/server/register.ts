@@ -3,8 +3,9 @@ import {
   type SpellBoxSchoolApi, type SpellBoxServerApi, type SubjectDefinition, type TranslationVars,
 } from '@spellbox/sdk';
 import { loadConfig } from '@spellbox/sdk/config';
-import { placesSchema, schoolConfigSchema, subjectsSchema, type Places, type SchoolConfig } from './config.js';
-import { commonRoomOf, defaultPlaces, defaultSchool, defaultSubjects, SPECIAL_PLACES } from './defaults.js';
+import { placesSchema, schoolConfigSchema, sortingSchema, subjectsSchema, type Places, type SchoolConfig, type SortingQuestions } from './config.js';
+import { commonRoomOf, defaultPlaces, defaultSchool, defaultSorting, defaultSubjects, SPECIAL_PLACES } from './defaults.js';
+import { checkSorting, createSortingQuiz, sortingLabels } from './sorting.js';
 import { createClasses, fromNow, GUIDANCE_KEY, type Classes, type SchoolWorld } from './classes.js';
 import { locales } from '../locales/index.js';
 import { clockText, createDay } from './day.js';
@@ -33,6 +34,8 @@ export interface SchoolOptions {
   random?: () => number;
   /** Replace config/places.json (tests). */
   places?: unknown;
+  /** Replace config/sorting.json (tests). */
+  sorting?: unknown;
   /** The clock for the timetable (tests). */
   now?: () => Date;
   /** The game: where players stand, the hourglasses, the clock. Left out in tests that don't need it. */
@@ -72,10 +75,15 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
   }
   const places = createPlaces(options.places !== undefined ? null : options.resourceDir, placeList, shippedPlaces);
   const world = options.world;
+  const sortingQuestions: SortingQuestions = options.sorting !== undefined
+    ? sortingSchema.parse(options.sorting)
+    : loadConfig(options.resourceDir, 'sorting', sortingSchema, defaultSorting, (m) => log.info(m));
 
   sb.i18n.register('sb-school', locales);
   sb.i18n.registerLabels(schoolLabels(subjects, placeList));
+  sb.i18n.registerLabels(sortingLabels(sortingQuestions));
   const problems = checkSubjects(subjects, sb);
+  if (config.sorting === 'quiz') problems.push(...checkSorting(sortingQuestions, HOUSES));
   for (const e of config.timetable) {
     if (!subjects[e.subject]) problems.push(`school.json timetable has "${e.subject}" on ${e.day}, which is not in subjects.json.`);
   }
@@ -152,7 +160,31 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
   /* ---- new characters ---- */
   sb.characters.setOption('sorting', config.sorting);
   sb.characters.setOption('allowMatureStudents', config.allowMatureStudents);
-  sb.characters.onCreate((draft, input) => {
+
+  /* ---- the Sorting Hat's questions ---- */
+  const quiz = createSortingQuiz({
+    questions: sortingQuestions,
+    ask: config.sortingQuiz.questions,
+    shuffle: config.sortingQuiz.shuffle,
+    houses: HOUSES,
+    random,
+    text: (source, key, configured) => sb.i18n.label(source, key, configured),
+  });
+  if (config.sorting === 'quiz') {
+    // The creator asks for the questions, then hands the answers back; these are the names it calls.
+    sb.characters.setOption('sortingQuiz', { ask: 'sb-school:sorting:quiz', answer: 'sb-school:sorting:answer' });
+    sb.callbacks.registerPreLogin('sb-school:sorting:quiz', (source) => quiz.paper(source), { perSecond: 2 });
+    sb.callbacks.registerPreLogin('sb-school:sorting:answer', (source, input) => {
+      const r = quiz.answer(source, input);
+      return r.ok ? r : { ok: false, reason: sb.i18n.t(source, `school.sorting.${r.reason}`) };
+    }, { perSecond: 2 });
+    // The verdict stands until their character is really made: a refusal further along (another
+    // resource's hook, the save) mustn't cost them the house they were just told.
+    sb.on('character:created', (source) => quiz.forget(source));
+    sb.on('account:disconnected', (source) => quiz.forget(source));
+  }
+
+  sb.characters.onCreate((draft, input, source) => {
     if (input.matureStudent) {
       if (!config.allowMatureStudents) return sb.i18n.t(sb.i18n.default, 'school.noMatureStudents');
       draft.stage = 'graduate';
@@ -160,6 +192,8 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
       draft.school.graduatedAt = new Date().toISOString();
     }
     if (config.sorting === 'random') draft.school.house = HOUSES[Math.floor(random() * HOUSES.length)]!;
+    // Made without sitting the questions (through chat, say): the Hat makes up its own mind.
+    if (config.sorting === 'quiz') draft.school.house = quiz.called(source) ?? HOUSES[Math.floor(random() * HOUSES.length)]!;
     if (config.sorting === 'choice' && input.house && input.house !== 'Unaffiliated') draft.school.house = input.house;
     if (draft.stage === 'student') {
       draft.school.enrolled = Object.entries(subjects).filter(([, s]) => s.core && s.years.includes(draft.school.year)).map(([id]) => id);
@@ -417,7 +451,7 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
   });
 
   registerCommands(sb, api, config, subjects, classes, cup, places, transcripts, world, now);
-  log.info(`Hogwarts is open: ${Object.keys(subjects).length} subjects, sorting is ${config.sorting}, school day ${config.day.enabled ? `on (${schoolDay.classesPerCycle} classes a day, ${schoolDay.sections.length} sections)` : 'off'}`);
+  log.info(`Hogwarts is open: ${Object.keys(subjects).length} subjects, sorting is ${config.sorting === 'quiz' ? `quiz (${Math.min(config.sortingQuiz.questions || sortingQuestions.length, sortingQuestions.length)} of ${sortingQuestions.length} questions)` : config.sorting}, school day ${config.day.enabled ? `on (${schoolDay.classesPerCycle} classes a day, ${schoolDay.sections.length} sections)` : 'off'}`);
   return { api, config, allowance, remind: () => classes.remind(), tick };
 }
 

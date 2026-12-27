@@ -79,6 +79,13 @@
   "characters.create.sortRandom": "The Sorting Hat will decide your house the moment you arrive. No pressure.",
   "characters.create.sortStaff": "A professor will sort you once you arrive at the castle. Look your best.",
   "characters.create.sortNone": "Your story starts the moment you arrive. Where it goes is up to you.",
+  "characters.create.quizIntro": "The Sorting Hat has a few questions for you. Answer as yourself. It can tell.",
+  "characters.create.quizProgress": "Question {n} of {total}",
+  "characters.create.quizThinking": "Hmm. Difficult. Very difficult…",
+  "characters.create.quizVerdict": "Better be…",
+  "characters.create.quizAgain": "Sit under the Hat again",
+  "characters.create.quizFinish": "Answer the Hat's questions first.",
+  "characters.create.quizFailed": "The Sorting Hat isn't answering. Try again in a moment.",
   "characters.create.badName": "Names need 2 to 20 letters. Spaces, hyphens and apostrophes are fine.",
   "characters.create.chooseHouse": "Choose a house to continue.",
 

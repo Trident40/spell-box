@@ -132,6 +132,21 @@ handle('creatorOpen', ({ body }) => creator.open(body === 'female' ? 'female' : 
 handle('creatorClose', () => creator.close(false));
 handle('creatorPatch', ({ patch }) => creator.patch(patch));
 handle('creatorUndo', () => creator.undo());
+/* ---- the Sorting Hat's questions (when the school asks them) ---- */
+
+/** The callbacks the school answers on. It names them in the creator's options. */
+let sortingQuiz: { ask: string; answer: string } | null = null;
+const askHat = async (name: string | undefined, input: unknown, reply: string) => {
+  try {
+    if (!name) throw new Error('no quiz');
+    emit(reply, await core.callbacks.trigger(name, input));
+  } catch (e) {
+    emit(reply, { ok: false, reason: t((e as Error).message === 'slow down' ? 'characters.error.slowDown' : 'characters.create.quizFailed') });
+  }
+};
+handle('sortingQuiz', () => { void askHat(sortingQuiz?.ask, undefined, 'sortingQuiz'); });
+handle('sortingAnswers', ({ answers }) => { void askHat(sortingQuiz?.answer, answers, 'sortingVerdict'); });
+
 handle('creatorReset', () => creator.reset());
 handle('creatorBody', ({ gender }) => creator.body(gender === 'female' ? 'female' : 'male'));
 handle('creatorRotate', ({ degrees }) => creator.rotate(Number(degrees)));
@@ -146,6 +161,8 @@ core.on('characters', (p: { characters: unknown[]; max: number; options?: Record
   const options = p.options ?? {};
   creator.setFrames(p.creator?.camera);
   scene = p.creator?.scene ?? {};
+  const names = options.sortingQuiz as { ask?: unknown; answer?: unknown } | undefined;
+  sortingQuiz = names && typeof names.ask === 'string' && typeof names.answer === 'string' ? { ask: names.ask, answer: names.answer } : null;
   emit('characters', {
     characters: p.characters,
     max: p.max,
