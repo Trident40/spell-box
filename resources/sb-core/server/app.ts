@@ -382,9 +382,10 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
       setOption: (key, value) => { characterOptions[key] = value; },
       options: () => ({ ...characterOptions }),
       lookup: (citizenId) => repo.lookup(citizenId),
+      findByName: async (name) => (typeof name === 'string' ? repo.findByName(name) : []),
     },
     money: {
-      history: (citizenId, limit = 10) => repo.moneyHistory(citizenId, Math.min(Math.max(1, limit), 100)),
+      history: (citizenId, limit = 10, account) => repo.moneyHistory(citizenId, Math.min(Math.max(1, limit), 100), typeof account === 'string' && account ? account : undefined),
       async addOffline(citizenId, account, amount, reason) {
         if (typeof citizenId !== 'string' || !citizenId) return false;
         // Under the character's lock: never while they're being loaded or their last save is on its way.
@@ -398,7 +399,10 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
           if (!(await repo.settle(citizenId))) return false;
           const r = await repo.adjustOfflineMoney(citizenId, account, Math.round(amount));
           if (!r) return false;
-          await repo.logMoney(citizenId, r.account, Math.round(amount), r.balance, reason);
+          // The coin has moved. A log line that won't write must not read as a failed payment,
+          // or the caller refunds the sender while the other vault keeps it.
+          try { await repo.logMoney(citizenId, r.account, Math.round(amount), r.balance, reason); }
+          catch (e) { log.error(`money moved for ${citizenId} (${r.account} ${Math.round(amount)} Knuts, "${reason}") but the log line failed: ${(e as Error).message}`); }
           return true;
         });
       },
@@ -428,7 +432,21 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
         usable.set(n, h as (p: Player, slot: ItemSlot) => boolean | void);
       },
     },
-    jobs: { get: (n) => defs.jobs[n], all: () => ({ ...defs.jobs }), default: config.jobs.default },
+    jobs: {
+      get: (n) => defs.jobs[n],
+      all: () => ({ ...defs.jobs }),
+      define: (n, job) => {
+        if (typeof n !== 'string' || !/^[a-z0-9_]{1,48}$/.test(n)) { log.warn(`jobs.define("${n}"): use lowercase letters, numbers and _`); return false; }
+        if (defs.jobs[n]) return false;
+        const parsed = jobsSchema.safeParse({ [n]: job });
+        if (!parsed.success) { log.warn(`jobs.define("${n}"): ${parsed.error.issues[0]?.message}`); return false; }
+        defs.jobs[n] = parsed.data[n]!;
+        ensureBosses({ items: {}, jobs: { [n]: defs.jobs[n]! }, gangs: {}, subjects: {} }, config.jobs.default, config.jobs.defaultGang);
+        i18n.registerLabels(definitionLabels({ items: {}, jobs: { [n]: defs.jobs[n]! }, gangs: {} }));
+        return true;
+      },
+      default: config.jobs.default,
+    },
     gangs: { get: (n) => defs.gangs[n], all: () => ({ ...defs.gangs }), default: config.jobs.defaultGang },
     subjects: {
       get: (n) => defs.subjects[n],

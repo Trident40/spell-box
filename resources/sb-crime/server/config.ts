@@ -177,7 +177,7 @@ export const DEFAULTS = {
     sells: { binding_rope: '2g' },
     dropPerSale: 0.04, floor: 0.35, recoverPerHour: 6, maxPerDeal: 10, reportChance: 0.05,
   },
-  restraint: { enabled: true, item: 'binding_rope', tieMs: 4000, maxSeconds: 300, cooldownSeconds: 600, protectMinutes: 30, consentSeconds: 20, yieldSeconds: 120, yieldKey: 'h', allowForce: false, untieMs: 3000 },
+  restraint: { enabled: true, item: 'binding_rope', tieMs: 4000, maxSeconds: 300, cooldownSeconds: 600, protectMinutes: 30, consentSeconds: 20, yieldSeconds: 120, yieldKey: 'y', allowForce: false, untieMs: 3000 },
   robbery: {
     enabled: true, ms: 3000, maxCoin: '15g', maxCoinShare: 0.5, maxItems: 2, victimCooldownMinutes: 120, pairCooldownHours: 24, cooldownMinutes: 20,
     protectedCategories: ['wand', 'document', 'clothing'], protectedItems: [],

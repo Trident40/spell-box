@@ -254,8 +254,7 @@ export function register(sb: SpellBoxServerApi, options: GringottsOptions): Grin
 
   const statement = async (p: SpellBoxPlayer, limit = 30): Promise<StatementLine[]> => {
     const n = Math.max(1, Math.min(50, whole(limit) || 30));
-    // The money log mixes every account; ask for enough to fill a statement with vault lines.
-    const rows = await sb.money.history(p.citizenId, 100);
+    const rows = await sb.money.history(p.citizenId, n, 'gringotts');
     return rows.filter((r) => r.account === 'gringotts').slice(0, n).map((r) => ({ at: r.at, delta: r.delta, balance: r.balance, reason: r.reason, kind: kindOf(r.reason) }));
   };
 

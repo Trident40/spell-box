@@ -61,7 +61,7 @@ describe('the school planner', () => {
     assert.ok(c.chat.some((l) => l.includes("It's 08:00 at Hogwarts")), 'chat, like before');
     assert.equal(c.pushed('school:open').length, 0);
 
-    assert.equal((await call(1, 'sb-school:screen')).key, 'f3', 'the page says hello and learns the key');
+    assert.equal((await call(1, 'sb-school:screen')).key, 'o', 'the page says hello and learns the key');
     const lines = c.chat.length;
     for (const [command, tab] of [['/timetable', 'timetable'], ['/housecup', 'cup'], ['/housepoints', 'cup'], ['/subjects', 'record'], ['/transcript', 'record'], ['/school', 'timetable'], ['/school cup', 'cup']] as const) {
       await w.host.command(1, command);
@@ -73,7 +73,7 @@ describe('the school planner', () => {
     await flush();
     assert.equal(c.pushed('school:open').at(-1).view.tab, 'timetable', 'the staff page is not for students');
     assert.equal(c.pushed('school:open').at(-1).view.staff, null);
-    assert.equal(c.pushed('sb-school:planner').at(-1).key, 'f3', 'the client is told the key when the character loads');
+    assert.equal(c.pushed('sb-school:planner').at(-1).key, 'o', 'the client is told the key when the character loads');
   });
 
   it('shows the day with what is on now, what is next, and the way there', async () => {

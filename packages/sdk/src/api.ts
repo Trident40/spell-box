@@ -322,11 +322,17 @@ export interface SpellBoxServerApi {
     options(): Record<string, unknown>;
     /** Who a citizen id belongs to, in play or not. */
     lookup(citizenId: string): Promise<{ citizenId: string; name: string; stage: LifeStage } | undefined>;
+    /**
+     * Characters by name, in play or not: "Ada Lovegood", or just a first or last name. Case doesn't
+     * matter. Exact full-name matches come first; at most 20 come back. Names aren't unique, so
+     * show the list and let the player pick when there is more than one.
+     */
+    findByName(name: string): Promise<{ citizenId: string; name: string; stage: LifeStage }[]>;
   };
 
   money: {
-    /** Recent entries from the money log, newest first. Amounts in Knuts. */
-    history(citizenId: string, limit?: number): Promise<{ account: string; delta: number; balance: number; reason: string; at: string }[]>;
+    /** Recent entries from the money log, in Knuts. Newest first, at most 100. Name an `account` ("gringotts", "purse") to get only its lines. */
+    history(citizenId: string, limit?: number, account?: string): Promise<{ account: string; delta: number; balance: number; reason: string; at: string }[]>;
     /**
      * Adds (or with a negative amount, takes) money whether or not the character is in play.
      * Use it for things like bank transfers and owl-post payments. False if it can't (unknown
@@ -351,6 +357,12 @@ export interface SpellBoxServerApi {
   jobs: {
     get(name: string): JobDefinition | undefined;
     all(): Record<string, JobDefinition>;
+    /**
+     * Adds a job that isn't in jobs.json (a resource shipping its own workplace). False when the
+     * name is taken or the definition is wrong: what the owner wrote in jobs.json always wins.
+     * The top grade becomes the boss if none is marked.
+     */
+    define(name: string, job: JobDefinition): boolean;
     /** The job everyone starts with (and goes back to when they quit or get fired). */
     readonly default: string;
   };

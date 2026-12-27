@@ -1,6 +1,7 @@
 import type { CharacterSummary, CharInfo, PlayerData } from '@spellbox/sdk';
 import { sanitizeLook } from './appearance.js';
 import fs from 'node:fs';
+import { sql } from 'kysely';
 import path from 'node:path';
 import { withRetry, type CharactersTable, type DB, type Dialect, type MoneyLogTable } from '../kernel/db.js';
 import { Batcher } from '../kernel/batch.js';
@@ -317,11 +318,13 @@ export class CharacterRepository {
     return removed;
   }
 
-  async moneyHistory(citizenId: string, limit: number): Promise<{ account: string; delta: number; balance: number; reason: string; at: string }[]> {
+  async moneyHistory(citizenId: string, limit: number, account?: string): Promise<{ account: string; delta: number; balance: number; reason: string; at: string }[]> {
     // Anything still queued belongs in the answer.
     await this.moneyLog.flush();
-    const rows = await this.db.selectFrom('sb_money_log').selectAll().where('citizen_id', '=', citizenId)
-      .orderBy('id', 'desc').limit(limit).execute();
+    let query = this.db.selectFrom('sb_money_log').selectAll().where('citizen_id', '=', citizenId);
+    // One account's lines are picked out before the limit, so a busy purse can't crowd out the vault.
+    if (account) query = query.where('account', '=', account);
+    const rows = await query.orderBy('id', 'desc').limit(limit).execute();
     return rows.map((r) => ({ account: r.account, delta: Number(r.delta), balance: Number(r.balance), reason: r.reason, at: r.created_at }));
   }
 
@@ -331,6 +334,29 @@ export class CharacterRepository {
     if (!row) return undefined;
     const info = JSON.parse(row.charinfo) as CharInfo;
     return { citizenId, name: `${info.firstName} ${info.lastName}`, stage: row.stage as PlayerData['stage'] };
+  }
+
+  /** Characters whose name holds every word of `name`, exact full-name matches first. */
+  async findByName(name: string, limit = 20): Promise<{ citizenId: string; name: string; stage: PlayerData['stage'] }[]> {
+    const words = name.trim().toLowerCase().split(/\s+/).filter(Boolean).slice(0, 4);
+    if (!words.length || words.some((w) => w.length > 48)) return [];
+    // charinfo is JSON text: narrow by the first word in SQL, then match properly here.
+    const like = `%${words[0]!.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const rows = await this.db.selectFrom('sb_characters').select(['citizen_id', 'charinfo', 'stage'])
+      .where('deleted_at', 'is', null).where(sql<boolean>`lower(charinfo) like ${like}`).limit(400).execute();
+    const wanted = words.join(' ');
+    const out: { citizenId: string; name: string; stage: PlayerData['stage']; exact: boolean }[] = [];
+    for (const r of rows) {
+      let info: CharInfo;
+      try { info = JSON.parse(r.charinfo) as CharInfo; } catch { continue; }
+      const full = `${info.firstName} ${info.lastName}`;
+      const lower = full.toLowerCase();
+      const parts = lower.split(/\s+/);
+      if (!words.every((w) => parts.some((p) => p.startsWith(w)))) continue;
+      out.push({ citizenId: r.citizen_id, name: full, stage: r.stage as PlayerData['stage'], exact: lower === wanted });
+    }
+    out.sort((a, b) => Number(b.exact) - Number(a.exact) || a.name.localeCompare(b.name));
+    return out.slice(0, limit).map(({ exact: _exact, ...c }) => c);
   }
 
   /**

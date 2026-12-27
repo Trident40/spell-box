@@ -119,14 +119,14 @@ Events.on('spellLearningFinished', (result) => {
 /* ---------------- the school planner ---------------- */
 
 /*
- * F3 by default (players move it under Controls; the server can pick another default in
+ * O by default (players move it under Controls; the server can pick another default in
  * school.json). The server opens it too (/school, /timetable, /housecup...) and sends a fresh view
  * whenever something changes while it's open. Every button goes back as a callback and the answer
  * carries a fresh view; nothing here decides anything.
  */
 
 const PLANNER_URL = 'fw://resources/sb-school/dist/ui/index.html';
-const DEFAULT_KEY = 'f3';
+const DEFAULT_KEY = 'o';
 
 const view = createManagedView(core, {
   resource: 'sb-school', name: 'planner', url: PLANNER_URL, zIndex: 17,

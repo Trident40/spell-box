@@ -130,7 +130,7 @@ describe('sb-crime: what is illegal, and who can take part', () => {
     assert.match(refused.reason, /student/i);
     assert.equal((await call(2, 'sb-crime:still', { still: 'cellar' })).ok, false);
     assert.equal((await call(2, 'sb-crime:hello')).key, '', 'no hands-up key for a student');
-    assert.equal((await call(3, 'sb-crime:hello')).key, 'h');
+    assert.equal((await call(3, 'sb-crime:hello')).key, 'y');
     assert.ok((await call(3, 'sb-crime:fence', { fence: 'knockturn' })).ok);
 
     // A student can't even drink the stuff.

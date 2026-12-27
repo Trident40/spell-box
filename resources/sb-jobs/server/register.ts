@@ -20,6 +20,8 @@ interface JobsConfig {
   workKey: string;
   tasks: TasksConfig;
   students: { chores: boolean; jobs: string[]; payPercent: number; duringClass: boolean; duringCurfew: boolean };
+  /** Working jobs that come with sb-jobs but this server doesn't want ("window_cleaner"). */
+  hideJobs: string[];
 }
 
 /** What a fresh server gets in config/jobs.json. Every key is optional in the file. */
@@ -41,6 +43,7 @@ export const DEFAULT_CONFIG = {
     clip: '/Game/Animation/Human/Hu_Crouch_RF_Idle_anm.Hu_Crouch_RF_Idle_anm',
   },
   students: { chores: true, jobs: ['hogwarts_caretaker', 'greenhouse'], payPercent: 50, duringClass: false, duringCurfew: false },
+  hideJobs: [],
 };
 
 const KEY = /^[a-z0-9]{1,16}$/;
@@ -103,6 +106,7 @@ const configSchema: ConfigSchema<JobsConfig> = {
         duringClass: bool(st, ds, 'duringClass', ['students']),
         duringCurfew: bool(st, ds, 'duringCurfew', ['students']),
       },
+      hideJobs: Array.isArray(r.hideJobs) ? (r.hideJobs as unknown[]).filter((j): j is string => typeof j === 'string') : [],
     };
     return issues.length ? { success: false, error: { issues } } : { success: true, data };
   },
@@ -646,10 +650,20 @@ export function register(sb: SpellBoxServerApi, options: JobsOptions): JobsApi {
   // A server set up before the working jobs existed has its own jobs.json, which sb-core never
   // rewrites. Their routes are here, the jobs aren't: say so, and leave the blocks ready to paste.
   {
-    const missing = SHIPPED_JOBS.filter((id) => routes[id] && !sb.jobs.get(id) && WORKING_JOBS[id]);
+    // sb-core can take a job at run time, so they simply get them. An owner who doesn't want one
+    // lists it in "hideJobs"; one who wants it changed pastes it into jobs.json, which always wins.
+    const addedNow = new Set<string>();
+    for (const id of SHIPPED_JOBS) {
+      if (routes[id] && WORKING_JOBS[id] && !sb.jobs.get(id) && !config.hideJobs.includes(id) && typeof sb.jobs.define === 'function') {
+        if (sb.jobs.define(id, WORKING_JOBS[id] as never)) addedNow.add(id), log.info(`added the ${id} job (it isn't in sb-core's config/jobs.json; copy it there from sb-jobs/config/jobs-to-add.json to change it, or list it in "hideJobs" to leave it out)`);
+      }
+    }
+    const added = SHIPPED_JOBS.filter((id) => routes[id] && WORKING_JOBS[id] && addedNow.has(id));
+    const missing = [...added, ...SHIPPED_JOBS.filter((id) => routes[id] && !sb.jobs.get(id) && WORKING_JOBS[id] && !config.hideJobs.includes(id))];
     const file = path.join(options.resourceDir, 'config', 'jobs-to-add.json');
     if (missing.length) {
-      log.warn(`these jobs have task routes but aren't in sb-core's config/jobs.json yet: ${missing.join(', ')}. Paste them in from sb-jobs/config/jobs-to-add.json and restart.`);
+      const stuck = missing.filter((id) => !sb.jobs.get(id));
+      if (stuck.length) log.warn(`these jobs have task routes but aren't in sb-core's config/jobs.json yet: ${stuck.join(', ')}. Paste them in from sb-jobs/config/jobs-to-add.json and restart.`);
       try {
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.writeFileSync(file, `${JSON.stringify(Object.fromEntries(missing.map((id) => [id, WORKING_JOBS[id]])), null, 2)}\n`);

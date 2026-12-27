@@ -39,6 +39,13 @@ export const schoolConfigSchema = z.object({
     /** Ask in a different order every time, with the answers shuffled too. Off: the questions drawn keep the file's order. */
     shuffle: z.boolean().default(true),
   }).prefault({}),
+  /**
+   * Who runs the school. "auto": the settings below are used exactly as written (out of the box
+   * that is a school that runs itself). "staff": professors and staff run it: classes only happen
+   * when someone teaches them (`day.autoLessons` off), and years, exams and graduation wait for
+   * staff (`progression.mode` "staff", `autoExams` and `autoGraduate` off), whatever those four say.
+   */
+  school: z.enum(['auto', 'staff']).default('auto'),
   /** Lets a new character skip school and start as a graduate. */
   allowMatureStudents: z.boolean().default(false),
   /** Pocket money for students, paid into their purse every `allowanceMinutes`. */
@@ -174,7 +181,7 @@ export const schoolConfigSchema = z.object({
     /** Off: no screen and no key. The chat commands answer in chat like they used to. */
     enabled: z.boolean().default(true),
     /** The key that opens it. Players can move it under Controls. The game keeps escape, f9 and f12 for itself. */
-    key: z.string().regex(/^[a-z0-9_]{1,24}$/i).refine((k) => !['escape', 'f9', 'f12'].includes(k.toLowerCase()), 'the game keeps escape, f9 and f12 for itself: pick another key').default('f3'),
+    key: z.string().regex(/^[a-z0-9_]{1,24}$/i).refine((k) => !['escape', 'f9', 'f12'].includes(k.toLowerCase()), 'the game keeps escape, f9 and f12 for itself: pick another key').default('o'),
   }).prefault({}),
   prefects: z.object({
     /** School roles (set with /schoolrole) that count as prefects. */

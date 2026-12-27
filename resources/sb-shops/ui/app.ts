@@ -1,6 +1,6 @@
 /* sb-shops: the shop counter.
    The client script sends 'open' / 'update' with the view, 'refresh' when someone else changed the
-   shop, 'done' and 'error' with a message, and 'close'. Everything the player does goes back as an
+   shop, 'done' and 'refused' with a message, and 'close'. Everything the player does goes back as an
    event (buy, sell, stock, unstock, price, want, order, till, staff, deed, sign, tryon, view) and the server
    answers with a fresh view. Nothing here decides anything: prices, stock and who may do what all
    come from the server. */
@@ -789,7 +789,7 @@ on('done', ({ message }: { message: string }) => {
   render();
   say(message, 'ok');
 });
-on('error', ({ message, key }: { message?: string; key?: string }) => { busy = false; render(); say(message ?? t(key ?? 'shops.ui.didntWork'), 'err'); });
+on('refused', ({ message, key }: { message?: string; key?: string }) => { busy = false; render(); say(message ?? t(key ?? 'shops.ui.didntWork'), 'err'); });
 on('close', () => { root.hidden = true; held = null; lastGlass = ''; });
 onLanguage(() => { if (v && !root.hidden) render(); });
 

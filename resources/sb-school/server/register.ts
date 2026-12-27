@@ -64,12 +64,26 @@ export interface School {
  * House Cup, moving up a year and graduating. The school record itself lives on the character in
  * sb-core; this resource owns the rules.
  */
+/**
+ * `"school": "staff"` hands the school to professors in one go: no automatic lessons, years, exams
+ * or graduation. `"auto"` leaves the four settings as the owner wrote them.
+ */
+export function applySchoolPreset(config: SchoolConfig): SchoolConfig {
+  if (config.school !== 'staff') return config;
+  return {
+    ...config,
+    day: { ...config.day, autoLessons: false },
+    progression: { ...config.progression, mode: 'staff', autoExams: false, autoGraduate: false },
+  };
+}
+
 export async function register(sb: SpellBoxServerApi, options: SchoolOptions): Promise<School> {
   const log = sb.logger('sb-school');
   const random = options.random ?? Math.random;
-  const config = options.config !== undefined
+  const config = applySchoolPreset(options.config !== undefined
     ? schoolConfigSchema.parse(options.config)
-    : loadConfig(options.resourceDir, 'school', schoolConfigSchema, defaultSchool, (m) => log.info(m));
+    : loadConfig(options.resourceDir, 'school', schoolConfigSchema, defaultSchool, (m) => log.info(m)));
+  if (config.school === 'staff') log.info('school is staff-run ("school": "staff"): classes, years, exams and graduation wait for professors and staff');
   const subjects = loadConfig(options.resourceDir, 'subjects', subjectsSchema, defaultSubjects, (m) => log.info(m)) as Record<string, SubjectDefinition>;
   const placeList: Places = options.places !== undefined
     ? placesSchema.parse(options.places)

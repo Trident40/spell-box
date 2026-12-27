@@ -76,7 +76,7 @@ A **Binding Rope** is bought from a fence and used up when it ties someone. Hold
 Nobody gets tied up out of the blue:
 
 - The other character is **asked**, and has 20 seconds to say yes. No answer is a no, and no rope is used.
-- The question is skipped when they have their **hands up** (**H**, or `/yield`, which lasts two minutes or until they press it again), or when they've been knocked down.
+- The question is skipped when they have their **hands up** (**Y**, or `/yield`, which lasts two minutes or until they press it again), or when they've been knocked down.
 - Set `restraint.allowForce` to `true` if your server wants ropes to work on anyone.
 
 A rope uses sb-auror's restraint, so a roped character can't walk, cast or open their satchel, and can struggle with **Space** the same way. It differs from Incarcerous in three ways: it falls away by itself after five minutes, anyone can cut it (**Cut them loose**, or `/untie <id>`), and it doesn't give anyone an officer's powers.
@@ -122,7 +122,7 @@ sb-crime also adds six charges for officers to pick, unless your `auror.json` al
 
 | Key | Does | Change it |
 | --- | --- | --- |
-| **H** | Hands up, and down again. | Controls, or `restraint.yieldKey` in `crime.json` |
+| **Y** | Hands up, and down again. | Controls, or `restraint.yieldKey` in `crime.json` |
 | `1` `2`, Esc | At a fence: switch pages, close. | |
 
 ## Config

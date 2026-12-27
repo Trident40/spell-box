@@ -1,6 +1,6 @@
 {
   "name": "sb-menu",
-  "version": "0.2.36",
+  "version": "0.2.37",
   "private": true,
   "description": "Spell-Box quick menu: one key that lists everything your character can open, and the keys.",
   "license": "MIT",

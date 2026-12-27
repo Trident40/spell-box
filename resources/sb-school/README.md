@@ -21,7 +21,7 @@ The Hat's questions are in `config/sorting.json` (written on first boot). Every 
 
 ## The school planner
 
-Press **F3** (or type `/school`) and the planner opens: one screen for everything that used to be read out of the chat.
+Press **O** (or type `/school`) and the planner opens: one screen for everything that used to be read out of the chat.
 
 - **Timetable.** The rolling day with the class that's on now and your next one picked out, where each is, a countdown to the bell, lunch and curfew. *Show me the way* puts up the gold route (what `/nextclass` does), *Point Me* casts the Four-Point Spell (`/pointme`), and there are one-click routes to your common room, the library and the Great Hall.
 - **House Cup.** The four hourglasses with this term's points, who leads, the latest awards and deductions with their reasons, and what you've earned for your house this term and over all your years.

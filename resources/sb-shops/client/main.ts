@@ -80,10 +80,10 @@ for (const [event, callback] of Object.entries(ACTIONS)) {
     try {
       const r = await core.callbacks.trigger<{ ok: boolean; reason?: string; message?: string; view?: unknown }>(callback, { ...input, shop });
       if (r.view) view.emit('update', r.view);
-      if (!r.ok) view.emit('error', r.reason ? { message: r.reason } : { key: 'shops.ui.didntWork' });
+      if (!r.ok) view.emit('refused', r.reason ? { message: r.reason } : { key: 'shops.ui.didntWork' });
       else if (r.message) view.emit('done', { message: r.message });
     } catch (e) {
-      view.emit('error', { key: (e as Error).message === 'slow down' ? 'shops.ui.oneAtATime' : 'shops.ui.wentWrong' });
+      view.emit('refused', { key: (e as Error).message === 'slow down' ? 'shops.ui.oneAtATime' : 'shops.ui.wentWrong' });
     }
   });
 }
