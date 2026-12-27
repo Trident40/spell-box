@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { boot, flush, type World } from './harness.js';
-import { connect, startClient, type FakeGame } from './fake-client.js';
+import { connect, FakeGame, startClient } from './fake-client.js';
 
 /* The character screen when the server is slow to hand over the list: it says so, and offers a way on. */
 
@@ -67,5 +67,19 @@ describe('sb-characters: a slow or failing list', () => {
     await game.advance(5000);
     await flush();
     assert.equal(sent(game, 'charactersLoading').length, 0);
+  });
+
+  it('never takes the login screen\'s cue away from it, whichever script starts first', async () => {
+    w = await boot({ resources: ['sb-characters'] });
+    const game = new FakeGame();
+    await game.start('sb-core');
+    await game.start('sb-ui');
+    // The server's first word arrives before either screen's script is up.
+    game.push('login', { screen: 'pin', username: 'ada', spellboxId: 'SB-7KQ2MX', sessionId: 1, pin: { min: 4, max: 6 }, passwordMin: 8, allowRegistration: true });
+    await game.start('sb-characters');
+    await game.start('sb-login');
+    game.page(game.view('sb-login'), 'ready');
+    await flush();
+    assert.deepEqual(game.view('sb-login').received.filter((r) => r.event === 'login').map((r) => r.payload.screen), ['pin']);
   });
 });

@@ -2,6 +2,8 @@
 
 Character select and creation. When someone joins (or types `/logout`) they get a full-screen page with their characters as cards, with the one they played last already picked. They can pick one (arrow keys, number keys or the mouse), delete one (it asks twice: press ✕ or `Delete`, then again before the fuse burns down), or make a new one in four steps: who they are, their look, the Sorting, and their Hogwarts letter (or a Ministry letter, if your server lets mature students skip school). *Accept & begin* goes straight on to where they'll wake up, no second click on the new card.
 
+While the list is on its way the page shows that it is loading, and if the server doesn't answer after three tries it says so with a *Try again* button rather than an empty page.
+
 ## The looking glass
 
 The look step turns the middle of the screen into a standing mirror and points the game camera at the player's own character, so every pick shows up on them live. Drag (or hold `Q` / `E`) to turn them round, scroll to go from full length to a close-up of the face, or hit *Surprise me*. Every change can be taken back with the undo button (or `Ctrl+Z`), and *Start over* puts back the look they started with.

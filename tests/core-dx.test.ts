@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
+import { withOwnDatabase } from '@spellbox/sdk';
 import { boot, flush, playable, type World } from './harness.js';
 import { Modules, startupSummary } from '../resources/sb-core/server/core/summary.js';
 import { startSpellBox } from '../resources/sb-core/server/app.js';
@@ -42,6 +43,19 @@ describe('core: calling the API wrong', () => {
     // The right calls still work.
     sb.commands.register('wave', { help: 'Wave' }, () => {});
     sb.callbacks.register('shop:buy', () => 1, { perSecond: 2 });
+  });
+
+  it('says what is wrong with a migration before touching the database', async () => {
+    const { sb } = await start();
+    const db = withOwnDatabase(sb).database;
+    await assert.rejects(db.migrate('' as string, {}), /owner is your resource's short name/);
+    await assert.rejects(db.migrate('my-shop', [] as never), /migrations must be an object like/);
+    await assert.rejects(db.migrate('my-shop', { '0001_first': {} as never }), /"0001_first" has no up\(db\) function/);
+    await assert.rejects(
+      db.migrate('my_shop', { '0001_first': { up: async (k) => { await k.schema.createTable('sb_users').addColumn('x', 'integer').execute(); } } }),
+      /^Error: database update for my_shop failed: .*Nothing after it was applied; fix the cause and restart the resource\.$/s,
+    );
+    await db.migrate('my_shop2', { '0001_first': { up: async (k) => { await k.schema.createTable('my_shop_stock').addColumn('n', 'integer').execute(); } } });
   });
 
   it('explains once why a harmless wrong call did nothing', async () => {
@@ -92,7 +106,8 @@ describe('core: calling the API wrong', () => {
     await playable(world);
     let changes = 0;
     world.sb.on('player:languageChanged', () => { changes++; });
-    for (let i = 0; i < 40; i++) await world.host.callClient(1, 'spellbox:lang', { choose: i % 2 ? 'de' : 'fr' });
+    // All at once: the limit is by the clock, and a real database makes one-at-a-time slow enough to refill it.
+    await Promise.all(Array.from({ length: 40 }, (_, i) => world.host.callClient(1, 'spellbox:lang', { choose: i % 2 ? 'de' : 'fr' })));
     assert.ok(changes >= 1 && changes <= 5, `a burst of 40 picks went through ${changes} time(s)`);
   });
 });
@@ -235,11 +250,48 @@ describe('core: what a client can send', () => {
     let ran = 0;
     world.sb.commands.register('ping', { help: 'Ping' }, () => { ran++; });
     p.chat.length = 0;
-    for (let i = 0; i < 60; i++) await world.host.command(1, '/ping');
+    await Promise.all(Array.from({ length: 60 }, () => world.host.command(1, '/ping')));
     assert.ok(ran >= 10 && ran <= 16, `ran ${ran} of 60`);
     assert.equal(p.chat.filter((m) => m === 'Slow down a moment.').length, 1);
     // A command nobody registered isn't counted against them (another framework's, or a typo).
     for (let i = 0; i < 30; i++) await world.host.command(1, '/someothercommand');
     assert.equal(p.chat.filter((m) => m === 'Slow down a moment.').length, 1);
+  });
+});
+
+describe('core: listeners a stopped resource left behind', () => {
+  it('drops a listener that only fails since a resource stopped, and keeps one that just has a bug', async () => {
+    const { Bus } = await import('../resources/sb-core/server/kernel/bus.js');
+    const said: string[] = [];
+    const log = { debug() {}, info() {}, warn: (m: string) => said.push(`WARN ${m}`), error: (m: string) => said.push(`ERROR ${m}`), child: () => log };
+    const bus = new Bus(log as never);
+    let dead = 0, buggy = 0, fine = 0;
+    bus.on('tick', () => { dead++; throw new Error('resource is not running'); });
+    bus.on('tick', () => { fine++; });
+    // No resource has stopped: a failing listener is a bug to keep reporting, not something to drop.
+    for (let i = 0; i < 8; i++) bus.emit('tick');
+    assert.equal(dead, 8);
+    assert.equal(said.filter((l) => l.startsWith('ERROR')).length, 8);
+
+    bus.resourceStopped();
+    bus.on('tick', () => { buggy++; if (buggy % 2) throw new Error('sometimes'); }); // added after the stop
+    said.length = 0;
+    for (let i = 0; i < 10; i++) bus.emit('tick');
+    assert.equal(dead, 9, 'let go at the next failure: it had failed every time already');
+    assert.equal(buggy, 10, 'a listener that works now and then stays');
+    assert.equal(fine, 18);
+    assert.equal(said.filter((l) => l.startsWith('WARN dropped a listener for tick')).length, 1);
+    assert.equal(bus.size, 2);
+  });
+
+  it('takes its listener off the bus when a resource unsubscribes', async () => {
+    const world = await start();
+    const bus = (world.core as unknown as { api: { on: (e: string, h: () => void) => () => void } }).api;
+    let n = 0;
+    const off = bus.on('test:thing', () => { n++; });
+    world.sb.emit('test:thing');
+    off();
+    world.sb.emit('test:thing');
+    assert.equal(n, 1);
   });
 });

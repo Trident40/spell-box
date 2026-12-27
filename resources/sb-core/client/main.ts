@@ -100,16 +100,25 @@ Events.on('spellbox:push', (raw: unknown) => {
     // A character is in play: no login or character screen may hold input from here on, and a
     // screen push nobody has read yet is stale.
     unheard.delete('login');
+    unheard.delete('signedIn');
     unheard.delete('characters');
     if (!playerData) checkAfterLoad();
     safely('focus manager', () => focus.setInPlay(true));
     playerData = msg.payload as PlayerData;
     for (const l of dataListeners) safely('onPlayerData listener', () => l(playerData!));
   }
-  const set = listeners.get(msg.event);
-  if (!set?.size) { unheard.set(msg.event, msg.payload); return; }
-  for (const l of set) safely(`listener for ${msg.event}`, () => l(msg.payload));
+  deliver(msg.event, msg.payload);
+  // Past the login screen (or there is none). Its own event, so a resource that wants to know
+  // doesn't have to listen to 'login': a push nobody has heard yet goes to the first listener
+  // only, and that one belongs to the login screen.
+  if (msg.event === 'login' && (msg.payload as { screen?: unknown } | null)?.screen === 'done') deliver('signedIn', {});
 });
+
+function deliver(event: string, payload: unknown): void {
+  const set = listeners.get(event);
+  if (!set?.size) { unheard.set(event, payload); return; }
+  for (const l of set) safely(`listener for ${event}`, () => l(payload));
+}
 
 Events.on('spellbox:cbr', (raw: unknown) => {
   const msg = parse(raw) as { id: number; ok: boolean; result?: unknown; error?: string } | undefined;
@@ -136,7 +145,7 @@ const api: SpellBoxClientApi = {
     if (playerData) handler(playerData);
     return () => { dataListeners.delete(handler); };
   },
-  on(event, handler): Unsubscribe {
+  on(event: string, handler: (payload: any) => void): Unsubscribe {
     let set = listeners.get(event);
     if (!set) listeners.set(event, (set = new Set()));
     set.add(handler);

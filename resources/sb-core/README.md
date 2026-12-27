@@ -105,6 +105,12 @@ Galleons, Sickles and Knuts (1 Galleon = 17 Sickles = 493 Knuts). Anywhere confi
 
 Every character has a **purse** (what they carry) and a **Gringotts vault**, which opens once they leave Hogwarts. Anything paid into a student's vault lands in their purse instead.
 
+### When the database has a bad moment
+
+Saves that fail because the connection dropped or two writes collided are tried again on their own. If a character still can't be saved when their player leaves or the server stops, what was unsaved is written to `unsaved-characters.json` in sb-core's folder and put back the next time the database answers (at start-up, or within a minute). You don't need to touch that file; if it is still there after a start, the log says why.
+
+`sb_money_log` grows for ever unless you set `economy.moneyLogDays` in `core.json` (for example `90`). The default, `0`, keeps everything.
+
 ### Looks
 
 Each character keeps their own face, hair, skin and voice (the `appearance` column, made in the character creator). sb-core puts it back on every time the character is played and leaves their clothes alone, since those come from their gear. Characters made before this existed keep whatever look they have the first time they're played.
@@ -119,6 +125,8 @@ Looks only change through code (`player.appearance.set`, for a barber or a mirro
 | `/me` | Your character at a glance |
 
 Server console: `spellbox save` saves everyone now, `spellbox players` lists who's in play.
+
+`sbmodules` prints the start-up summary again: version, database, which sb-* modules are running, which failed to start and which optional ones aren't installed.
 
 `sbcheck` (or `sbcheck <session>`) asks players' clients what has their mouse and keyboard and prints the answer: which screen is open, whether a closed page still has a text box focused, whether some resource holds a control lock. That's the one to run when someone says their cursor is stuck. If a client notices the problem itself after a character loads, it shows up here on its own as a warning.
 

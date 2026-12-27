@@ -179,7 +179,7 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
         + `, ${dbh.slowQueries} slow quer${dbh.slowQueries === 1 ? 'y' : 'ies'}, waited for a free connection ${dbh.waited} time(s), ${heldNow.held} held by resources (${heldNow.reclaimed} taken back)`,
       `saves: ${q.saves.items} written in ${q.saves.batches} batch(es), ${q.saves.failed} failed, ${q.saves.pending} waiting, slowest batch ${q.saves.slowestMs} ms, ${q.retries} retried write(s), ${q.stranded} character(s) with changes waiting for the database`,
       `money log: ${q.moneyLog.items} row(s) in ${q.moneyLog.batches} insert(s), ${q.moneyLog.failed} failed, ${q.moneyLog.pending} waiting, ${q.moneyLog.pruned} old row(s) pruned`,
-      `rate limits: ${limiter.size} bucket(s) held`,
+      `rate limits: ${limiter.size} bucket(s) held, ${bus.size} event listener(s), ${timers.size} timer(s)`,
       `memory: ${Math.round(mem.heapUsed / 1048576)} MB heap of ${Math.round(mem.heapTotal / 1048576)} MB`,
     ];
   };
@@ -221,12 +221,26 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
 
   /* ---- timers that die with the core ---- */
   const timers = new Set<Unsubscribe>();
+  /** Counts other resources stopping, so a timer one of them left behind can be told from one with a bug. */
+  let stopEpoch = 0;
   const every = (ms: number, fn: () => void): Unsubscribe => {
+    const born = stopEpoch;
+    let failures = 0;
     const stop = host.setInterval(() => {
-      try { fn(); } catch (e) { log.error('timer failed', e); }
+      try { fn(); failures = 0; } catch (e) {
+        failures++;
+        // Failing every time since a resource stopped: it was that resource's, and nobody is left to stop it.
+        if (born < stopEpoch && failures >= 5) {
+          cancel();
+          log.warn(`stopped a timer that failed ${failures} times in a row since a resource stopped (${(e as Error)?.message ?? e}); it belonged to a resource that was stopped or restarted without sb-core`);
+          return;
+        }
+        log.error('timer failed', e);
+      }
     }, ms);
+    const cancel = () => { stop(); timers.delete(stop); };
     timers.add(stop);
-    return () => { stop(); timers.delete(stop); };
+    return cancel;
   };
   const saveLog = log.child('save');
   every(60_000, () => {
@@ -536,7 +550,11 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
       else if (name.startsWith('sb-')) log.info(`${name} started`);
     });
     gameHost.onResourceStopped?.((name) => {
-      if (name === 'sb-core' || !name.startsWith('sb-')) return;
+      if (name === 'sb-core') return;
+      // Whatever it added to the bus or the timers is dead weight from here on (see kernel/bus.ts).
+      bus.resourceStopped();
+      stopEpoch++;
+      if (!name.startsWith('sb-')) return;
       modules.stop(name);
       log.info(`${name} stopped`);
     });

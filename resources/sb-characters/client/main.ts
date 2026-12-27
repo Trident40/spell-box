@@ -184,8 +184,7 @@ async function fetchList() {
 }
 
 // Signed in: the list normally follows within a moment. If it hasn't, open up and go and get it.
-core.on('login', (p: { screen?: string }) => {
-  if (p?.screen !== 'done') return;
+core.on('signedIn', () => {
   listed = false;
   clearTimeout(listTimer);
   listTimer = setTimeout(() => {
