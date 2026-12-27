@@ -5,6 +5,8 @@ export interface Spot { area: string; x: number; y: number; z: number }
 export interface Office extends Spot { id: string; label: string }
 
 const defaults = {
+  /** The default key that opens Owl Post. Players can move it under Controls. */
+  key: 'p',
   postage: { letter: '3s', parcel: '12s' },
   limits: { subject: 60, body: 1200, inbox: 50, perMinute: 4 },
   office: { radius: 250 },
@@ -19,6 +21,9 @@ const schema: ConfigSchema<Config> = {
     const fail = (key: string) => ({ success: false as const, error: { issues: [{ path: [key], message: 'invalid Owl Post setting' }] } });
     if (!input || typeof input !== 'object' || Array.isArray(input)) return fail('owlpost');
     const raw = input as Partial<typeof defaults>;
+    const key = (raw.key ?? defaults.key);
+    // The game keeps escape, f9 and f12 for itself.
+    if (typeof key !== 'string' || !/^[a-z0-9_]{1,24}$/i.test(key) || ['escape', 'f9', 'f12'].includes(key.toLowerCase())) return fail('key');
     const limits = { ...defaults.limits, ...raw.limits };
     const office = { ...defaults.office, ...raw.office };
     const parcel = { ...defaults.parcel, ...raw.parcel };
@@ -52,7 +57,7 @@ const schema: ConfigSchema<Config> = {
         || ![o.x, o.y, o.z].every(Number.isFinite)) return fail('offices');
       ids.add(o.id);
     }
-    return { success: true, data: { limits, office, parcel, offices, delivery, postage: { letter, parcel: rate } } };
+    return { success: true, data: { key: key.toLowerCase(), limits, office, parcel, offices, delivery, postage: { letter, parcel: rate } } };
   },
 };
 

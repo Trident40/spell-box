@@ -355,8 +355,10 @@ describe('the school planner', () => {
     assert.match(staff.chat.at(-1)!, /marked present/);
     await w.host.command(9, `/class end ${subject} pass`);
     assert.match(staff.chat.at(-1)!, /Class dismissed\. 1 attended, 0 passed the lesson\./);
+    // The class count from the lesson above arrives on a timer and can land after this one, so look at everything new.
+    const before = c.pushed('notify').length;
     await w.host.command(9, '/detention 1 Dungbombs');
-    assert.match(c.pushed('notify').at(-1).message, /Detention! Dungbombs/);
+    assert.ok(c.pushed('notify').slice(before).some((n: { message: string }) => /Detention! Dungbombs/.test(n.message)));
     await w.host.command(9, '/detention clear 1');
     assert.equal(staff.chat.at(-1), 'Detention cleared.');
     await w.host.command(1, '/nextclass library');

@@ -148,6 +148,18 @@ describe('Owl Post', () => {
     assert.ok((await call(2, 'delete', letter)).ok);
   });
 
+  it('sends the configured key to each player and refuses keys the game keeps', async () => {
+    const { client } = await start({ key: 'K' });
+    assert.deepEqual(client.pushed('owlpost:key').at(-1), { key: 'k' });
+    await w.stop();
+    const fresh = await start();
+    assert.deepEqual(fresh.client.pushed('owlpost:key').at(-1), { key: 'p' });
+    for (const key of ['f12', 'escape', '', 'two keys', 7]) {
+      await w.stop();
+      await assert.rejects(start({ key }), /owlpost\.json: key/);
+    }
+  });
+
   it('accepts zero postage and rejects grants that could never fit a slot', async () => {
     const { a, api, to, send } = await start({ postage: { letter: 0 } });
     a.money.set('purse', 0, 'test');
