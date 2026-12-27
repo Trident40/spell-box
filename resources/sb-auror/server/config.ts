@@ -50,6 +50,24 @@ export interface AurorConfig {
     contraband: string[];
     /** Officers of this grade or higher can seize anything. -1 for nobody. */
     seizeAnythingFrom: number;
+    /** What a seizure of contraband pays, once per suspect every `cooldownMinutes`. Knuts once loaded. */
+    bounty: {
+      enabled: boolean;
+      /** "officer" pays whoever made the seizure, "treasury" pays the Ministry treasury. */
+      payTo: 'officer' | 'treasury';
+      /** By class of contraband: C is the mildest, A the worst. */
+      classC: number;
+      classB: number;
+      classA: number;
+      /** Minutes before the same suspect is worth another bounty to the same officer. */
+      cooldownMinutes: number;
+    };
+  };
+  investigations: {
+    /** Crime reports and the evidence locker in the Office. */
+    enabled: boolean;
+    /** How many reports stay open at once. The oldest goes cold when a new one would go over. */
+    maxOpen: number;
   };
   cells: {
     /** The longest anyone can be kept in a holding cell, in minutes. */
@@ -107,7 +125,8 @@ export const DEFAULTS = {
   reach: 250,
   restrain: { castMs: 1500, struggle: true, struggleMs: 5000, breakChance: 0.2, struggleCooldown: 30, clip: '', keepOnLogout: true },
   escort: { distance: 140 },
-  search: { contraband: ['dark_artefact'], seizeAnythingFrom: 2 },
+  search: { contraband: ['dark_artefact'], seizeAnythingFrom: 2, bounty: { enabled: true, payTo: 'officer', classC: '1g', classB: '3g', classA: '8g', cooldownMinutes: 30 } },
+  investigations: { enabled: true, maxOpen: 60 },
   cells: { maxMinutes: 15, defaultMinutes: 5, radius: 180 },
   azkaban: { maxMinutes: 60, radius: 1500 },
   fines: { max: '1000g', mode: 'vanish', fromVault: true },
@@ -124,6 +143,12 @@ export const DEFAULTS = {
     animagus: { label: 'Being an unregistered Animagus', fine: '100g', minutes: 15 },
     secrecy: { label: 'Breaching the Statute of Secrecy', fine: '150g', minutes: 20 },
     unforgivable: { label: 'Use of an Unforgivable Curse', fine: '500g', minutes: 60 },
+    contraband: { label: 'Possession of Non-Tradeable Goods', fine: '30g', minutes: 5 },
+    trafficking: { label: 'Trading in Non-Tradeable Goods', fine: '80g', minutes: 10 },
+    illicit_brewing: { label: 'Brewing illicit potions', fine: '60g', minutes: 10 },
+    smuggling: { label: 'Smuggling', fine: '70g', minutes: 10 },
+    unlawful_restraint: { label: 'Unlawfully binding a witch or wizard', fine: '40g', minutes: 5 },
+    robbery: { label: 'Robbery', fine: '90g', minutes: 15 },
   },
   warrants: { maxReward: '500g', announceArrivals: true },
   billboards: { enabled: true, match: 'wanted', emptyNotice: true },
@@ -201,6 +226,11 @@ export const aurorSchema: ConfigSchema<AurorConfig> = {
     const [ws, dws] = sect('warrants');
     const [bs, dbs] = sect('billboards');
     const [ks, dks] = sect('backup');
+    const [is, dis] = sect('investigations');
+    const bs2: Obj = isObj(ss.bounty) ? ss.bounty : {};
+    const dbs2: Obj = dss.bounty;
+    const payTo = bs2.payTo ?? dbs2.payTo;
+    if (payTo !== 'officer' && payTo !== 'treasury') issues.push({ path: ['search', 'bounty', 'payTo'], message: 'should be "officer" or "treasury"' });
 
     const contraband = ss.contraband ?? dss.contraband;
     if (!Array.isArray(contraband) || contraband.some((x) => typeof x !== 'string')) issues.push({ path: ['search', 'contraband'], message: 'should be a list of item names' });
@@ -225,6 +255,18 @@ export const aurorSchema: ConfigSchema<AurorConfig> = {
       search: {
         contraband: Array.isArray(contraband) ? contraband.map(String) : [],
         seizeAnythingFrom: num(ss, dss, 'seizeAnythingFrom', ['search', 'seizeAnythingFrom'], -1),
+        bounty: {
+          enabled: bool(bs2, dbs2, 'enabled', ['search', 'bounty', 'enabled']),
+          payTo: payTo === 'treasury' ? 'treasury' : 'officer',
+          classC: money(bs2, dbs2, 'classC', ['search', 'bounty', 'classC']),
+          classB: money(bs2, dbs2, 'classB', ['search', 'bounty', 'classB']),
+          classA: money(bs2, dbs2, 'classA', ['search', 'bounty', 'classA']),
+          cooldownMinutes: num(bs2, dbs2, 'cooldownMinutes', ['search', 'bounty', 'cooldownMinutes'], 0),
+        },
+      },
+      investigations: {
+        enabled: bool(is, dis, 'enabled', ['investigations', 'enabled']),
+        maxOpen: num(is, dis, 'maxOpen', ['investigations', 'maxOpen'], 1, 500),
       },
       cells: {
         maxMinutes: num(cs, dcs, 'maxMinutes', ['cells', 'maxMinutes'], 1, 240),

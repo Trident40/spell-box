@@ -170,8 +170,8 @@ export interface SpellBoxEvents {
   'admin:report': [report: AdminReport];
   /** sb-auror: Incarcerous landed. `by` is the officer, or null when a resource did it. */
   'auror:restrained': [target: SpellBoxPlayer, by: SpellBoxPlayer | null];
-  /** sb-auror: the ropes came off. `how` says why: an officer, a struggle, custody or staff. */
-  'auror:released': [target: SpellBoxPlayer, by: SpellBoxPlayer | null, how: 'released' | 'escaped' | 'custody' | 'staff'];
+  /** sb-auror: the ropes came off. `how` says why: an officer, a struggle, custody, staff, or the time on a rope ran out. */
+  'auror:released': [target: SpellBoxPlayer, by: SpellBoxPlayer | null, how: 'released' | 'escaped' | 'custody' | 'staff' | 'expired'];
   /** sb-auror: a case file was written. */
   'auror:charged': [record: AurorCase];
   /** sb-auror: someone went into a holding cell or Azkaban. */
@@ -186,6 +186,20 @@ export interface SpellBoxEvents {
   'owlpost:sent': [from: string | null, to: string, id: number];
   /** sb-owlpost: the recipient was notified in play or when loading their character. */
   'owlpost:delivered': [to: string, unread: number];
+  /** sb-auror: a crime report was opened (a robbery, a tip-off, anything a resource reported). */
+  'auror:reported': [report: AurorReport];
+  /** sb-auror: a crime report was closed. `caseRef` is set when it ended in a case file. */
+  'auror:reportClosed': [report: AurorReport];
+  /** sb-auror: something was seized in a search and went into the evidence locker. */
+  'auror:seized': [evidence: AurorEvidence, officer: SpellBoxPlayer | null];
+  /** sb-crime: a character was robbed while tied up. `coin` in Knuts. */
+  'crime:robbed': [robber: SpellBoxPlayer, victim: SpellBoxPlayer, taken: { coin: number; items: { name: string; count: number }[] }];
+  /** sb-crime: a batch came out of the cauldron (or didn't: `ok` false is a ruined brew). */
+  'crime:brewed': [player: SpellBoxPlayer, recipe: string, ok: boolean];
+  /** sb-crime: a fence bought from, or sold to, a character. `total` in Knuts. */
+  'crime:fenced': [player: SpellBoxPlayer, fence: string, side: 'bought' | 'sold', item: string, count: number, total: number];
+  /** sb-crime: a smuggling run ended. */
+  'crime:smuggled': [player: SpellBoxPlayer, outcome: 'delivered' | 'late' | 'lost', pay: number];
   /** A connected player's language changed (they picked one, or their browser's was detected). Redo any text you keep on their screen. */
   'player:languageChanged': [source: number, language: string];
 }
@@ -1326,6 +1340,87 @@ export interface AurorCustody {
   since: string;
 }
 
+/** How bad a piece of contraband is, the way the Ministry files it: 1 is Class C (a fine), 2 Class B, 3 Class A (the dark stuff). */
+export type ContrabandSeverity = 1 | 2 | 3;
+
+/** An item the Ministry doesn't want anyone carrying. */
+export interface AurorContraband {
+  item: string;
+  severity: ContrabandSeverity;
+  /** The charge (from config `charges`) an officer would usually pick for it. */
+  charge: string | null;
+  /** Who flagged it: "config" for auror.json, otherwise the resource. */
+  source: string;
+}
+
+/** How someone is tied up right now. */
+export interface AurorRestraint {
+  /** Incarcerous (an officer or the Ministry), or a binding rope someone else's resource used. */
+  kind: 'incarcerous' | 'rope';
+  /** Who did it, as the logs name them. Null for the Ministry. */
+  by: string | null;
+  since: string;
+  escorted: boolean;
+  /** When the ropes come off by themselves, or null when they don't. */
+  secondsLeft: number | null;
+}
+
+export interface AurorRestrainOptions {
+  /** "rope" is an ordinary binding: no cast, and anyone can cut it. Default "incarcerous". */
+  kind?: AurorRestraint['kind'];
+  /** The ropes fall away by themselves after this long. */
+  maxSeconds?: number;
+  /** Who did it, for the staff log and `restraint().by`, when there's no officer. */
+  label?: string;
+  /** Don't tell the target (your resource has its own words for it). */
+  quiet?: boolean;
+}
+
+/** A crime report: something happened, and the Office may want to look into it. */
+export interface AurorReport {
+  /** R-7KQ2MX */
+  ref: string;
+  /** What sort of thing: "robbery", "smuggling", "contraband"... Free text, lower case. */
+  kind: string;
+  /** One line on what happened. */
+  summary: string;
+  /** Where, in words. */
+  where: string;
+  position: { x: number; y: number; z: number } | null;
+  /** What a witness could say about who did it. Never a name. */
+  description: string;
+  /** The suspect an officer linked to it. */
+  suspectCitizenId: string | null;
+  suspectName: string | null;
+  /** The resource that reported it, or the officer who wrote it up. */
+  source: string;
+  status: 'open' | 'closed';
+  /** "charged", "cold", or what the officer wrote when closing it. */
+  outcome: string | null;
+  /** The case file it ended in. */
+  caseRef: string | null;
+  createdAt: string;
+  closedAt: string | null;
+  closedBy: string | null;
+}
+
+/** Something in the evidence locker. Seized goods are kept, not destroyed. */
+export interface AurorEvidence {
+  /** E-7KQ2MX */
+  ref: string;
+  /** The report it's attached to. */
+  reportRef: string | null;
+  item: string;
+  count: number;
+  metadata: Record<string, unknown>;
+  severity: ContrabandSeverity | null;
+  fromCitizenId: string;
+  fromName: string;
+  seizedBy: string;
+  seizedAt: string;
+  status: 'held' | 'disposed' | 'returned';
+}
+
 export type AurorCaseResult = { ok: true; record: AurorCase } | { ok: false; reason: string };
 export type AurorWarrantResult = { ok: true; warrant: AurorWarrant } | { ok: false; reason: string };
 
@@ -1339,9 +1434,15 @@ export interface SpellBoxAurorApi {
   powers(player: SpellBoxPlayer): AurorPower[];
   can(player: SpellBoxPlayer, power: AurorPower): boolean;
   isRestrained(player: SpellBoxPlayer): boolean;
-  /** Incarcerous: they can't walk, cast, use the 3rd eye or their satchel. */
-  restrain(target: SpellBoxPlayer, by?: SpellBoxPlayer): Promise<Result>;
-  release(target: SpellBoxPlayer, by?: SpellBoxPlayer): Result;
+  /**
+   * Incarcerous: they can't walk, cast, use the 3rd eye or their satchel. Without `by`, `options`
+   * lets a resource tie someone its own way (a binding rope with a time limit, say).
+   */
+  restrain(target: SpellBoxPlayer, by?: SpellBoxPlayer, options?: AurorRestrainOptions): Promise<Result>;
+  /** `how` is what `auror:released` says when a resource unties them (default "staff"). */
+  release(target: SpellBoxPlayer, by?: SpellBoxPlayer, how?: 'released' | 'staff'): Result;
+  /** How they're tied up, or null. */
+  restraint(player: SpellBoxPlayer): AurorRestraint | null;
   /** The restrained target walks along behind the officer until stopped. */
   escort(target: SpellBoxPlayer, by: SpellBoxPlayer): Result;
   stopEscort(target: SpellBoxPlayer): Result;
@@ -1367,6 +1468,30 @@ export interface SpellBoxAurorApi {
   record(citizenId: string): Promise<{ cases: AurorCase[]; warrants: AurorWarrant[] }>;
   /** What the Ministry treasury holds from fines (config fines.mode "treasury"), in Knuts. */
   treasury(): Promise<number>;
+
+  /**
+   * Contraband. Flag your own items and every officer's search picks them out, can seize them into
+   * the evidence locker, and pays the seizure bounty. Flags last until sb-auror restarts: flag
+   * again when it comes back (the `resourceStart` event).
+   */
+  contraband: {
+    flag(item: string, severity: ContrabandSeverity, options?: { charge?: string; source?: string }): boolean;
+    unflag(item: string): boolean;
+    get(item: string): AurorContraband | null;
+    list(): AurorContraband[];
+  };
+  /** Adds a charge officers can pick. A charge the owner already has in config/auror.json wins: false then. Fine in Knuts. */
+  addCharge(id: string, charge: { label: string; fine: number; minutes: number }): boolean;
+  /**
+   * Opens a crime report for the Office to look into. `notify` tells officers on duty now;
+   * `marker` also puts it on their map for a while. Never put the culprit's name in it.
+   */
+  report(input: { kind: string; summary: string; where?: string; position?: { x: number; y: number; z: number } | null; description?: string; source?: string; notify?: boolean; marker?: boolean }): Promise<AurorReport | null>;
+  /** Reports, newest first. Open ones unless you ask for "closed" or "all". */
+  reports(status?: 'open' | 'closed' | 'all'): Promise<AurorReport[]>;
+  closeReport(ref: string, outcome: string, by?: SpellBoxPlayer): Promise<Result>;
+  /** What's in the evidence locker (everything still held, or what's attached to one report). */
+  evidence(reportRef?: string): Promise<AurorEvidence[]>;
 }
 
 /* =====================================================================================
@@ -1536,4 +1661,42 @@ export interface SpellBoxMenuApi {
   entries(player: SpellBoxPlayer): MenuEntryView[];
   /** Opens the quick menu on their screen. */
   open(player: SpellBoxPlayer): void;
+}
+
+/* =====================================================================================
+ * sb-crime (server)
+ * ===================================================================================== */
+
+/** An illicit item as sb-crime knows it. `value` is what a fence pays before the market has its say, in Knuts. */
+export interface CrimeGood { item: string; severity: ContrabandSeverity; value: number }
+
+/** One fence, as `getCrime().fences()` hands it out. */
+export interface CrimeFence {
+  id: string;
+  label: string;
+  spot: { area: string; x: number; y: number; z: number };
+  /** Dealing right now (the hours, and whose turn it is when they take turns). */
+  open: boolean;
+}
+
+/** What `getCrime()` returns: the `crime` export of sb-crime. Amounts in Knuts. */
+export interface SpellBoxCrimeApi {
+  /** Whether this character can take part at all (adults only, unless config says otherwise). */
+  allowed(player: SpellBoxPlayer): boolean;
+  /** Whether they're standing somewhere tying up and robbing is off (Hogwarts, by default). */
+  inSafeZone(player: SpellBoxPlayer): boolean;
+  /**
+   * Flags an item as contraband (and tells sb-auror, now and whenever it restarts). `value` puts it
+   * on what fences will pay for. False when there's no such item.
+   */
+  flag(item: string, severity: ContrabandSeverity, options?: { value?: number; charge?: string }): boolean;
+  isContraband(item: string): boolean;
+  goods(): CrimeGood[];
+  /** What a fence would pay for one of these right now (it drops as more are sold), or 0. */
+  priceOf(item: string): number;
+  fences(): CrimeFence[];
+  /** Ties `target` up with `by`'s binding rope, with every check the 3rd eye option makes. */
+  tie(by: SpellBoxPlayer, target: SpellBoxPlayer): Promise<Result>;
+  /** Whether this character is on a smuggling run. */
+  smuggling(player: SpellBoxPlayer): boolean;
 }

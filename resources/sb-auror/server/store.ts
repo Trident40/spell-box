@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { AurorCase, AurorCustody, AurorWarrant, SpellBoxServerApi } from '@spellbox/sdk';
+import type { AurorCase, AurorCustody, AurorEvidence, AurorReport, AurorWarrant, SpellBoxServerApi } from '@spellbox/sdk';
 
 /*
  * What the Auror Office keeps on file: case files, warrants, who is in custody, the places officers
@@ -60,6 +60,22 @@ const likeOf = (q: string) => `%${q.replace(/[\\%_]/g, '')}%`;
 
 const toCustody = (r: Record<string, any>): AurorCustody => ({
   citizenId: r.citizen_id, name: r.name, kind: r.kind, place: r.place, secondsLeft: Number(r.seconds_left), caseRef: r.case_ref ?? null, since: r.since,
+});
+
+const toReport = (r: Record<string, any>): AurorReport => ({
+  ref: r.ref, kind: r.kind, summary: r.summary, where: r.place ?? '',
+  position: r.x === null || r.x === undefined ? null : { x: Number(r.x), y: Number(r.y), z: Number(r.z) },
+  description: r.description ?? '', suspectCitizenId: r.suspect_citizen ?? null, suspectName: r.suspect_name ?? null, source: r.source,
+  status: r.closed_at ? 'closed' : 'open', outcome: r.outcome ?? null, caseRef: r.case_ref ?? null,
+  createdAt: r.created_at, closedAt: r.closed_at ?? null, closedBy: r.closed_by ?? null,
+});
+
+const bag = (v: unknown): Record<string, unknown> => { try { const o = typeof v === 'string' ? JSON.parse(v) : null; return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } };
+const toEvidence = (r: Record<string, any>): AurorEvidence => ({
+  ref: r.ref, reportRef: r.report_ref ?? null, item: r.item, count: Number(r.count), metadata: bag(r.metadata),
+  severity: r.severity === null || r.severity === undefined ? null : (Math.min(3, Math.max(1, Number(r.severity))) as 1 | 2 | 3),
+  fromCitizenId: r.from_citizen, fromName: r.from_name, seizedBy: r.seized_by, seizedAt: r.seized_at,
+  status: r.status === 'disposed' || r.status === 'returned' ? r.status : 'held',
 });
 
 export class AurorStore {
@@ -160,6 +176,50 @@ export class AurorStore {
             .addColumn('kind', 'varchar(8)', (c: any) => c.notNull())
             .addColumn('at', 'varchar(32)', (c: any) => c.notNull())
             .execute();
+        },
+      },
+      // Crime reports the Office can look into, and the locker seized goods go to.
+      '008_reports': {
+        async up(d: any) {
+          await d.schema.createTable('sb_auror_reports')
+            .addColumn('id', 'integer', (c: any) => c.primaryKey().autoIncrement())
+            .addColumn('ref', 'varchar(16)', (c: any) => c.notNull().unique())
+            .addColumn('kind', 'varchar(24)', (c: any) => c.notNull())
+            .addColumn('summary', 'varchar(300)', (c: any) => c.notNull())
+            .addColumn('place', 'varchar(120)', (c: any) => c.notNull())
+            .addColumn('x', 'double precision')
+            .addColumn('y', 'double precision')
+            .addColumn('z', 'double precision')
+            .addColumn('description', 'varchar(300)', (c: any) => c.notNull())
+            .addColumn('suspect_citizen', 'varchar(32)')
+            .addColumn('suspect_name', 'varchar(80)')
+            .addColumn('source', 'varchar(80)', (c: any) => c.notNull())
+            .addColumn('outcome', 'varchar(200)')
+            .addColumn('case_ref', 'varchar(16)')
+            .addColumn('created_at', 'varchar(32)', (c: any) => c.notNull())
+            .addColumn('closed_at', 'varchar(32)')
+            .addColumn('closed_by', 'varchar(80)')
+            .execute();
+          await d.schema.createIndex('sb_auror_reports_open').on('sb_auror_reports').columns(['closed_at', 'id']).execute();
+        },
+      },
+      '009_evidence': {
+        async up(d: any) {
+          await d.schema.createTable('sb_auror_evidence')
+            .addColumn('id', 'integer', (c: any) => c.primaryKey().autoIncrement())
+            .addColumn('ref', 'varchar(16)', (c: any) => c.notNull().unique())
+            .addColumn('report_ref', 'varchar(16)')
+            .addColumn('item', 'varchar(64)', (c: any) => c.notNull())
+            .addColumn('count', 'integer', (c: any) => c.notNull())
+            .addColumn('metadata', 'text', (c: any) => c.notNull())
+            .addColumn('severity', 'integer')
+            .addColumn('from_citizen', 'varchar(32)', (c: any) => c.notNull())
+            .addColumn('from_name', 'varchar(80)', (c: any) => c.notNull())
+            .addColumn('seized_by', 'varchar(80)', (c: any) => c.notNull())
+            .addColumn('seized_at', 'varchar(32)', (c: any) => c.notNull())
+            .addColumn('status', 'varchar(12)', (c: any) => c.notNull())
+            .execute();
+          await d.schema.createIndex('sb_auror_evidence_status').on('sb_auror_evidence').columns(['status', 'id']).execute();
         },
       },
     });
@@ -370,6 +430,94 @@ export class AurorStore {
   async removePlace(name: string): Promise<boolean> {
     const r = await this.db.deleteFrom('sb_auror_places').where('name', '=', name).executeTakeFirst();
     return Number(r?.numDeletedRows ?? 0) > 0;
+  }
+
+  /* ---------------- crime reports ---------------- */
+
+  async addReport(r: { kind: string; summary: string; where: string; position: { x: number; y: number; z: number } | null; description: string; source: string }): Promise<AurorReport> {
+    const ref = newRef('R');
+    await this.db.insertInto('sb_auror_reports').values({
+      ref, kind: r.kind.slice(0, 24), summary: r.summary.slice(0, 300), place: r.where.slice(0, 120),
+      x: r.position?.x ?? null, y: r.position?.y ?? null, z: r.position?.z ?? null, description: r.description.slice(0, 300),
+      suspect_citizen: null, suspect_name: null, source: r.source.slice(0, 80), outcome: null, case_ref: null,
+      created_at: this.now(), closed_at: null, closed_by: null,
+    }).execute();
+    return (await this.reportByRef(ref))!;
+  }
+
+  async reportByRef(ref: string): Promise<AurorReport | undefined> {
+    const r = await this.db.selectFrom('sb_auror_reports').selectAll().where('ref', '=', ref.trim().toUpperCase()).executeTakeFirst();
+    return r ? toReport(r) : undefined;
+  }
+
+  async reports(status: 'open' | 'closed' | 'all' = 'open', limit = 60): Promise<AurorReport[]> {
+    let q = this.db.selectFrom('sb_auror_reports').selectAll();
+    if (status === 'open') q = q.where('closed_at', 'is', null);
+    if (status === 'closed') q = q.where('closed_at', 'is not', null);
+    const rows = await q.orderBy('id', 'desc').limit(limit).execute();
+    return rows.map(toReport);
+  }
+
+  async setReportSuspect(ref: string, citizenId: string | null, name: string | null): Promise<AurorReport | undefined> {
+    const r = await this.reportByRef(ref);
+    if (!r || r.status !== 'open') return undefined;
+    await this.db.updateTable('sb_auror_reports').set({ suspect_citizen: citizenId, suspect_name: name ? name.slice(0, 80) : null }).where('ref', '=', r.ref).execute();
+    return this.reportByRef(r.ref);
+  }
+
+  async closeReport(ref: string, outcome: string, by: string, caseRef: string | null = null): Promise<AurorReport | undefined> {
+    const r = await this.reportByRef(ref);
+    if (!r || r.status !== 'open') return undefined;
+    await this.db.updateTable('sb_auror_reports').set({ closed_at: this.now(), closed_by: by.slice(0, 80), outcome: outcome.slice(0, 200), case_ref: caseRef })
+      .where('ref', '=', r.ref).where('closed_at', 'is', null).execute();
+    return this.reportByRef(r.ref);
+  }
+
+  /* ---------------- the evidence locker ---------------- */
+
+  async addEvidence(e: Omit<AurorEvidence, 'ref' | 'seizedAt' | 'status'>): Promise<AurorEvidence> {
+    const ref = newRef('E');
+    let metadata = '{}';
+    try { metadata = JSON.stringify(e.metadata ?? {}).slice(0, 4000); JSON.parse(metadata); } catch { metadata = '{}'; }
+    await this.db.insertInto('sb_auror_evidence').values({
+      ref, report_ref: e.reportRef, item: e.item.slice(0, 64), count: Math.max(1, Math.round(e.count)), metadata, severity: e.severity,
+      from_citizen: e.fromCitizenId, from_name: e.fromName.slice(0, 80), seized_by: e.seizedBy.slice(0, 80), seized_at: this.now(), status: 'held',
+    }).execute();
+    return (await this.evidenceByRef(ref))!;
+  }
+
+  async evidenceByRef(ref: string): Promise<AurorEvidence | undefined> {
+    const r = await this.db.selectFrom('sb_auror_evidence').selectAll().where('ref', '=', ref.trim().toUpperCase()).executeTakeFirst();
+    return r ? toEvidence(r) : undefined;
+  }
+
+  /** Everything still in the locker, newest first, or everything ever attached to one report. */
+  async evidence(reportRef?: string, limit = 100): Promise<AurorEvidence[]> {
+    let q = this.db.selectFrom('sb_auror_evidence').selectAll();
+    q = reportRef ? q.where('report_ref', '=', reportRef.trim().toUpperCase()) : q.where('status', '=', 'held');
+    const rows = await q.orderBy('id', 'desc').limit(limit).execute();
+    return rows.map(toEvidence);
+  }
+
+  async attachEvidence(ref: string, reportRef: string | null): Promise<AurorEvidence | undefined> {
+    const e = await this.evidenceByRef(ref);
+    if (!e) return undefined;
+    await this.db.updateTable('sb_auror_evidence').set({ report_ref: reportRef }).where('ref', '=', e.ref).execute();
+    return this.evidenceByRef(e.ref);
+  }
+
+  /** Marks something held as disposed of or handed back. Only works once. */
+  async settleEvidence(ref: string, status: 'disposed' | 'returned'): Promise<AurorEvidence | undefined> {
+    const e = await this.evidenceByRef(ref);
+    if (!e || e.status !== 'held') return undefined;
+    const r = await this.db.updateTable('sb_auror_evidence').set({ status }).where('ref', '=', e.ref).where('status', '=', 'held').executeTakeFirst();
+    if (Number(r?.numUpdatedRows ?? 0) < 1) return undefined;
+    return this.evidenceByRef(e.ref);
+  }
+
+  /** Puts something back in the locker when handing it over didn't work out. */
+  async reopenEvidence(ref: string): Promise<void> {
+    await this.db.updateTable('sb_auror_evidence').set({ status: 'held' }).where('ref', '=', ref.trim().toUpperCase()).execute();
   }
 
   /* ---------------- treasury ---------------- */

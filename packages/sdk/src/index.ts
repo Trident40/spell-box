@@ -149,6 +149,11 @@ export function getAuror(): SpellBoxAurorApi | undefined {
   return optional(RESOURCES.auror, 'auror');
 }
 
+/** sb-crime on the server, or undefined when the server doesn't run it. */
+export function getCrime(): import('./api.js').SpellBoxCrimeApi | undefined {
+  return optional('sb-crime', 'crime');
+}
+
 /** sb-shops on the server, or undefined when the server doesn't run it. */
 export function getShops(): SpellBoxShopsApi | undefined {
   return optional(RESOURCES.shops, 'shops');
