@@ -1,8 +1,8 @@
 /* sb-inventory: the satchel screen.
-   The client script sends 'open' / 'update' with the whole view, 'error' with a message, 'moved'
-   after a take-all or stow, and 'close'. Everything the player does goes back as an event (move,
-   quick, use, unequip, give, drop, destroy, side, sort, takeAll, stow) and the server answers.
-   Nothing here decides anything.
+   The client script sends 'open' / 'update' with the whole view, 'delta' with only what changed
+   since (merged here), 'refused' with the reason, 'moved' after a take-all or stow, and 'close'.
+   Everything the player does goes back as an event (move, quick, use, unequip, give, drop,
+   destroy, side, sort, takeAll, stow) and the server answers. Nothing here decides anything.
 
    The page is built once when it opens. Updates after that only touch the slots, numbers and
    labels that changed, so a picture that's already showing never reloads, the search box keeps
@@ -12,11 +12,21 @@ import { $, el, glyph, language, on, onLanguage, send, t, useLocales } from '@sp
 import { formatCoins } from '@spellbox/sdk';
 import { locales } from '../locales/index.js';
 import { iconFor } from './icons.js';
+import { forgetPicture, knownPicture, loadPicture } from './pictures.js';
+import { applyDelta, learnIcons, type DeltaView, type ViewDelta } from '../server/delta.js';
 
 useLocales(locales);
 
 type GearSlot = 'head' | 'face' | 'neck' | 'hands' | 'back' | 'outfit' | 'wand';
-interface Item { slot: number; name: string; label: string; count: number; weight: number; category: string; usable: boolean; gear?: GearSlot; description?: string; icons: string[] }
+interface Item {
+  slot: number; name: string; label: string; count: number; weight: number; category: string; usable: boolean; gear?: GearSlot; description?: string; icons: string[];
+  /** One is used up each time. */
+  consume?: boolean;
+  /** Flagged by its definition or metadata as something not to be caught with. */
+  illicit?: boolean;
+  /** Facts from the item's metadata: [what, value]. */
+  notes?: [string, string | number][];
+}
 interface Side { key: string; kind: 'ground' | 'stash'; label: string; sub: string; size: number; items: Item[]; weight: number; maxWeight: number }
 interface View {
   satchel: { size: number; items: Item[]; weight: number; maxWeight: number };
@@ -28,6 +38,9 @@ interface View {
   people: { id: number; name: string }[];
   keys?: (string | null)[];
   satchelKey?: string | null;
+  rev?: number;
+  /** Staff tools this player may open from the screen. */
+  can?: { stashes?: boolean; wardrobe?: boolean };
 }
 type Loc = { in: 'satchel'; slot: number } | { in: 'gear'; slot: GearSlot } | { in: 'side'; slot: number };
 
@@ -54,11 +67,18 @@ const FILTER_ICON: Record<string, string> = { all: 'misc', wear: 'back', eat: 'f
 const CATS = ['clothing', 'wand', 'food', 'potion', 'ingredient', 'book', 'document', 'tool', 'valuable', 'misc'];
 
 const root = $('#inventory');
+/** What's drawn. Usually the same object as `truth`; for a moment after a drop it's our guess at the result. */
 let v: View | null = null;
+/** The view as the server last described it. Changes are merged into this, never into a guess. */
+let truth: View | null = null;
+/** Every picture list the server has sent, by item name (changes leave them off once seen). */
+const iconLists = new Map<string, string[]>();
 let filter = 'all';
 let search = '';
 let menu: { x: number; y: number; at: Loc } | null = null;
 let dialog: null | { kind: 'split' | 'drop' | 'destroy' | 'give' | 'take'; at: Loc; item: Item; n: number; to?: number } = null;
+/** The staff card (trunks & chests, wardrobe), when it's open. */
+let staff: null | StaffState = null;
 let tip: { item: Item; x: number; y: number; at: Loc } | null = null;
 let mirrorOff = false;
 let framing: 'full' | 'body' | 'head' = 'full';
@@ -110,15 +130,25 @@ const matches = (it: Item) => {
   return it.label.toLowerCase().includes(q) || it.name.toLowerCase().includes(q) || cat(it.category).toLowerCase().includes(q) || (it.description ?? '').toLowerCase().includes(q);
 };
 
+/** What using it is called: you wear a hat, eat a pasty, drink a potion, read a book. */
+const verbOf = (it: Item): string | null => {
+  if (it.gear) return 'wear';
+  if (!it.usable) return null;
+  if (it.category === 'food') return 'eat';
+  if (it.category === 'potion') return 'drink';
+  if (it.category === 'book' || it.category === 'document') return 'read';
+  return 'use';
+};
+
 /* ---------------- icons: the first picture that loads, else our own drawing ---------------- */
 
-const resolved = new Map<string, string | null>();
-/** Boxes waiting on a picture that's still being looked for, by item name. */
-const waiting = new Map<string, Set<HTMLElement>>();
-const setPicture = (box: HTMLElement, src: string, fresh: boolean) => {
+const setPicture = (box: HTMLElement, src: string, fresh: boolean, gone?: () => void) => {
   const img = new Image();
   img.alt = '';
   img.draggable = false;
+  img.decoding = 'async';
+  // A picture that goes missing after all (cache cleared mid-session): back to our own drawing, quietly.
+  img.onerror = () => { gone?.(); if (box.contains(img)) { box.innerHTML = box.dataset.drawn ?? ''; box.classList.add('drawn'); } };
   img.src = src;
   if (fresh) img.className = 'fresh';
   box.classList.remove('drawn');
@@ -126,32 +156,16 @@ const setPicture = (box: HTMLElement, src: string, fresh: boolean) => {
 };
 function picture(item: Item, cls = 'pic'): HTMLElement {
   const box = el('div', { class: cls });
-  const known = resolved.get(item.name);
-  // Already loaded once: straight from the browser's memory cache, no placeholder, no fade.
-  if (known) { setPicture(box, known, false); return box; }
+  const drawn = iconFor(item.gear ?? item.category);
+  box.dataset.drawn = drawn;
+  const known = knownPicture(item.name, item.icons);
+  // Already found once (this visit or an earlier one): no placeholder, no fade, no searching.
+  if (known) { setPicture(box, known, false, () => forgetPicture(item.name, item.icons)); return box; }
   // Our own drawing shows straight away; the picture swaps in if one arrives.
-  box.innerHTML = iconFor(item.gear ?? item.category);
+  box.innerHTML = drawn;
   box.classList.add('drawn');
   if (known === null || !item.icons.length) return box;
-  // One search per item, however many cells show it at once.
-  const boxes = waiting.get(item.name);
-  if (boxes) { boxes.add(box); return box; }
-  const mine = new Set([box]);
-  waiting.set(item.name, mine);
-  const tryAt = (i: number) => {
-    const src = item.icons[i];
-    if (!src) { resolved.set(item.name, null); waiting.delete(item.name); return; }
-    const img = new Image();
-    img.decoding = 'async';
-    img.onload = () => {
-      resolved.set(item.name, src);
-      waiting.delete(item.name);
-      for (const b of mine) if (b.isConnected) setPicture(b, src, true);
-    };
-    img.onerror = () => tryAt(i + 1);
-    img.src = src;
-  };
-  tryAt(0);
+  loadPicture(item.name, item.icons, (src) => { if (box.isConnected) setPicture(box, src, true); });
   return box;
 }
 
@@ -167,17 +181,20 @@ function cell(at: Loc, extra: CellExtra = {}): HTMLElement {
 /** Fills a cell for an item (or none). Does nothing when it already shows exactly that. */
 function paint(c: HTMLElement, item: Item | null, extra: CellExtra = {}) {
   const at = locs.get(c)!;
-  const sig = item ? `${item.name}|${item.count}|${item.label}|${item.icons[0] ?? ''}|${item.weight}` : '';
+  const sig = item ? `${item.name}|${item.count}|${item.label}|${item.icons[0] ?? ''}|${item.weight}|${item.illicit ? 1 : 0}` : '';
   const full = `${sig}#${extra.hot ?? ''}${extra.key ?? ''}`;
   if (c.dataset.sig === full) return;
   const before = c.dataset.sig?.split('#')[0] ?? '';
   c.dataset.sig = full;
   c.classList.toggle('full', !!item);
+  c.classList.toggle('flagged', !!item?.illicit);
   const kids: HTMLElement[] = [];
   if (item) {
     kids.push(picture(item));
     if (item.count > 1) kids.push(el('span', { class: 'count' }, shortCount(item.count)));
     if (at.in !== 'gear') kids.push(el('span', { class: 'wt' }, grams(item.weight * item.count)));
+    // A small wax-red corner on anything you shouldn't be caught carrying.
+    if (item.illicit) kids.push(el('i', { class: 'illicit', title: t('inventory.ui.tag.illicit') }));
   } else if (extra.socket) {
     const ghost = el('div', { class: 'pic drawn ghost' });
     ghost.innerHTML = iconFor(extra.socket);
@@ -194,9 +211,34 @@ function paint(c: HTMLElement, item: Item | null, extra: CellExtra = {}) {
   }
 }
 
+/* ---------------- asking the server ---------------- */
+
+/** Where the last thing we asked for started, so a "no" can be shown on the slot it was about. */
+let askedAt: Loc | null = null;
+function act(event: string, payload: unknown, at: Loc | null = null) {
+  askedAt = at;
+  send(event, payload);
+}
+const cellAt = (at: Loc): HTMLElement | null => {
+  if (at.in === 'satchel') return ui.satchelCells[at.slot - 1] ?? null;
+  if (at.in === 'gear') return ui.sockets.get(at.slot)?.cell ?? null;
+  return ui.sideCells[at.slot - 1] ?? null;
+};
+/** The slot shakes its head: a short red flicker on the thing that wouldn't do what was asked. */
+function refuse(at: Loc | null) {
+  const c = at ? cellAt(at) : null;
+  if (!c) return;
+  c.classList.remove('refused');
+  void c.offsetWidth;
+  c.classList.add('refused');
+  setTimeout(() => c.classList.remove('refused'), 600);
+}
+
 /* ---------------- the screen ---------------- */
 
 const overlay = el('div', { class: 'overlay' });
+/** The staff card has its own layer: the overlay is rebuilt as the mouse moves, and that would take the cursor out of its text boxes. */
+const staffLayer = el('div', { class: 'stafflayer' });
 let built = false;
 /** Off while the page is first filled, so opening doesn't make every slot glow. */
 let glow = false;
@@ -252,7 +294,7 @@ function build() {
     return b;
   }));
   const sortBtn = el('button', { class: 'tool-btn', type: 'button', title: t('inventory.ui.sortHint') }, glyph('refresh'), el('span', {}, t('inventory.ui.sort')));
-  sortBtn.onclick = () => send('sort', { where: 'satchel' });
+  sortBtn.onclick = () => act('sort', { where: 'satchel' });
 
   ui.satchelCells = [];
   for (let s = 1; s <= view.satchel.size; s++) {
@@ -313,7 +355,7 @@ function build() {
   const footer = el('footer', {},
     el('div', { class: 'hints' },
       el('span', {}, el('kbd', {}, t('inventory.ui.key.drag')), ` ${t('inventory.ui.hint.move')}`), el('span', {}, el('kbd', {}, 'Shift'), ` ${t('inventory.ui.hint.half')}`),
-      el('span', {}, el('kbd', {}, 'Ctrl'), ` ${t('inventory.ui.hint.quick')}`), el('span', {}, el('kbd', {}, t('inventory.ui.key.rightClick')), ` ${t('inventory.ui.hint.options')}`),
+      el('span', {}, el('kbd', {}, 'Shift'), ` ${t('inventory.ui.hint.quick')}`), el('span', {}, el('kbd', {}, t('inventory.ui.key.rightClick')), ` ${t('inventory.ui.hint.options')}`),
       el('span', {}, el('kbd', {}, t('inventory.ui.key.dblClick')), ` ${t('inventory.ui.hint.use')}`), el('span', {}, el('kbd', {}, '/'), ` ${t('inventory.ui.hint.search')}`),
       el('span', {}, el('kbd', {}, 'Esc'), ` ${t('inventory.ui.hint.close')}`),
     ),
@@ -327,7 +369,7 @@ function build() {
   // curtain is a solid wall round the glass (behind the panels) that hides the overhang.
   ui.curtain = el('div', { class: 'curtain' });
   root.classList.toggle('zoomed', framing !== 'full');
-  root.replaceChildren(el('div', { class: 'veil' }), ui.curtain, el('div', { class: 'layout' }, satchel, stage, ui.sidePanel), footer, close, overlay);
+  root.replaceChildren(el('div', { class: 'veil' }), ui.curtain, el('div', { class: 'layout' }, satchel, stage, ui.sidePanel), footer, close, overlay, staffLayer);
   built = true;
   glow = false;
   refresh();
@@ -396,7 +438,7 @@ function refreshSide() {
   const side = v.side;
   const panel = ui.sidePanel;
   const empty = !side || (side.kind === 'ground' && side.items.length === 0);
-  const shape = JSON.stringify([side?.key, side?.kind, side?.label, side?.sub, side?.size, side?.maxWeight, empty, v.nearby, language()]);
+  const shape = JSON.stringify([side?.key, side?.kind, side?.label, side?.sub, side?.size, side?.maxWeight, empty, v.nearby, language(), v.can]);
   if (shape !== ui.sideShape) {
     ui.sideShape = shape;
     ui.sideCells = [];
@@ -409,6 +451,9 @@ function refreshSide() {
     })) : null;
     let body: HTMLElement;
     let actions: HTMLElement | null = null;
+    // Staff only: place a trunk here, or name a piece of clothing, without typing a command.
+    const staffBtn = v.can?.stashes || v.can?.wardrobe ? el('button', { class: 'tool-btn staff', type: 'button', title: t('inventory.ui.staff.hint'), 'aria-label': t('inventory.ui.staff.open') }, glyph('key')) : null;
+    if (staffBtn) staffBtn.onclick = () => openStaff();
     if (!side) {
       body = el('div', { class: 'empty' }, el('div', { class: 'glyph' }), el('h3', {}, t('inventory.ui.nothingNearby')), el('p', {}, t('inventory.ui.nothingNearbyHint')));
     } else if (empty) {
@@ -423,11 +468,11 @@ function refreshSide() {
         weight = el('div', { class: 'weight small' }, el('div', { class: 'wline' }, now, el('span', {}, ` ${t('inventory.ui.of', { max: grams(side.maxWeight) })}`)), bar);
       }
       const take = el('button', { class: 'tool-btn gold', type: 'button', title: t('inventory.ui.takeAllHint') }, glyph('bring'), el('span', {}, t('inventory.ui.takeAll')));
-      take.onclick = () => send('takeAll', { side: sideKey() });
+      take.onclick = () => act('takeAll', { side: sideKey() });
       const tidy = el('button', { class: 'tool-btn', type: 'button', title: t('inventory.ui.sortHint') }, glyph('refresh'), el('span', {}, t('inventory.ui.sort')));
-      tidy.onclick = () => send('sort', { where: 'side', side: sideKey() });
+      tidy.onclick = () => act('sort', { where: 'side', side: sideKey() });
       const stow = side.kind === 'stash' ? el('button', { class: 'tool-btn', type: 'button', title: t('inventory.ui.stowHint') }, glyph('box'), el('span', {}, t('inventory.ui.stow'))) : null;
-      if (stow) stow.onclick = () => send('stow', { side: sideKey() });
+      if (stow) stow.onclick = () => act('stow', { side: sideKey() });
       actions = el('div', { class: 'side-actions' }, take, stow, tidy);
       body = el('div', { class: 'sidebody' }, weight, g);
     }
@@ -435,6 +480,7 @@ function refreshSide() {
       el('header', {},
         el('div', { class: 'crest' }, el('span', { class: 'glyph' })),
         el('div', { class: 'titles' }, el('h2', {}, side?.label ?? t('inventory.ui.nearby')), el('div', { class: 'sub' }, side?.sub ?? t('inventory.ui.nearbySub'))),
+        staffBtn,
       ),
       ...[sideTabs, body, actions].filter((x): x is HTMLElement => !!x),
     );
@@ -473,6 +519,8 @@ function renderOverlay() {
     if (r.right > innerWidth - 8) ctx.style.left = `${Math.max(8, innerWidth - r.width - 8)}px`;
     if (r.bottom > innerHeight - 8) ctx.style.top = `${Math.max(8, innerHeight - r.height - 8)}px`;
   }
+  const tipEl = overlay.querySelector<HTMLElement>('.tip');
+  if (tipEl && tip) { tipH = tipEl.offsetHeight; tipEl.style.top = `${tipPos(tip.x, tip.y).top}px`; }
   dialogFocus?.();
   dialogFocus = null;
 }
@@ -527,22 +575,27 @@ function menuBox(m: { x: number; y: number; at: Loc }): HTMLElement {
     b.onclick = (e) => { e.stopPropagation(); menu = null; fn(); renderOverlay(); };
     box.append(b);
   };
+  const off = (label: string, why: string) => {
+    box.append(el('div', { class: 'row off' }, el('span', {}, label), el('em', {}, why)));
+  };
   box.append(el('div', { class: 'head' }, el('b', {}, it.label), el('span', {}, it.count > 1 ? `× ${it.count}` : '')));
   if (m.at.in === 'satchel') {
     const slot = m.at.slot;
-    if (it.gear) row(t('inventory.ui.menu.wear'), () => send('use', { slot }), 'gold', t('inventory.ui.key.dblClick'));
-    else if (it.usable) row(t('inventory.ui.menu.use'), () => send('use', { slot }), 'gold', t('inventory.ui.key.dblClick'));
-    if (v.side) row(t('inventory.ui.menu.putIn', { place: v.side.label }), () => send('quick', { from: m.at, side: sideKey() }), '', 'Ctrl');
+    const verb = verbOf(it);
+    if (verb) row(t(`inventory.ui.menu.${verb}`), () => act('use', { slot }, m.at), 'gold', t('inventory.ui.key.dblClick'));
+    if (v.side) row(t('inventory.ui.menu.putIn', { place: v.side.label }), () => act('quick', { from: m.at, side: sideKey() }, m.at), '', 'Shift');
     if (it.count > 1) row(t('inventory.ui.menu.split'), () => { dialog = { kind: 'split', at: m.at, item: it, n: Math.floor(it.count / 2) }; });
-    if (v.people.length) row(t('inventory.ui.menu.giveTo'), () => { dialog = { kind: 'give', at: m.at, item: it, n: 1, to: v!.people[0]!.id }; });
-    row(t(it.count > 1 ? 'inventory.ui.menu.dropSome' : 'inventory.ui.menu.drop'), () => { if (it.count > 1) dialog = { kind: 'drop', at: m.at, item: it, n: it.count }; else send('drop', { from: m.at }); });
+    // Always on the menu, so nobody has to wonder where giving went: greyed out with the reason when no one is near.
+    if (v.people.length) row(t('inventory.ui.menu.giveTo'), () => { dialog = { kind: 'give', at: m.at, item: it, n: 1, to: v!.people[0]!.id }; send('side', {}); });
+    else off(t('inventory.ui.menu.giveTo'), t('inventory.ui.menu.noOneNear'));
+    row(t(it.count > 1 ? 'inventory.ui.menu.dropSome' : 'inventory.ui.menu.drop'), () => { if (it.count > 1) dialog = { kind: 'drop', at: m.at, item: it, n: it.count }; else act('drop', { from: m.at }, m.at); });
     box.append(el('div', { class: 'sep' }));
     row(t('inventory.ui.menu.vanish'), () => { dialog = { kind: 'destroy', at: m.at, item: it, n: 1 }; }, 'danger');
   } else if (m.at.in === 'gear') {
-    row(t('inventory.ui.menu.takeOff'), () => send('unequip', { slot: m.at.slot }), 'gold', t('inventory.ui.key.dblClick'));
-    row(t('inventory.ui.menu.drop'), () => send('drop', { from: m.at }));
+    row(t('inventory.ui.menu.takeOff'), () => act('unequip', { slot: m.at.slot }, m.at), 'gold', t('inventory.ui.key.dblClick'));
+    row(t('inventory.ui.menu.drop'), () => act('drop', { from: m.at }, m.at));
   } else {
-    row(t('inventory.ui.menu.take'), () => send('quick', { from: m.at, side: sideKey() }), 'gold', t('inventory.ui.key.dblClick'));
+    row(t('inventory.ui.menu.take'), () => act('quick', { from: m.at, side: sideKey() }, m.at), 'gold', t('inventory.ui.key.dblClick'));
     if (it.count > 1) row(t('inventory.ui.menu.takeSome'), () => { dialog = { kind: 'take', at: m.at, item: it, n: Math.ceil(it.count / 2) }; });
   }
   return box;
@@ -564,11 +617,11 @@ function confirmDialog() {
   const d = dialog;
   if (!d) return;
   const n = d.n;
-  if (d.kind === 'split') { const to = freeSatchelSlot(); if (to === null) flash(t('inventory.ui.noFreeSlot')); else send('move', { from: d.at, to: { in: 'satchel', slot: to }, count: n }); }
-  if (d.kind === 'drop') send('drop', { from: d.at, count: n });
-  if (d.kind === 'destroy') send('destroy', { slot: d.at.slot, count: n });
-  if (d.kind === 'give' && d.to) send('give', { slot: d.at.slot, count: n, to: d.to });
-  if (d.kind === 'take') { const to = freeSatchelSlot(); if (to !== null) send('move', { from: d.at, to: { in: 'satchel', slot: to }, count: n, side: sideKey() }); else flash(t('inventory.satchelFull')); }
+  if (d.kind === 'split') { const to = freeSatchelSlot(); if (to === null) flash(t('inventory.ui.noFreeSlot')); else act('move', { from: d.at, to: { in: 'satchel', slot: to }, count: n }, d.at); }
+  if (d.kind === 'drop') act('drop', { from: d.at, count: n }, d.at);
+  if (d.kind === 'destroy') act('destroy', { slot: d.at.slot, count: n }, d.at);
+  if (d.kind === 'give' && d.to) act('give', { slot: d.at.slot, count: n, to: d.to }, d.at);
+  if (d.kind === 'take') { const to = freeSatchelSlot(); if (to !== null) act('move', { from: d.at, to: { in: 'satchel', slot: to }, count: n, side: sideKey() }, d.at); else flash(t('inventory.satchelFull')); }
   dialog = null;
   renderOverlay();
 }
@@ -594,15 +647,19 @@ function dialogBox(): HTMLElement {
   const back = el('button', { class: 'btn btn-ghost', type: 'button' }, t('inventory.ui.cancel'));
   back.onclick = () => { dialog = null; renderOverlay(); };
   go.onclick = confirmDialog;
-  const people = d.kind === 'give' ? el('div', { class: 'people' }, ...v!.people.map((p) => {
+  // Whoever was picked has walked off: fall back to whoever is still here.
+  if (d.kind === 'give' && !v!.people.some((p) => p.id === d.to)) d.to = v!.people[0]?.id;
+  if (d.kind === 'give') go.disabled = !d.to;
+  const people = d.kind === 'give' ? el('div', { class: 'people' }, ...(v!.people.length ? [] : [el('p', { class: 'nobody' }, t('inventory.ui.menu.noOneNear'))]), ...v!.people.map((p) => {
     const b = el('button', { class: `who${d.to === p.id ? ' on' : ''}`, type: 'button' }, el('b', {}, p.name), el('span', {}, `#${p.id}`));
-    b.onclick = () => { d.to = p.id; for (const x of Array.from(overlay.querySelectorAll('.who'))) x.classList.toggle('on', x === b); };
+    b.onclick = () => { d.to = p.id; go.disabled = false; for (const x of Array.from(overlay.querySelectorAll('.who'))) x.classList.toggle('on', x === b); };
     return b;
   })) : null;
   dialogFocus = () => { if (max > 1) { num.focus(); num.select(); } else go.focus(); };
   return el('div', { class: 'modal' }, el('div', { class: 'qcard frame' },
     el('div', { class: 'big' }, picture(d.item, 'pic hero')),
     el('h3', {}, t(`inventory.ui.dialog.${d.kind}`)),
+    d.kind === 'give' ? el('p', { class: 'who-hint' }, t('inventory.ui.giveHint')) : null,
     el('p', { class: 'what' }, d.item.label, d.item.count > 1 ? el('span', { class: 'have' }, ` · ${t('inventory.ui.youHave', { n: d.item.count })}`) : null),
     people,
     d.kind === 'destroy' ? el('p', { class: 'warn' }, t('inventory.ui.evanesco')) : null,
@@ -615,16 +672,31 @@ function dialogBox(): HTMLElement {
 /* ---------------- tooltip ---------------- */
 
 const TIP_W = 280;
-const tipPos = (x: number, y: number) => ({ left: x + TIP_W + 24 > innerWidth ? x - TIP_W - 14 : x + 18, top: Math.max(8, Math.min(y + 14, innerHeight - 240)) });
+/** Beside the pointer, flipped to the other side near the right edge and lifted clear of the bottom (it's as tall as its text). */
+let tipH = 240;
+const tipPos = (x: number, y: number) => ({ left: x + TIP_W + 24 > innerWidth ? x - TIP_W - 14 : x + 18, top: Math.max(8, Math.min(y + 14, innerHeight - tipH - 10)) });
 function tipBox(tp: { item: Item; x: number; y: number; at: Loc }): HTMLElement {
   const i = tp.item;
   const { left, top } = tipPos(tp.x, tp.y);
   const hot = tp.at.in === 'satchel' && v && tp.at.slot <= v.hotbar ? (v.keys?.[tp.at.slot - 1] ?? String(tp.at.slot)).toUpperCase() : null;
-  const action = tp.at.in === 'gear' ? t('inventory.ui.dblTakeOff') : tp.at.in === 'side' ? t('inventory.ui.dblTake') : i.gear ? t('inventory.ui.dblWear') : i.usable ? t('inventory.ui.dblUse') : '';
-  return el('div', { class: 'tip', style: `left:${left}px;top:${top}px` },
+  const verb = verbOf(i);
+  const action = tp.at.in === 'gear' ? t('inventory.ui.dblTakeOff') : tp.at.in === 'side' ? t('inventory.ui.dblTake') : verb ? t(`inventory.ui.dbl.${verb}`) : '';
+  // What it's for, in a line of small tags: the part a new player can't guess from a picture.
+  const tags: HTMLElement[] = [];
+  if (i.illicit) tags.push(el('span', { class: 'ttag bad' }, t('inventory.ui.tag.illicit')));
+  if (verb && tp.at.in !== 'gear') tags.push(el('span', { class: 'ttag' }, t(`inventory.ui.tag.${verb}`)));
+  if (i.consume) tags.push(el('span', { class: 'ttag quiet' }, t('inventory.ui.tag.usedUp')));
+  const notes = (i.notes ?? []).map(([k, val]) => el('div', { class: 'tnote' },
+    el('span', {}, t(`inventory.ui.note.${k}`)),
+    el('b', {}, typeof val === 'number' && (k === 'durability' || k === 'quality') ? `${val}%` : String(val)),
+  ));
+  return el('div', { class: `tip${i.illicit ? ' illicit' : ''}`, style: `left:${left}px;top:${top}px` },
     el('div', { class: 'tcat' }, i.gear ? `${cat(CATS.includes(i.category) ? i.category : 'clothing')} · ${slotName(i.gear)}` : cat(i.category), tp.at.in === 'gear' ? el('span', { class: 'tag' }, t('inventory.ui.worn')) : null),
     el('h4', {}, i.label),
+    tags.length ? el('div', { class: 'ttags' }, ...tags) : null,
     i.description ? el('p', {}, i.description) : null,
+    i.illicit ? el('p', { class: 'twarn' }, t('inventory.ui.illicitHint')) : null,
+    notes.length ? el('div', { class: 'tnotes' }, ...notes) : null,
     el('div', { class: 'tmeta' },
       el('span', {}, i.count > 1 ? `${i.count} × ${grams(i.weight)} = ${grams(i.weight * i.count)}` : grams(i.weight)),
       hot ? el('span', { class: 'hotkey' }, t('inventory.ui.onHotbar', { key: hot })) : null,
@@ -635,7 +707,7 @@ function tipBox(tp: { item: Item; x: number; y: number; at: Loc }): HTMLElement 
 
 /* ---------------- dragging ---------------- */
 
-let drag: null | { from: Loc; item: Item; x0: number; y0: number; half: boolean; ghost?: HTMLElement; started: boolean; x: number; y: number; over: HTMLElement | null } = null;
+let drag: null | { from: Loc; item: Item; x0: number; y0: number; half: boolean; shift: boolean; ghost?: HTMLElement; started: boolean; x: number; y: number; over: HTMLElement | null } = null;
 let dragFrame = 0;
 let hoverAt: Loc | null = null;
 
@@ -645,9 +717,9 @@ root.addEventListener('pointerdown', (e) => {
   const at = locOf(e.target);
   const it = at ? itemAt(at) : null;
   if (!at || !it || dialog) return;
-  if (e.ctrlKey) { send('quick', { from: at, side: sideKey() }); return; }
+  if (e.ctrlKey) { act('quick', { from: at, side: sideKey() }, at); return; }
   e.preventDefault();
-  drag = { from: at, item: it, x0: e.clientX, y0: e.clientY, half: e.shiftKey && it.count > 1, started: false, x: e.clientX, y: e.clientY, over: null };
+  drag = { from: at, item: it, x0: e.clientX, y0: e.clientY, half: e.shiftKey && it.count > 1, shift: e.shiftKey, started: false, x: e.clientX, y: e.clientY, over: null };
 });
 
 const mirrorDrag = { on: false, x: 0, pending: 0, queued: false };
@@ -759,17 +831,18 @@ window.addEventListener('pointerup', (e) => {
   drag = null;
   if (dragFrame) { cancelAnimationFrame(dragFrame); dragFrame = 0; }
   if (!d) return;
-  if (!d.started) return;
+  // Shift and a plain click (no drag): straight to the other side, like Ctrl + click.
+  if (!d.started) { if (d.shift) act('quick', { from: d.from, side: sideKey() }, d.from); return; }
   const target = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
   let to = locOf(target);
   if (to && to.in === 'side' && target?.closest('.empty.drop')) to = { in: 'side', slot: freeSideSlot() ?? 1 };
   // Let go over nothing: the picture floats back where it came from.
   if (!to || sameLoc(to, d.from)) { returnGhost(d); endDrag(); refresh(); return; }
   const count = d.half ? Math.ceil(d.item.count / 2) : undefined;
-  const refuse = to.in === 'gear' ? (d.item.gear ? (to.slot !== d.item.gear ? t('inventory.ui.goesIn', { slot: slotName(d.item.gear) }) : null) : t('inventory.ui.cantWear')) : null;
-  if (refuse) { returnGhost(d); endDrag(); refresh(); flash(refuse); return; }
+  const wrong = to.in === 'gear' ? (d.item.gear ? (to.slot !== d.item.gear ? t('inventory.ui.goesIn', { slot: slotName(d.item.gear) }) : null) : t('inventory.ui.cantWear')) : null;
+  if (wrong) { returnGhost(d); endDrag(); refresh(); flash(wrong); refuse(to); return; }
   d.ghost?.remove();
-  send('move', { from: d.from, to, ...(count ? { count } : {}), side: sideKey() });
+  act('move', { from: d.from, to, ...(count ? { count } : {}), side: sideKey() }, to);
   endDrag();
   // Show it where it was dropped straight away; the server's answer follows and has the last word.
   guessMove(d.from, to, count);
@@ -793,9 +866,10 @@ root.addEventListener('dblclick', (e) => {
   const at = locOf(e.target);
   const it = at ? itemAt(at) : null;
   if (!at || !it) return;
-  if (at.in === 'satchel' && (it.usable || it.gear)) send('use', { slot: at.slot });
-  else if (at.in === 'gear') send('unequip', { slot: at.slot });
-  else if (at.in === 'side') send('quick', { from: at, side: sideKey() });
+  if (e.shiftKey || e.ctrlKey) return; // those clicks already moved it
+  if (at.in === 'satchel' && (it.usable || it.gear)) act('use', { slot: at.slot }, at);
+  else if (at.in === 'gear') act('unequip', { slot: at.slot }, at);
+  else if (at.in === 'side') act('quick', { from: at, side: sideKey() }, at);
 });
 
 root.addEventListener('contextmenu', (e) => {
@@ -806,6 +880,270 @@ root.addEventListener('contextmenu', (e) => {
   tip = null;
   renderOverlay();
 });
+
+/* ---------------- staff: trunks & chests, and the wardrobe ---------------- */
+
+interface StashRow { id: string; label: string; personal: boolean; slots: number; maxWeight: number; job?: string; house?: string; stage?: string; away: number | null }
+interface GearRow { id: string; slot: GearSlot | null; name: string; item?: string }
+interface StaffState {
+  tab: 'trunks' | 'wardrobe';
+  stashes: StashRow[] | null;
+  jobs: { name: string; label: string }[];
+  houses: string[];
+  form: { label: string; slots: number; personal: boolean; kg: number; house: string; job: string; stage: string };
+  /** The trunk whose Remove was pressed once: the next press does it. */
+  sure: string | null;
+  filter: string;
+  gear: GearRow[] | null;
+  worn: GearRow[];
+  total: number;
+  found: number;
+  callIt: string;
+}
+
+/* Questions for the server go out numbered and come back under the same number. */
+let askSeq = 0;
+const asking = new Map<number, (r: any) => void>();
+const ask = (name: string, input?: unknown) => new Promise<any>((done) => {
+  const id = ++askSeq;
+  asking.set(id, done);
+  send('ask', { id, name, input });
+  setTimeout(() => { if (asking.delete(id)) done({ ok: false, key: 'inventory.ui.wentWrong' }); }, 8000);
+});
+on('answer', ({ id, result }: { id: number; result: unknown }) => { const f = asking.get(id); asking.delete(id); f?.(result); });
+const why = (r: { reason?: string; key?: string }) => r.reason ?? t(r.key ?? 'inventory.ui.didntWork');
+
+/** The parts of the card that change after it's built. */
+let staffUi: null | { note: HTMLElement; list: HTMLElement; results: HTMLElement; worn: HTMLElement; count: HTMLElement } = null;
+
+function closeStaff() {
+  if (!staff) return;
+  staff = null;
+  staffUi = null;
+  staffLayer.replaceChildren();
+}
+function staffNote(text: string, kind: 'ok' | 'err' = 'ok') {
+  if (!staffUi) return;
+  staffUi.note.textContent = text;
+  staffUi.note.className = `snote ${kind}${text ? ' on' : ''}`;
+}
+
+function openStaff(tab?: 'trunks' | 'wardrobe') {
+  if (!v?.can) return;
+  menu = null; dialog = null; tip = null;
+  renderOverlay();
+  staff = {
+    tab: tab ?? (v.can.stashes ? 'trunks' : 'wardrobe'), stashes: null, jobs: [], houses: [],
+    form: { label: '', slots: 30, personal: true, kg: 0, house: '', job: '', stage: '' },
+    sure: null, filter: '', gear: null, worn: [], total: 0, found: 0, callIt: '',
+  };
+  drawStaff();
+}
+
+function drawStaff() {
+  const st = staff;
+  if (!st || !v) return;
+  const can = v.can ?? {};
+  const tabBtn = (id: 'trunks' | 'wardrobe') => {
+    const b = el('button', { class: `place${st.tab === id ? ' on' : ''}`, type: 'button' }, t(`inventory.ui.staff.tab.${id}`));
+    b.onclick = () => { st.tab = id; st.sure = null; drawStaff(); };
+    return b;
+  };
+  const note = el('div', { class: 'snote' });
+  const list = el('div', { class: 'slist' });
+  const results = el('div', { class: 'slist' });
+  const worn = el('div', { class: 'slist worn' });
+  const count = el('span', { class: 'scount' });
+  staffUi = { note, list, results, worn, count };
+  const shut = el('button', { class: 'close', type: 'button', title: t('inventory.ui.closeEsc') }, glyph('close'));
+  shut.onclick = closeStaff;
+  const body = st.tab === 'trunks' ? trunksTab(st) : wardrobeTab(st);
+  const modal = el('div', { class: 'modal' }, el('div', { class: 'scard frame' },
+    shut,
+    el('h3', {}, t('inventory.ui.staff.title')),
+    can.stashes && can.wardrobe ? el('div', { class: 'places' }, tabBtn('trunks'), tabBtn('wardrobe')) : null,
+    body,
+    note,
+  ));
+  // A click on the dark outside the card closes it, like the other cards.
+  modal.onpointerdown = (e) => { if (e.target === modal) closeStaff(); };
+  staffLayer.replaceChildren(modal);
+  if (st.tab === 'trunks') { fillTrunks(); if (!st.stashes) void loadTrunks(); } else { fillGear(); if (!st.gear) void loadGear(); }
+}
+
+const field = (label: string, control: HTMLElement, cls = '') => el('label', { class: `field ${cls}` }, el('span', {}, label), control);
+const pick = (options: [string, string][], value: string, change: (v: string) => void) => {
+  const sel = el('select', { class: 'input' }, ...options.map(([val, label]) => { const o = el('option', { value: val }, label); if (val === value) o.selected = true; return o; }));
+  sel.onchange = () => change(sel.value);
+  return sel;
+};
+
+function trunksTab(st: StaffState): HTMLElement {
+  const f = st.form;
+  const name = el('input', { class: 'input', type: 'text', maxlength: '64', placeholder: t('inventory.ui.staff.namePh'), spellcheck: 'false' });
+  name.value = f.label;
+  name.oninput = () => { f.label = name.value; };
+  const slots = el('input', { class: 'input', type: 'number', min: '1', max: '200' });
+  slots.value = String(f.slots);
+  slots.oninput = () => { f.slots = Math.max(1, Math.min(200, Math.floor(Number(slots.value)) || 1)); };
+  const kg = el('input', { class: 'input', type: 'number', min: '0', max: '10000' });
+  kg.placeholder = t('inventory.ui.staff.noLimit');
+  kg.value = f.kg ? String(f.kg) : '';
+  kg.oninput = () => { f.kg = Math.max(0, Math.min(10_000, Number(kg.value) || 0)); };
+  const kind = el('div', { class: 'seg' }, ...([true, false] as const).map((personal) => {
+    const b = el('button', { class: `fr${f.personal === personal ? ' on' : ''}`, type: 'button' }, t(personal ? 'inventory.ui.staff.personal' : 'inventory.ui.staff.shared'));
+    b.onclick = () => { f.personal = personal; for (const x of Array.from(kind.children)) x.classList.toggle('on', x === b); hint.textContent = t(personal ? 'inventory.ui.staff.personalHint' : 'inventory.ui.staff.sharedHint'); };
+    return b;
+  }));
+  const hint = el('p', { class: 'shint' }, t(f.personal ? 'inventory.ui.staff.personalHint' : 'inventory.ui.staff.sharedHint'));
+  const anyone = t('inventory.ui.staff.anyone');
+  const house = pick([['', anyone], ...st.houses.map((h): [string, string] => [h, h])], f.house, (x) => { f.house = x; });
+  const job = pick([['', anyone], ...st.jobs.map((j): [string, string] => [j.name, j.label])], f.job, (x) => { f.job = x; });
+  const stage = pick([['', anyone], ['student', t('inventory.ui.staff.students')], ['graduate', t('inventory.ui.staff.graduates')]], f.stage, (x) => { f.stage = x; });
+  const go = el('button', { class: 'btn btn-gold', type: 'button' }, t('inventory.ui.staff.place'));
+  go.onclick = async () => {
+    if (!f.label.trim()) { staffNote(t('inventory.staff.needsName'), 'err'); name.focus(); return; }
+    go.disabled = true;
+    const r = await ask('stashPlace', {
+      label: f.label.trim(), slots: f.slots, personal: f.personal, maxWeight: Math.round(f.kg * 1000),
+      ...(f.house ? { house: f.house } : {}), ...(f.job ? { job: f.job } : {}), ...(f.stage ? { stage: f.stage } : {}),
+    });
+    go.disabled = false;
+    if (!staff) return;
+    if (!r.ok) { staffNote(why(r), 'err'); return; }
+    staffNote(t('inventory.ui.staff.placed', { name: f.label.trim() }));
+    f.label = name.value = '';
+    void loadTrunks();
+  };
+  name.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go.click(); } };
+  return el('div', { class: 'sbody' },
+    el('p', { class: 'slead' }, t('inventory.ui.staff.trunksLead')),
+    el('div', { class: 'sform' },
+      field(t('inventory.ui.staff.name'), name, 'wide'),
+      field(t('inventory.ui.staff.slots'), slots),
+      field(t('inventory.ui.staff.limit'), kg),
+      el('div', { class: 'field wide' }, el('span', {}, t('inventory.ui.staff.kind')), kind),
+      field(t('inventory.ui.staff.house'), house),
+      field(t('inventory.ui.staff.job'), job),
+      el('div', { class: 'field wide' }, hint),
+      field(t('inventory.ui.staff.stage'), stage),
+      el('div', { class: 'field go' }, go),
+    ),
+    el('h4', {}, t('inventory.ui.staff.placedTitle')),
+    staffUi!.list,
+  );
+}
+
+async function loadTrunks() {
+  const r = await ask('stashes');
+  if (!staff) return;
+  if (!r.ok) { staffNote(why(r), 'err'); staff.stashes = []; fillTrunks(); return; }
+  const fresh = !staff.jobs.length && r.jobs.length;
+  staff.stashes = r.stashes; staff.jobs = r.jobs; staff.houses = r.houses;
+  // The house and job lists arrive with the first answer: draw the form again with them in.
+  if (fresh && staff.tab === 'trunks') { const keep = staffUi?.note.textContent ?? ''; drawStaff(); if (keep) staffNote(keep); return; }
+  fillTrunks();
+}
+
+function fillTrunks() {
+  const st = staff;
+  if (!st || !staffUi) return;
+  if (!st.stashes) { staffUi.list.replaceChildren(el('p', { class: 'sempty' }, t('inventory.ui.staff.loading'))); return; }
+  if (!st.stashes.length) { staffUi.list.replaceChildren(el('p', { class: 'sempty' }, t('inventory.ui.staff.none'))); return; }
+  staffUi.list.replaceChildren(...st.stashes.map((d) => {
+    const who = [d.house, d.job ? st.jobs.find((j) => j.name === d.job)?.label ?? d.job : null, d.stage === 'student' ? t('inventory.ui.staff.students') : d.stage === 'graduate' ? t('inventory.ui.staff.graduates') : null].filter(Boolean).join(' · ');
+    const rm = el('button', { class: `tool-btn${st.sure === d.id ? ' danger' : ''}`, type: 'button' }, t(st.sure === d.id ? 'inventory.ui.staff.sure' : 'inventory.ui.staff.remove'));
+    rm.onclick = async () => {
+      if (st.sure !== d.id) { st.sure = d.id; fillTrunks(); return; }
+      st.sure = null;
+      rm.disabled = true;
+      const r = await ask('stashRemove', d.id);
+      if (!staff) return;
+      if (!r.ok) staffNote(why(r), 'err'); else staffNote(t('inventory.ui.staff.removed', { name: d.label }));
+      void loadTrunks();
+    };
+    return el('div', { class: 'srow' },
+      el('div', { class: 'sname' }, el('b', {}, d.label), el('code', {}, d.id)),
+      el('div', { class: 'smeta' },
+        el('span', {}, `${t(d.personal ? 'inventory.ui.staff.personal' : 'inventory.ui.staff.shared')} · ${t('inventory.ui.staff.nSlots', { n: d.slots })}${d.maxWeight ? ` · ${grams(d.maxWeight)}` : ''}`),
+        who ? el('span', { class: 'swho' }, who) : null,
+      ),
+      el('span', { class: 'saway' }, d.away === null ? t('inventory.ui.staff.elsewhere') : t('inventory.ui.staff.metres', { n: d.away })),
+      el('div', { class: 'sacts' }, rm),
+    );
+  }));
+}
+
+let gearTimer = 0;
+function wardrobeTab(st: StaffState): HTMLElement {
+  const search = el('input', { class: 'search', type: 'text', maxlength: '48', placeholder: t('inventory.ui.staff.gearSearch'), spellcheck: 'false' });
+  search.value = st.filter;
+  search.oninput = () => { st.filter = search.value; clearTimeout(gearTimer); gearTimer = window.setTimeout(() => { void loadGear(); }, 280); };
+  const callIt = el('input', { class: 'input', type: 'text', maxlength: '64', placeholder: t('inventory.ui.staff.callItPh'), spellcheck: 'false' });
+  callIt.value = st.callIt;
+  callIt.oninput = () => { st.callIt = callIt.value; };
+  const check = el('button', { class: 'tool-btn', type: 'button', title: t('inventory.ui.staff.checkHint') }, glyph('refresh'), el('span', {}, t('inventory.ui.staff.check')));
+  check.onclick = async () => {
+    check.disabled = true;
+    const r = await ask('wardrobeCheck');
+    check.disabled = false;
+    if (!staff) return;
+    if (!r.ok) staffNote(why(r), 'err');
+    else if (r.problems.length) staffNote(t('inventory.ui.staff.checkBad', { what: r.problems.join(' · ') }), 'err');
+    else staffNote(t('inventory.ui.staff.checkOk'));
+  };
+  return el('div', { class: 'sbody' },
+    el('p', { class: 'slead' }, t('inventory.ui.staff.wardrobeLead')),
+    el('div', { class: 'shead' }, el('h4', {}, t('inventory.ui.staff.wearing')), check),
+    staffUi!.worn,
+    el('div', { class: 'shead' }, el('h4', {}, t('inventory.ui.staff.gameList')), staffUi!.count),
+    el('div', { class: 'sform two' }, search, callIt),
+    staffUi!.results,
+  );
+}
+
+async function loadGear() {
+  const asked = staff?.filter ?? '';
+  const r = await ask('wardrobe', asked);
+  if (!staff || staff.filter !== asked) return; // typed on since: a newer answer is coming
+  if (!r.ok) { staffNote(why(r), 'err'); staff.gear = []; fillGear(); return; }
+  staff.gear = r.ids; staff.worn = r.worn; staff.total = r.total; staff.found = r.found;
+  fillGear();
+}
+
+function gearRow(st: StaffState, g: GearRow): HTMLElement {
+  const add = (give: boolean) => async (e: Event) => {
+    const b = e.currentTarget as HTMLButtonElement;
+    if (!g.slot) return;
+    b.disabled = true;
+    const r = await ask('wardrobeAdd', { slot: g.slot, id: g.id, give, ...(!g.item && st.callIt.trim() ? { label: st.callIt.trim() } : {}) });
+    b.disabled = false;
+    if (!staff) return;
+    if (!r.ok) { staffNote(why(r), 'err'); return; }
+    staffNote(t(give ? 'inventory.ui.staff.gave' : 'inventory.ui.staff.added', { name: r.label }));
+    void loadGear();
+  };
+  const make = !g.item && g.slot ? el('button', { class: 'tool-btn', type: 'button', title: t('inventory.ui.staff.makeHint') }, t('inventory.ui.staff.make')) : null;
+  if (make) make.onclick = add(false);
+  const give = g.slot ? el('button', { class: 'tool-btn gold', type: 'button' }, t('inventory.ui.staff.give')) : null;
+  if (give) give.onclick = add(true);
+  return el('div', { class: 'srow gearrow' },
+    el('div', { class: 'sname' }, el('b', {}, g.name || g.id), el('code', {}, g.id)),
+    el('div', { class: 'smeta' }, el('span', {}, g.slot ? t(`inventory.ui.gear.${g.slot}`) : '?'), g.item ? el('span', { class: 'swho' }, t('inventory.ui.staff.isItem')) : null),
+    el('div', { class: 'sacts' }, make, give),
+  );
+}
+
+function fillGear() {
+  const st = staff;
+  if (!st || !staffUi) return;
+  staffUi.worn.replaceChildren(...(st.worn.length ? st.worn.map((g) => gearRow(st, g)) : [el('p', { class: 'sempty' }, t(st.gear ? 'inventory.ui.staff.wearingNone' : 'inventory.ui.staff.loading'))]));
+  staffUi.count.textContent = st.gear && st.total ? t('inventory.ui.staff.showing', { n: Math.min(st.gear.length, st.found), total: st.found }) : '';
+  if (!st.gear) { staffUi.results.replaceChildren(el('p', { class: 'sempty' }, t('inventory.ui.staff.loading'))); return; }
+  if (!st.total) { staffUi.results.replaceChildren(el('p', { class: 'sempty' }, t('inventory.ui.staff.noList'))); return; }
+  if (!st.gear.length) { staffUi.results.replaceChildren(el('p', { class: 'sempty' }, t('inventory.ui.noMatch'))); return; }
+  staffUi.results.replaceChildren(...st.gear.map((g) => gearRow(st, g)));
+}
 
 /* ---------------- open, update, close ---------------- */
 
@@ -832,9 +1170,14 @@ function guessMove(from: Loc, to: Loc, count?: number): boolean {
   if (from.in !== to.in && there) return false; // swaps across boxes can fail on weight
   if (from.in !== to.in && to.in === 'satchel' && v.satchel.maxWeight && v.satchel.weight + it.weight * it.count > v.satchel.maxWeight) return false;
   if (from.in !== to.in && to.in === 'side' && v.side?.maxWeight && v.side.weight + it.weight * it.count > v.side.maxWeight) return false;
-  a.splice(a.indexOf(it), 1);
-  if (there) { b.splice(b.indexOf(there), 1); a.push({ ...there, slot: from.slot }); }
-  b.push({ ...it, slot: to.slot });
+  // On copies: `truth` stays as the server described it, so its answer merges onto the real thing.
+  const guess: View = { ...v, satchel: { ...v.satchel, items: [...v.satchel.items] }, side: v.side ? { ...v.side, items: [...v.side.items] } : null };
+  const ga = from.in === 'satchel' ? guess.satchel.items : guess.side!.items;
+  const gb = to.in === 'satchel' ? guess.satchel.items : guess.side!.items;
+  ga.splice(ga.indexOf(it), 1);
+  if (there) { gb.splice(gb.indexOf(there), 1); ga.push({ ...there, slot: from.slot }); }
+  gb.push({ ...it, slot: to.slot });
+  v = guess;
   return true;
 }
 
@@ -842,12 +1185,25 @@ function closeScreen() {
   root.classList.add('leaving');
   setTimeout(() => { root.hidden = true; root.classList.remove('leaving'); }, 220);
   menu = null; dialog = null; tip = null; drag = null; lastRect = '';
+  closeStaff();
   document.querySelector('.dragghost')?.remove();
   send('close');
 }
 
+/** Takes a view from the server as the new truth and draws it. */
+function adopt(data: View) {
+  if (truth?.keys && !data.keys) data.keys = truth.keys;
+  if (truth && data.satchelKey === undefined) data.satchelKey = truth.satchelKey;
+  truth = v = data;
+  if (staff && !data.can) closeStaff();
+  if (drag) { reindex(); return; } // mid-drag: the next refresh after the drop catches up
+  refresh();
+}
+
 on('open', (data: View) => {
-  v = data; menu = null; dialog = null; tip = null; lastRect = '';
+  learnIcons(data as unknown as DeltaView, iconLists);
+  truth = v = data; menu = null; dialog = null; tip = null; lastRect = '';
+  closeStaff();
   setMessage('');
   const wasHidden = root.hidden;
   root.hidden = false;
@@ -858,16 +1214,26 @@ on('open', (data: View) => {
   if (wasHidden) { root.classList.add('entering'); setTimeout(() => root.classList.remove('entering'), 450); }
 });
 on('update', (data: View) => {
-  if (v?.keys && !data.keys) data.keys = v.keys;
-  if (v && data.satchelKey === undefined) data.satchelKey = v.satchelKey;
-  v = data;
-  if (drag) { reindex(); return; } // mid-drag: the next refresh after the drop catches up
-  refresh();
+  learnIcons(data as unknown as DeltaView, iconLists);
+  adopt(data);
 });
-on('error', ({ message: m, key }: { message?: string; key?: string }) => { flash(m ?? t(key ?? 'inventory.ui.didntWork')); });
+// Only what changed: merged onto what the server last described. If it doesn't follow on from
+// that (one went missing), ask for everything again.
+on('delta', (d: ViewDelta) => {
+  if (!truth) return;
+  const next = applyDelta(truth as unknown as DeltaView, d, iconLists) as unknown as View | null;
+  if (!next) { send('resync'); return; }
+  adopt(next);
+});
+on('refused', ({ message: m, key }: { message?: string; key?: string }) => {
+  // A guess the server didn't confirm (it said no, or never got to it) is taken back.
+  if (v !== truth && truth) { v = truth; if (!drag) refresh(); }
+  flash(m ?? t(key ?? 'inventory.ui.didntWork'));
+  refuse(askedAt);
+});
 on('moved', ({ n, what }: { n: number; what: string }) => { flash(t(what.endsWith('stow') ? 'inventory.ui.stowed' : 'inventory.ui.took', { n }), 'ok'); });
 onLanguage(() => { if (v && !root.hidden) build(); });
-on('close', () => { if (!root.hidden) root.hidden = true; lastRect = ''; });
+on('close', () => { if (!root.hidden) root.hidden = true; lastRect = ''; closeStaff(); });
 on('preview-off', () => { mirrorOff = true; document.getElementById('mirror')?.classList.add('off'); });
 
 /** Which hotbar slot a key press means, going by the keys the player has bound (5 to 9 by default). */
@@ -886,10 +1252,12 @@ window.addEventListener('keydown', (e) => {
   const typing = document.activeElement?.tagName === 'INPUT';
   if (e.key === 'Escape') {
     e.preventDefault();
+    if (staff) { closeStaff(); return; }
     if (dialog || menu) { dialog = null; menu = null; renderOverlay(); return; }
     closeScreen();
     return;
   }
+  if (staff) return;
   if (dialog) { if (e.key === 'Enter' && !typing) { e.preventDefault(); confirmDialog(); } return; }
   if (typing) return;
   if ((e.key === '/' || (e.key.toLowerCase() === 'f' && (e.ctrlKey || e.metaKey))) && ui.search) { e.preventDefault(); ui.search.focus(); ui.search.select(); return; }
@@ -898,8 +1266,8 @@ window.addEventListener('keydown', (e) => {
   if (hot) {
     e.preventDefault();
     const it = hoverAt ? itemAt(hoverAt) : null;
-    if (hoverAt && it && !(hoverAt.in === 'satchel' && hoverAt.slot === hot)) send('move', { from: hoverAt, to: { in: 'satchel', slot: hot }, side: sideKey() });
-    else if (itemAt({ in: 'satchel', slot: hot })) send('use', { slot: hot });
+    if (hoverAt && it && !(hoverAt.in === 'satchel' && hoverAt.slot === hot)) act('move', { from: hoverAt, to: { in: 'satchel', slot: hot }, side: sideKey() }, hoverAt);
+    else if (itemAt({ in: 'satchel', slot: hot })) act('use', { slot: hot }, { in: 'satchel', slot: hot });
     return;
   }
   // The key that opened it closes it too (I unless the player moved it).

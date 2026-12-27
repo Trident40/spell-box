@@ -1,13 +1,14 @@
 import { createManagedView, getSpellBoxClient, getSpellBoxUi, catchErrors } from '@spellbox/sdk';
-import { applyDelta, learnIcons, type DeltaView, type ViewDelta } from '../server/delta.js';
+import type { DeltaView, ViewDelta } from '../server/delta.js';
 
 // Errors in this script show up in the red error box (sb-core), labelled sb-inventory.
 catchErrors('sb-inventory');
 
 /*
  * sb-inventory client: the satchel screen. I by default (or /inventory) opens it, Escape closes it.
- * Every action goes to the server as a callback and comes back with what changed, which is merged
- * here into the whole view the page draws from (the page itself always gets a whole view). While it's open
+ * Every action goes to the server as a callback and comes back with what changed, which is handed
+ * on to the page as it is: the page holds the view and merges changes into it, so a drag costs a
+ * few hundred bytes end to end instead of the whole satchel twice. While it's open
  * a live figure of the character stands in the middle of the page (AvatarPreview), and the game's
  * own Inventory and Gear pages stay greyed out so the satchel is the one way to dress.
  */
@@ -29,9 +30,6 @@ let preview = 0;
 let yaw = -15;
 let framing: 'full' | 'body' | 'head' = 'full';
 let light = 1.8;
-/** The whole view as the page has it, and every picture list seen so far (deltas leave them off). */
-let current: DeltaView | null = null;
-const icons = new Map<string, string[]>();
 
 const view = createManagedView(core, {
   resource: 'sb-inventory', name: 'satchel', url: URL, zIndex: 15,
@@ -126,8 +124,6 @@ handle('framing', ({ to }: { to: 'full' | 'body' | 'head' }) => {
 
 const show = (data: DeltaView & { blockGameMenus?: boolean; mirrorLight?: number }) => {
   if (view.id < 0) return;
-  current = data;
-  learnIcons(data, icons);
   // Opened by the server (a command, a stash) before we'd asked for changes-only replies: ask now.
   if (data.rev === undefined) void resync();
   if (typeof data?.mirrorLight === 'number') light = data.mirrorLight;
@@ -150,31 +146,36 @@ function hide() {
 handle('close', hide);
 
 /** Asks for a whole view again (a change went missing, or we've only just opted in). */
+let resyncing = false;
 async function resync() {
+  if (resyncing) return;
+  resyncing = true;
   try {
     const v = await core.callbacks.trigger<DeltaView>('sb-inventory:open', { diff: true });
-    current = v;
-    learnIcons(v, icons);
     if (open) emit('update', v);
-  } catch { /* too quick; the next action brings it */ }
+  } catch { /* too quick; the next action brings it */ } finally { resyncing = false; }
 }
-/** Merges a change into the view and hands the page the result. */
-function merge(d: ViewDelta) {
-  const next = current ? applyDelta(current, d, icons) : null;
-  if (!next) { void resync(); return; }
-  current = next;
-  if (open) emit('update', next);
+// The page couldn't fit a change onto what it holds: send it everything again.
+handle('resync', () => { void resync(); });
+
+type Reply = { ok: boolean; reason?: string; view?: DeltaView; delta?: ViewDelta; moved?: number };
+/** Passes on whatever a reply carries for the screen: a change, or a whole view. */
+function forward(r: Reply) {
+  if (!open) return;
+  if (r.delta) emit('delta', r.delta);
+  else if (r.view) emit('update', r.view);
 }
 
 const act = async (name: string, input: unknown) => {
   try {
-    const r = await core.callbacks.trigger<{ ok: boolean; reason?: string; view?: DeltaView; delta?: ViewDelta; moved?: number }>(name, input);
-    if (r.delta) merge(r.delta);
-    else if (r.view) { current = r.view; learnIcons(r.view, icons); emit('update', r.view); }
+    const r = await core.callbacks.trigger<Reply>(name, input);
+    forward(r);
     if (r.moved) emit('moved', { n: r.moved, what: name });
-    if (!r.ok) emit('error', r.reason ? { message: r.reason } : { key: 'inventory.ui.didntWork' });
+    // Named 'refused', not 'error': a page hears the browser's own `error` on the same window, and
+    // ui-kit reports every one of those as a script error.
+    if (!r.ok) emit('refused', r.reason ? { message: r.reason } : { key: 'inventory.ui.didntWork' });
   } catch (e) {
-    emit('error', { key: (e as Error).message === 'slow down' ? 'inventory.ui.oneAtATime' : 'inventory.ui.wentWrong' });
+    emit('refused', { key: (e as Error).message === 'slow down' ? 'inventory.ui.oneAtATime' : 'inventory.ui.wentWrong' });
   }
 };
 for (const [event, callback] of [
@@ -188,7 +189,25 @@ for (const [event, callback] of [
 // The server can open it too (the /inventory command, a stash a resource opened).
 core.on('inventory', show);
 // Something changed while it was open (someone took from the same chest, a gift arrived).
-core.on('inventory:delta', (d: ViewDelta) => { if (open) merge(d); });
+core.on('inventory:delta', (d: ViewDelta) => { if (open) emit('delta', d); });
+
+/*
+ * Staff tools on the screen (placing trunks, the wardrobe list): the page asks a question with a
+ * number on it and gets the server's answer back under the same number. Only these names go
+ * through, and the server checks the permission on every one of them.
+ */
+const STAFF = ['stashes', 'stashPlace', 'stashRemove', 'wardrobe', 'wardrobeAdd', 'wardrobeCheck'];
+handle('ask', async ({ id, name, input }: { id: number; name: string; input?: unknown }) => {
+  if (!STAFF.includes(name)) return;
+  try {
+    const r = await core.callbacks.trigger<Reply & Record<string, unknown>>(`sb-inventory:${name}`, input);
+    forward(r);
+    const { view: _view, delta: _delta, ...rest } = r;
+    emit('answer', { id, result: rest });
+  } catch (e) {
+    emit('answer', { id, result: { ok: false, key: (e as Error).message === 'slow down' ? 'inventory.ui.oneAtATime' : 'inventory.ui.wentWrong' } });
+  }
+});
 
 // When a character loads, the game's own inventory and gear pages go grey straight away.
 core.onPlayerData(() => holdGameMenus(true));

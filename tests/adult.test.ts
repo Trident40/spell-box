@@ -89,7 +89,7 @@ describe('inventory', () => {
     await w.host.command(1, '/inventory');
     const view = c.pushed('inventory').at(-1);
     const { icons, ...first } = view.satchel.items[0];
-    assert.deepEqual(first, { slot: 1, name: 'butterbeer', label: 'Butterbeer', count: 2, weight: 400, category: 'food', usable: true });
+    assert.deepEqual(first, { slot: 1, name: 'butterbeer', label: 'Butterbeer', count: 2, weight: 400, category: 'food', usable: true, consume: true });
     assert.deepEqual(icons, ['images/butterbeer.png', 'https://cdn.tools.deniz.cyou/icons/items/drinks/wy_bottle_of_butterbeer.webp']);
     assert.equal(view.satchel.weight, 800);
     assert.equal(view.purse, coins(20));
