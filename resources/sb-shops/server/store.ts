@@ -1,5 +1,5 @@
 import type { Migration } from '@spellbox/sdk';
-import type { ShopKind, Spot } from './config.js';
+import type { ShopKind, ShopType, Spot } from './config.js';
 
 /** One line on the shelves. `count` null never runs out (Ministry shops); `price` 0 is in the back, not for sale. */
 export interface Listing { item: string; count: number | null; price: number }
@@ -28,7 +28,10 @@ export interface PlacedShop {
   id: string;
   label: string;
   kind: ShopKind;
+  /** What the shop is for: a general counter, a clothier or somewhere to eat and drink. */
+  type: ShopType;
   job: string | null;
+  /** Ministry shops: the price list the shelves were filled from. Trade and deed shops: their supplier. */
   catalogue: string | null;
   deedPrice: number;
   spot: Spot;
@@ -80,10 +83,16 @@ export const shopMigrations: Record<string, Migration> = {
       await d.schema.createIndex('sb_shop_ledger_shop').on('sb_shop_ledger').column('shop_id').execute();
     },
   },
+  // What a shop is for (general, clothing, food). Shops from before this are general.
+  '0002_shop_type': {
+    async up(d: any) {
+      await d.schema.alterTable('sb_shops').addColumn('type', 'varchar(16)').execute();
+    },
+  },
 };
 
 /** What the till's history keeps: a sale, a buy from a customer, the levy, money in or out. */
-export type LedgerKind = 'sale' | 'levy' | 'bought' | 'withdraw' | 'deposit' | 'deed' | 'staff';
+export type LedgerKind = 'sale' | 'levy' | 'bought' | 'withdraw' | 'deposit' | 'deed' | 'staff' | 'supply';
 export interface LedgerLine { at: string; kind: LedgerKind; delta: number; balance: number; detail: string; who: string }
 
 const parse = <T>(text: unknown, fallback: T): T => {
@@ -164,7 +173,7 @@ export function createStore(db: any, log: { error(m: string, e?: unknown): void 
     async placed(): Promise<PlacedShop[]> {
       const rows: any[] = await db.selectFrom('sb_shops').selectAll().execute();
       return rows.map((r) => ({
-        id: r.id, label: r.label, kind: r.kind, job: r.job ?? null, catalogue: r.catalogue ?? null, deedPrice: Number(r.deed_price),
+        id: r.id, label: r.label, kind: r.kind, type: (['clothing', 'food'].includes(r.type) ? r.type : 'general') as ShopType, job: r.job ?? null, catalogue: r.catalogue ?? null, deedPrice: Number(r.deed_price),
         spot: { area: r.area, x: Number(r.x), y: Number(r.y), z: Number(r.z) }, reach: Number(r.reach),
       }));
     },
@@ -182,7 +191,7 @@ export function createStore(db: any, log: { error(m: string, e?: unknown): void 
     },
     async place(s: PlacedShop, by: string): Promise<void> {
       const row = {
-        label: s.label, kind: s.kind, job: s.job, catalogue: s.catalogue, deed_price: s.deedPrice,
+        label: s.label, kind: s.kind, type: s.type, job: s.job, catalogue: s.catalogue, deed_price: s.deedPrice,
         area: s.spot.area, x: s.spot.x, y: s.spot.y, z: s.spot.z, reach: s.reach,
       };
       await run(s.id, async () => {
