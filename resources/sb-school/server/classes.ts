@@ -83,6 +83,21 @@ export const fromNow = (p: { t(key: string, vars?: TranslationVars): string }, m
   return m % 60 ? p.t('school.time.inHoursMinutes', { h: Math.floor(m / 60), m: m % 60 }) : p.t('school.time.inHours', { h: Math.floor(m / 60) });
 };
 
+/** One slot of the school day as one player has it. */
+export interface PlanRow {
+  key: string;
+  kind: 'class' | 'lunch' | 'free' | 'curfew';
+  start: number;
+  end: number;
+  /** When the lesson itself begins (after walking time). The slot's start for anything else. */
+  lessonStart: number;
+  /** Castle time at the start, in minutes after midnight. */
+  gameMinute: number;
+  now: boolean;
+  /** Their lesson in this slot, or null: a free period, lunch, plain curfew. */
+  subject: string | null;
+}
+
 export interface NextClass {
   subject: string;
   label: string;
@@ -333,8 +348,8 @@ export function createClasses(deps: {
       return true;
     },
 
-    /** /study: catch up on a missed lesson in the library. Slower, and no house points. */
-    async read(p: SpellBoxPlayer, subject: string) {
+    /** Whether /study would start right now, and on which lesson. Starts nothing. */
+    canRead(p: SpellBoxPlayer, subject: string) {
       const def = subjects[subject];
       if (!def) return fail(tr(p, 'noSubject', { subject }));
       if (!p.data.school.enrolled.includes(subject)) return fail(tr(p, 'notTaking', { subject: subj(p, subject) }));
@@ -343,6 +358,14 @@ export function createClasses(deps: {
       if (places.known('library') && !inPlace(p, 'library')) return fail(tr(p, 'study.goToLibrary', { library: room(p, 'library') }));
       const wait = (studyCooldowns.get(p.citizenId) ?? 0) - time();
       if (wait > 0) return fail(tr(p, 'study.eyesRest', { when: fromNow(p, wait) }));
+      return { ok: true as const, lesson };
+    },
+
+    /** /study: catch up on a missed lesson in the library. Slower, and no house points. */
+    async read(p: SpellBoxPlayer, subject: string) {
+      const check = learning.canRead(p, subject);
+      if (!check.ok) return check;
+      const lesson = check.lesson;
       studyCooldowns.set(p.citizenId, time() + config.learning.studyCooldownMinutes * 60_000);
       const name = lessonName(p, subject, lesson.id)!;
       const done = await p.ui.progress(tr(p, 'study.reading', { lesson: name }), config.learning.studyMinutes * 60_000);
@@ -609,30 +632,44 @@ export function createClasses(deps: {
     return found.sort((a, b) => a.start - b.start)[0] ?? null;
   };
 
-  /** The student's next few classes, soonest first (for /timetable). */
-  const schedule = (p: SpellBoxPlayer, count = 6) => {
+  /**
+   * The coming slots of the school day for one player, the one that's on now first. Plain facts
+   * (which subject, when, is it theirs): /timetable words them for chat and the planner draws them.
+   * Graduates and staff get the same day with no lessons of their own.
+   */
+  const plan = (p: SpellBoxPlayer, count = 6): PlanRow[] => {
     const d = p.data.school;
-    const out: { at: number; text: string }[] = [];
+    const out: PlanRow[] = [];
     if (!config.day.enabled) return out;
+    const student = p.data.stage === 'student';
     const section = sectionOf(p);
     const at = time();
     for (const slot of day.upcoming(at, 64)) {
       if (out.length >= count) break;
-      const here = out.length;
+      const row: PlanRow = { key: slot.key, kind: slot.kind, start: slot.start, end: slot.end, lessonStart: slot.lessonStart ?? slot.start, gameMinute: day.at(slot.start).gameMinute, now: slot.start <= at, subject: null };
       if (slot.kind === 'class') {
         const subject = day.plan(slot.classId!).get(section.key);
-        const mine = subject && d.enrolled.includes(subject);
-        out.push({ at: slot.start, text: `${clockText(day.at(slot.start).gameMinute)} ${mine ? tr(p, 'timetable.class', { subject: subj(p, subject), place: room(p, subject) }) : tr(p, 'hud.free')}` });
+        if (student && subject && d.enrolled.includes(subject)) row.subject = subject;
       } else if (slot.kind === 'curfew') {
         const night = day.nightPlan(slot.cycle);
-        const mine = night && night.year === d.year && d.enrolled.includes(night.subject);
-        out.push({ at: slot.start, text: `${clockText(day.at(slot.start).gameMinute)} ${mine ? tr(p, 'timetable.curfewNight', { subject: subj(p, night.subject), place: room(p, night.subject) }) : tr(p, 'hud.curfew')}` });
-      } else out.push({ at: slot.start, text: `${clockText(day.at(slot.start).gameMinute)} ${tr(p, slot.kind === 'lunch' ? 'hud.lunch' : 'hud.freeTime')}` });
-      // The slot that's on now stands out from the rest of the list.
-      if (out[here] && slot.start <= at) out[here]!.text = `» ${out[here]!.text}`;
+        if (student && night && night.year === d.year && d.enrolled.includes(night.subject)) { row.subject = night.subject; row.lessonStart = slot.start + config.day.walkMinutes * 60_000; }
+      }
+      out.push(row);
     }
     return out;
   };
+
+  /** The student's next few classes, soonest first (for /timetable). */
+  const schedule = (p: SpellBoxPlayer, count = 6) => plan(p, count).map((row) => {
+    const clock = clockText(row.gameMinute);
+    const text = row.kind === 'class'
+      ? `${clock} ${row.subject ? tr(p, 'timetable.class', { subject: subj(p, row.subject), place: room(p, row.subject) }) : tr(p, 'hud.free')}`
+      : row.kind === 'curfew'
+        ? `${clock} ${row.subject ? tr(p, 'timetable.curfewNight', { subject: subj(p, row.subject), place: room(p, row.subject) }) : tr(p, 'hud.curfew')}`
+        : `${clock} ${tr(p, row.kind === 'lunch' ? 'hud.lunch' : 'hud.freeTime')}`;
+    // The slot that's on now stands out from the rest of the list.
+    return { at: row.start, text: row.now ? `» ${text}` : text };
+  });
 
   /* ---------------- fixed timetable extras ---------------- */
 
@@ -652,6 +689,14 @@ export function createClasses(deps: {
     learning,
     nextClass,
     schedule,
+    plan,
+    /** The class this student should be at right now, if one is on. */
+    sessionFor,
+    /** The next lesson they'd be taught in a subject (not studied or passed yet), if any is left this year. */
+    nextLesson,
+    /** A student has the automatic routes on (they can switch them off). */
+    wantsRoute,
+    teacherOf,
     outOfBed: () => [...outOfBed],
     tick,
     sectionOf,
@@ -706,6 +751,23 @@ export function createClasses(deps: {
       }
       if (!seat(s, player)) return fail(tr(player, 'attend.full'));
       return { ok: true as const, subject: s.subject };
+    },
+
+    /**
+     * A professor marks a student present: they get their seat wherever they are standing (the
+     * professor has seen them). A live class of that subject first, else the self-run one.
+     */
+    present(student: SpellBoxPlayer, subject: string, actorSource: number) {
+      const say = (key: string, vars?: TranslationVars) => sb.i18n.t(actorSource, `school.${key}`, vars);
+      const running = [...sessions.values()].filter((x) => x.subject === subject);
+      const s = running.find((x) => x.kind === 'live') ?? running[0];
+      const name = student.data.charinfo.firstName;
+      if (!s) return fail(say('teach.notRunning', { subject: sb.i18n.label(actorSource, `school.subject.${subject}`, label(subject)) }));
+      if (student.data.stage !== 'student') return fail(say('attend.studentsOnly'));
+      if (!belongs(s, student)) return fail(say('staff.notTheirs', { name }));
+      if (s.seats.has(student.citizenId)) return fail(say('staff.alreadySeated', { name }));
+      if (!seat(s, student)) return fail(say('attend.full'));
+      return { ok: true as const };
     },
 
     /** A professor ends their class. With `pass`, everyone present gets the lesson's theory (and practice). */
