@@ -1,28 +1,123 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { ConfigSchema } from '@spellbox/sdk/config';
-import { type SpellBoxJobsApi, type SpellBoxPlayer, type SpellBoxServerApi, type Result, type PlayerData } from '@spellbox/sdk';
+import { parseCoins, type SpellBoxJobsApi, type SpellBoxPlayer, type SpellBoxServerApi, type Result, type PlayerData } from '@spellbox/sdk';
 import { createManagement, gradesOf, type StaffMember } from './management.js';
 import { createRoster } from './roster.js';
+import { createLedger } from './ledger.js';
+import { createTasks, type ChoresConfig, type RoundInfo, type RoundOffer, type TasksConfig, type TasksWorld } from './tasks.js';
+import { DEFAULT_ROUTES, SHIPPED_JOBS, parseRoutes, type Routes } from './routes.js';
+import { WORKING_JOBS } from './default-jobs.js';
 import { loadConfig } from '@spellbox/sdk/config';
 import { locales } from '../locales/index.js';
 
 interface JobsConfig {
   /** How often wages are paid. */
   paycheckMinutes: number;
+  /** Opens the job page. Players can rebind it in the game's controls. */
+  key: string;
+  /** Does the task at the point you're standing at. */
+  workKey: string;
+  tasks: TasksConfig;
+  students: { chores: boolean; jobs: string[]; payPercent: number; duringClass: boolean; duringCurfew: boolean };
 }
+
+/** What a fresh server gets in config/jobs.json. Every key is optional in the file. */
+export const DEFAULT_CONFIG = {
+  paycheckMinutes: 15,
+  key: 'j',
+  workKey: 'h',
+  tasks: {
+    enabled: true,
+    cooldownSeconds: 45,
+    holdSeconds: 6,
+    reach: 400,
+    maxRoundsPerHour: 10,
+    maxBonusPerHour: '60g',
+    roundMinutes: 20,
+    lateShare: 0.5,
+    payInto: 'gringotts',
+    // The crouch the game's own crawl spaces use: down on one knee while the bar fills. "" for none.
+    clip: '/Game/Animation/Human/Hu_Crouch_RF_Idle_anm.Hu_Crouch_RF_Idle_anm',
+  },
+  students: { chores: true, jobs: ['hogwarts_caretaker', 'greenhouse'], payPercent: 50, duringClass: false, duringCurfew: false },
+};
+
+const KEY = /^[a-z0-9]{1,16}$/;
 
 const configSchema: ConfigSchema<JobsConfig> = {
   safeParse(raw) {
-    const minutes = (raw as Partial<JobsConfig> | null)?.paycheckMinutes ?? 15;
-    if (typeof minutes !== 'number' || !(minutes >= 1)) {
-      return { success: false, error: { issues: [{ path: ['paycheckMinutes'], message: 'needs to be a number of minutes, 1 or more' }] } };
-    }
-    return { success: true, data: { paycheckMinutes: minutes } };
+    const issues: { path: PropertyKey[]; message: string }[] = [];
+    const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
+    const num = (from: Record<string, unknown>, d: Record<string, unknown>, k: string, min: number, max: number, at: string[]): number => {
+      const v = from[k] ?? d[k];
+      if (typeof v === 'number' && v >= min && v <= max) return v;
+      issues.push({ path: [...at, k], message: `needs to be a number from ${min} to ${max}` });
+      return d[k] as number;
+    };
+    const bool = (from: Record<string, unknown>, d: Record<string, unknown>, k: string, at: string[]): boolean => {
+      const v = from[k] ?? d[k];
+      if (typeof v === 'boolean') return v;
+      issues.push({ path: [...at, k], message: 'needs to be true or false' });
+      return d[k] as boolean;
+    };
+    const key = (k: 'key' | 'workKey'): string => {
+      const v = r[k] ?? DEFAULT_CONFIG[k];
+      if (typeof v === 'string' && (v === '' || KEY.test(v.toLowerCase()))) return v.toLowerCase();
+      issues.push({ path: [k], message: 'needs to be a key name like "j" or "f9" ("" for no key)' });
+      return DEFAULT_CONFIG[k];
+    };
+    const t = obj(r.tasks);
+    const dt = DEFAULT_CONFIG.tasks as unknown as Record<string, unknown>;
+    const cap = parseCoins((t.maxBonusPerHour ?? dt.maxBonusPerHour) as string | number);
+    if (cap === null || cap < 0) issues.push({ path: ['tasks', 'maxBonusPerHour'], message: 'needs to be an amount like "60g"' });
+    const payInto = t.payInto ?? dt.payInto;
+    if (payInto !== 'gringotts' && payInto !== 'purse') issues.push({ path: ['tasks', 'payInto'], message: 'needs to be "gringotts" or "purse"' });
+    const clip = t.clip ?? dt.clip;
+    if (typeof clip !== 'string') issues.push({ path: ['tasks', 'clip'], message: 'needs to be an animation path or ""' });
+    const st = obj(r.students);
+    const ds = DEFAULT_CONFIG.students as unknown as Record<string, unknown>;
+    const choreJobs = st.jobs ?? ds.jobs;
+    if (!Array.isArray(choreJobs) || choreJobs.some((j) => typeof j !== 'string')) issues.push({ path: ['students', 'jobs'], message: 'needs to be a list of job ids' });
+    const data: JobsConfig = {
+      paycheckMinutes: num(r, DEFAULT_CONFIG, 'paycheckMinutes', 1, 1440, []),
+      key: key('key'),
+      workKey: key('workKey'),
+      tasks: {
+        enabled: bool(t, dt, 'enabled', ['tasks']),
+        cooldownSeconds: num(t, dt, 'cooldownSeconds', 0, 3600, ['tasks']),
+        holdSeconds: num(t, dt, 'holdSeconds', 0, 60, ['tasks']),
+        reach: num(t, dt, 'reach', 50, 5000, ['tasks']),
+        maxRoundsPerHour: num(t, dt, 'maxRoundsPerHour', 1, 1000, ['tasks']),
+        maxBonusPerHour: cap ?? 0,
+        roundMinutes: num(t, dt, 'roundMinutes', 1, 240, ['tasks']),
+        lateShare: num(t, dt, 'lateShare', 0, 1, ['tasks']),
+        payInto: payInto === 'purse' ? 'purse' : 'gringotts',
+        clip: typeof clip === 'string' ? clip : '',
+      },
+      students: {
+        chores: bool(st, ds, 'chores', ['students']),
+        jobs: Array.isArray(choreJobs) ? choreJobs.filter((j): j is string => typeof j === 'string') : [],
+        payPercent: num(st, ds, 'payPercent', 0, 100, ['students']),
+        duringClass: bool(st, ds, 'duringClass', ['students']),
+        duringCurfew: bool(st, ds, 'duringCurfew', ['students']),
+      },
+    };
+    return issues.length ? { success: false, error: { issues } } : { success: true, data };
   },
 };
 
-function loadConfigValue(raw: unknown): JobsConfig {
-  const r = configSchema.safeParse(raw);
-  if (!r.success) throw new Error(r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+const routesSchema: ConfigSchema<Routes> = {
+  safeParse(raw) {
+    const { routes, problems } = parseRoutes(raw);
+    return problems.length ? { success: false, error: { issues: problems.map((m) => ({ path: [], message: m })) } } : { success: true, data: routes };
+  },
+};
+
+function check<T>(schema: ConfigSchema<T>, raw: unknown): T {
+  const r = schema.safeParse(raw);
+  if (!r.success) throw new Error(r.error.issues.map((i) => `${i.path.map(String).join('.')}${i.path.length ? ': ' : ''}${i.message}`).join('; '));
   return r.data;
 }
 
@@ -30,12 +125,19 @@ export interface JobsOptions {
   resourceDir: string;
   /** Replace config/jobs.json (tests). */
   config?: unknown;
+  /** Replace config/routes.json (tests). */
+  routes?: unknown;
+  /** The game and the neighbouring resources, for the task rounds. */
+  world?: TasksWorld;
+  now?: () => number;
+  random?: () => number;
 }
 
 /** What the workplace page draws. Amounts in Knuts. */
 export interface JobsView {
-  tab: 'job' | 'board' | 'staff';
+  tab: 'job' | 'work' | 'board' | 'staff';
   me: { citizenId: string; name: string; graduate: boolean };
+  keys: { page: string; work: string };
   job: {
     id: string; label: string; grade: number; gradeLabel: string; pay: number; onDuty: boolean; dutyRequired: boolean;
     isBoss: boolean; unemployed: boolean; paid: boolean;
@@ -44,7 +146,28 @@ export interface JobsView {
   paycheckMinutes: number;
   /** Until the next round of wages. */
   nextPayMs: number;
-  board: { id: string; label: string; grade: string; pay: number; dutyRequired: boolean; missing: string[]; current: boolean }[];
+  /** Rounds of work: what's on offer, the one under way, and what today has earned. Null when there are none for them. */
+  work: null | {
+    chores: boolean;
+    rounds: RoundOffer[];
+    active: RoundInfo | null;
+    /** Until the next round may start. */
+    cooldownMs: number;
+    hour: { rounds: number; maxRounds: number; bonus: number; maxBonus: number };
+    /** Why nothing can be started right now (off duty, in class), in their language. */
+    blocked: string | null;
+  };
+  /** What today has earned so far, Knuts. */
+  today: { wages: number; bonus: number; rounds: number };
+  board: {
+    id: string; label: string; grade: string; pay: number; topPay: number; dutyRequired: boolean; missing: string[]; current: boolean;
+    /** What the job involves. */
+    about: string;
+    /** Piece work: "none" for a job without rounds, "empty" when its route has no points yet. */
+    route: 'none' | 'ready' | 'empty';
+    /** The best a round pays, Knuts. */
+    bonus: number;
+  }[];
   staff: null | {
     job: string;
     myGrade: number;
@@ -54,21 +177,27 @@ export interface JobsView {
     offers: string[];
     /** The staff book is working (offline staff are listed and can be managed). */
     book: boolean;
+    /** Who did how many rounds: today and over the last seven days. Busiest first. */
+    rounds: { citizenId: string; name: string; today: number; week: number; bonus: number }[];
   };
 }
 
 export type JobsApi = SpellBoxJobsApi & {
   /** Whether this character runs their workplace (always true for the top grade of a job). */
   isBoss(player: SpellBoxPlayer): boolean;
-  /** Opens the workplace page on a tab: "job", "board" or "staff". */
+  /** Opens the workplace page on a tab: "job", "work", "board" or "staff". */
   open(player: SpellBoxPlayer, tab?: string): Promise<void>;
   /** A boss promotes, demotes or lets go someone by citizen id, in town or not (then it waits for their return). */
   manage(boss: SpellBoxPlayer, citizenId: string, action: { fire: true } | { grade: number }): Promise<Result & { queued?: boolean }>;
   /** Milliseconds until the next round of wages. */
   nextPayday(): number;
+  /** Resolves once the work ledger and the placed task points are loaded. */
+  ready(): Promise<void>;
+  /** Puts the task points back on the 3rd eye (it forgets them when it restarts). */
+  hookEye(): boolean;
 };
 
-const TABS = ['job', 'board', 'staff'] as const;
+const TABS = ['job', 'work', 'board', 'staff'] as const;
 const DUTY_TRACK = 'sb-jobs:duty';
 const CITIZEN = /^[A-Za-z0-9-]{3,32}$/;
 
@@ -78,14 +207,22 @@ const CITIZEN = /^[A-Za-z0-9-]{3,32}$/;
  * in sb-core's jobs.json, so every resource sees the same list.
  */
 export function register(sb: SpellBoxServerApi, options: JobsOptions): JobsApi {
+  const log = sb.logger('sb-jobs');
   const config = options.config !== undefined
-    ? loadConfigValue(options.config)
-    : loadConfig(options.resourceDir, 'jobs', configSchema, { paycheckMinutes: 15 }, (m) => sb.logger('sb-jobs').info(m));
+    ? check(configSchema, options.config)
+    : loadConfig(options.resourceDir, 'jobs', configSchema, DEFAULT_CONFIG, (m) => log.info(m));
+  const routes = options.routes !== undefined
+    ? check(routesSchema, options.routes)
+    : loadConfig(options.resourceDir, 'routes', routesSchema, DEFAULT_ROUTES, (m) => log.info(m));
+  const now = options.now ?? (() => Date.now());
   sb.i18n.register('sb-jobs', locales);
   const roster = createRoster(sb);
+  const ledger = createLedger(sb, roster);
   const jobs = createManagement(sb, roster);
   const { jobName, gradeName, gradeLabel, coins, isBoss } = jobs;
   const fullName = (p: SpellBoxPlayer) => `${p.data.charinfo.firstName} ${p.data.charinfo.lastName}`;
+
+  const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
   /* ---- payday ---- */
   const interval = config.paycheckMinutes * 60_000;
@@ -120,6 +257,7 @@ export function register(sb: SpellBoxServerApi, options: JobsOptions): JobsApi {
       // Jobs with dutyRequired only pay while on duty; the rest pay everyone holding them.
       if (!d.job.onDuty && needsDuty(d.job.name)) continue;
       if (!p.money.add('gringotts', d.job.pay, p.t('jobs.wages', { job: jobName(p, d.job.name, d.job.label) }))) continue;
+      void ledger.add({ citizenId: p.citizenId, name: fullName(p), job: d.job.name, day: dayOf(now()), wages: d.job.pay });
       p.notify(p.t('jobs.payday', { amount: coins(p, d.job.pay) }), 'success');
       if (d.job.onDuty) dutyLine(p);
     }
@@ -128,6 +266,26 @@ export function register(sb: SpellBoxServerApi, options: JobsOptions): JobsApi {
     nextPayAt = Date.now() + interval;
     payday();
   });
+
+  /* ---- rounds of work ---- */
+  // `open` and `refresh` are further down; the engine only calls them once someone is working.
+  const tasks = createTasks(sb, {
+    config: config.tasks,
+    chores: { enabled: config.students.chores, jobs: config.students.jobs, payPercent: config.students.payPercent, duringClass: config.students.duringClass, duringCurfew: config.students.duringCurfew } satisfies ChoresConfig,
+    routes, ledger, world: options.world, now, random: options.random,
+    jobName: (p, job) => jobName(p, job),
+    coins,
+    open: (p, tab) => open(p, tab),
+    changed: (p) => refresh(p.source),
+  });
+  /** What a job is about, for the board: the shipped line in their language, or what routes.json says. */
+  const aboutJob = (p: SpellBoxPlayer, id: string, label: string, fromRoute: string | null): string => {
+    const key = `jobs.about.${id}`;
+    const shipped = sb.i18n.t('en', key);
+    // A shipped description only fits the job it was written for: not one an owner renamed or rewrote.
+    if (shipped !== key && (fromRoute === null || fromRoute === shipped) && sb.i18n.t('en', `core.job.${id}`) === label) return p.t(key);
+    return fromRoute ?? '';
+  };
 
   /* ---- the workplace page ---- */
 
@@ -139,22 +297,44 @@ export function register(sb: SpellBoxServerApi, options: JobsOptions): JobsApi {
     const d = p.data;
     const def = sb.jobs.get(d.job.name);
     const boss = isBoss(p);
-    const tab = (TABS as readonly string[]).includes(wanted) && (wanted !== 'staff' || boss) ? wanted as JobsView['tab'] : 'job';
+    const offers = tasks.offers(p);
+    const hasWork = offers.length > 0;
+    const tab = (TABS as readonly string[]).includes(wanted) && (wanted !== 'staff' || boss) && (wanted !== 'work' || hasWork) ? wanted as JobsView['tab'] : 'job';
     const ladder = gradesOf(def).map((g) => ({ grade: g.grade, label: gradeLabel(p, d.job.name, g.grade), pay: g.pay }));
-    const board = Object.entries(sb.jobs.all()).filter(([, j]) => j.open).map(([id, j]) => ({
-      id,
-      label: jobName(p, id, j.label),
-      grade: gradeLabel(p, id, 0),
-      pay: j.grades['0']?.pay ?? 0,
-      dutyRequired: !!j.dutyRequired,
-      missing: jobs.missing(p, j.requires),
-      current: d.job.name === id,
-    }));
+    const board = Object.entries(sb.jobs.all()).filter(([, j]) => j.open).map(([id, j]) => {
+      const work = tasks.board(id);
+      return {
+        id,
+        label: jobName(p, id, j.label),
+        grade: gradeLabel(p, id, 0),
+        pay: j.grades['0']?.pay ?? 0,
+        topPay: Math.max(0, ...gradesOf(j).map((g) => g.pay)),
+        dutyRequired: !!j.dutyRequired,
+        missing: jobs.missing(p, j.requires),
+        current: d.job.name === id,
+        about: aboutJob(p, id, j.label, work.about),
+        route: work.state,
+        bonus: work.bonus,
+      };
+    });
+    const mine = await ledger.mine(p.citizenId, dayOf(now()));
+    const today = mine.reduce((sum, l) => ({ wages: sum.wages + l.wages, bonus: sum.bonus + l.bonus, rounds: sum.rounds + l.rounds }), { wages: 0, bonus: 0, rounds: 0 });
     let staff: JobsView['staff'] = null;
     if (boss) {
       const everyone = sb.getPlayers();
       const members = await jobs.team(p, everyone);
       const inJob = new Set(members.map((m) => m.citizenId));
+      // Who did how many rounds: today, and over the last seven days.
+      const day = dayOf(now());
+      const tally = new Map<string, { citizenId: string; name: string; today: number; week: number; bonus: number }>();
+      for (const l of tasks.has(d.job.name) ? await ledger.job(d.job.name, dayOf(now() - 6 * 86_400_000)) : []) {
+        if (!l.rounds) continue;
+        const row = tally.get(l.citizenId) ?? { citizenId: l.citizenId, name: l.name, today: 0, week: 0, bonus: 0 };
+        row.week += l.rounds;
+        row.bonus += l.bonus;
+        if (l.day === day) row.today += l.rounds;
+        tally.set(l.citizenId, row);
+      }
       staff = {
         job: jobName(p, d.job.name, d.job.label),
         myGrade: d.job.grade,
@@ -166,11 +346,21 @@ export function register(sb: SpellBoxServerApi, options: JobsOptions): JobsApi {
           .sort((a, b) => a.name.localeCompare(b.name)),
         offers: [...inviting.entries()].filter(([, from]) => from === p.citizenId).map(([to]) => to),
         book: roster.available,
+        rounds: [...tally.values()].sort((a, b) => b.week - a.week || a.name.localeCompare(b.name)).slice(0, 100),
       };
     }
     return {
       tab,
       me: { citizenId: p.citizenId, name: fullName(p), graduate: d.stage === 'graduate' },
+      keys: { page: config.key, work: config.workKey },
+      work: hasWork ? {
+        chores: d.stage === 'student',
+        rounds: offers,
+        active: tasks.active(p),
+        ...tasks.status(p),
+        blocked: tasks.blockedFor(p),
+      } : null,
+      today,
       job: {
         id: d.job.name, label: jobName(p, d.job.name, d.job.label), grade: d.job.grade, gradeLabel: gradeName(p), pay: d.job.pay, onDuty: d.job.onDuty,
         dutyRequired: !!def?.dutyRequired, isBoss: boss, unemployed: d.job.name === sb.jobs.default, paid: earning(d), ladder,
@@ -214,7 +404,10 @@ export function register(sb: SpellBoxServerApi, options: JobsOptions): JobsApi {
   };
 
   /* ---- keeping track: the staff book, the duty line, open pages ---- */
-  sb.on('player:loaded', (p: SpellBoxPlayer) => { void jobs.arrive(p); });
+  sb.on('player:loaded', (p: SpellBoxPlayer) => {
+    void jobs.arrive(p);
+    p.push('jobs:keys', { page: config.key, work: config.workKey });
+  });
   sb.on('player:unloaded', (citizenId: string, source: number) => {
     watching.delete(source);
     void roster.seen(citizenId);
@@ -262,6 +455,16 @@ export function register(sb: SpellBoxServerApi, options: JobsOptions): JobsApi {
 
   sb.callbacks.register('sb-jobs:view', async (p, i: { tab: string }) => answer(p, { ok: true }, i.tab), opts((v) => ({ tab: str(v, 'tab', 12) })));
   sb.callbacks.register('sb-jobs:close', (p) => { watching.delete(p.source); return { ok: true }; });
+  // The job key: the page, wherever they are.
+  sb.callbacks.register('sb-jobs:open', async (p) => { await open(p, tasks.active(p) ? 'work' : 'job'); return { ok: true }; }, { perSecond: 2 });
+  sb.callbacks.register('sb-jobs:keys', () => ({ page: config.key, work: config.workKey }), { perSecond: 2 });
+  sb.callbacks.register('sb-jobs:start', async (p, i: { job: string; round: string }) => {
+    const r = tasks.start(p, i.round, i.job);
+    return answer(p, r, 'work');
+  }, opts((v) => ({ job: str(v, 'job'), round: str(v, 'round', 40) })));
+  sb.callbacks.register('sb-jobs:abandon', async (p) => answer(p, tasks.cancel(p) ? { ok: true, message: p.t('jobs.task.abandoned') } : { ok: false, reason: p.t('jobs.task.noRound') }, 'work'), { perSecond: 2 });
+  // The work key (and /work): the task at the point they're standing at. Answers once the bar is done.
+  sb.callbacks.register('sb-jobs:work', async (p) => tasks.work(p), { perSecond: 2 });
   sb.callbacks.register('sb-jobs:duty', async (p) => {
     if (p.data.stage !== 'graduate') return answer(p, { ok: false, reason: p.t('jobs.graduatesOnly') });
     if (p.data.job.name === sb.jobs.default) return answer(p, { ok: false, reason: p.t('jobs.noPost') });
@@ -378,14 +581,96 @@ export function register(sb: SpellBoxServerApi, options: JobsOptions): JobsApi {
     await open(p!, 'staff');
   });
 
+  /* ---- rounds: the chat fallbacks, and placing points ---- */
+
+  sb.commands.register('round', { help: 'jobs.help.round' }, (p, args, source) => {
+    const me = p!;
+    if (args[0] === 'stop' || args[0] === 'cancel') return say(source, tasks.cancel(me) ? me.t('jobs.task.abandoned') : me.t('jobs.task.noRound'));
+    const on = tasks.active(me);
+    if (on && !args[0]) return say(source, me.t('jobs.task.status', { round: on.label, done: on.done, total: on.total, place: on.point?.label ?? '' }));
+    if (args[0] === 'list') {
+      const list = tasks.offers(me);
+      if (!list.length) return say(source, me.t(me.data.stage === 'student' ? 'jobs.task.noChores' : 'jobs.task.noRounds'));
+      for (const o of list) say(source, `${o.id}: ${o.label} (${coins(me, o.pay)})${o.why ? ` - ${o.why}` : ''}`);
+      return;
+    }
+    const r = tasks.start(me, args[0]);
+    if (!r.ok) say(source, r.reason);
+  });
+
+  sb.commands.register('work', { help: 'jobs.help.work' }, async (p, _a, source) => {
+    const r = await tasks.work(p!);
+    if (!r.ok) say(source, r.reason);
+  });
+
+  sb.commands.register('jobpoint', { help: '/jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]: task points for job rounds', permission: 'admin.jobs' }, async (p, args, source) => {
+    const [verb, job, poolName, ...rest] = args;
+    if (verb === 'list') {
+      const which = job ? [job] : Object.keys(tasks.routes());
+      for (const j of which) {
+        if (!tasks.has(j)) { say(source, `No task route for "${j}".`); continue; }
+        for (const name of poolName ? [poolName] : tasks.pools(j)) {
+          const points = tasks.points(j, name);
+          say(source, `${j}/${name}: ${points.length ? points.map((x) => `${x.id}${tasks.isPlaced(j, name, x.id) ? '' : '*'}`).join(', ') : 'no points yet'}`);
+        }
+      }
+      return say(source, '* comes from config/routes.json');
+    }
+    if ((verb !== 'add' && verb !== 'remove') || !job || !poolName) return say(source, 'Usage: /jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]');
+    if (verb === 'remove') {
+      if (!rest[0]) return say(source, 'Which point? /jobpoint list shows their ids.');
+      const r = await tasks.removePoint(job, poolName, rest[0]);
+      return say(source, r.ok ? `Removed ${rest[0]} from ${job}/${poolName}.` : r.reason);
+    }
+    // Placed where you stand, like a shop counter or a holding cell.
+    const at = p ? options.world?.where?.(source) : null;
+    if (!at) return say(source, "Can't tell where you're standing.");
+    const label = rest.join(' ').trim();
+    const r = await tasks.addPoint(job, poolName, { label: label || '', x: at.x, y: at.y, z: at.z, ...(at.area && at.area !== 'Overland' ? { area: at.area } : {}) });
+    say(source, r.ok ? `Added ${r.id} to ${job}/${poolName} (${tasks.points(job, poolName).length} in the pool now).` : r.reason);
+  });
+
   // Tell the owner, once, about any job whose top grade wasn't marked as the boss: it gets the boss
   // menu anyway, but they might want to know.
   {
     const unmarked = Object.entries(sb.jobs.all())
       .filter(([id, def]) => id !== sb.jobs.default && gradesOf(def).length && !gradesOf(def).some((g) => g.isBoss))
       .map(([id]) => id);
-    if (unmarked.length) sb.logger('sb-jobs').info(`top grade runs the workplace for: ${unmarked.join(', ')} (no grade has "isBoss" in jobs.json)`);
+    if (unmarked.length) log.info(`top grade runs the workplace for: ${unmarked.join(', ')} (no grade has "isBoss" in jobs.json)`);
   }
 
-  return { ...jobs, payday, open, nextPayday };
+  // A server set up before the working jobs existed has its own jobs.json, which sb-core never
+  // rewrites. Their routes are here, the jobs aren't: say so, and leave the blocks ready to paste.
+  {
+    const missing = SHIPPED_JOBS.filter((id) => routes[id] && !sb.jobs.get(id) && WORKING_JOBS[id]);
+    const file = path.join(options.resourceDir, 'config', 'jobs-to-add.json');
+    if (missing.length) {
+      log.warn(`these jobs have task routes but aren't in sb-core's config/jobs.json yet: ${missing.join(', ')}. Paste them in from sb-jobs/config/jobs-to-add.json and restart.`);
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, `${JSON.stringify(Object.fromEntries(missing.map((id) => [id, WORKING_JOBS[id]])), null, 2)}\n`);
+      } catch (e) { log.warn(`couldn't write ${file}: ${(e as Error).message}`); }
+    } else if (options.config === undefined) {
+      try { fs.rmSync(file, { force: true }); } catch { /* nothing to tidy */ }
+    }
+    const strangers = config.students.jobs.filter((id) => !routes[id]);
+    if (config.students.chores && strangers.length) log.info(`students.jobs lists jobs without a task route: ${strangers.join(', ')}`);
+  }
+
+  return {
+    ...jobs, payday, open, nextPayday,
+    tasks: {
+      register: (job: string, route: unknown, resource?: string) => tasks.register(job, route, resource),
+      unregister: (job: string) => tasks.unregister(job),
+      routes: () => tasks.routes(),
+      start: (player: SpellBoxPlayer, round?: string, job?: string) => tasks.start(player, round, job),
+      work: (player: SpellBoxPlayer) => tasks.work(player),
+      cancel: (player: SpellBoxPlayer) => tasks.cancel(player),
+      active: (player: SpellBoxPlayer) => tasks.active(player),
+      addPoint: (job: string, pool: string, point: { id?: string; label: string; x: number; y: number; z: number; area?: string; radius?: number }) => tasks.addPoint(job, pool, point),
+      removePoint: (job: string, pool: string, id: string) => tasks.removePoint(job, pool, id),
+    },
+    ready: () => tasks.ready,
+    hookEye: () => tasks.hookEye(),
+  };
 }

@@ -1,4 +1,5 @@
 import type { Migration, SpellBoxServerApi } from '@spellbox/sdk';
+import { ledgerMigrations } from './ledger.js';
 
 /*
  * The staff book: who works where, kept for characters who aren't in town. Bosses see their whole
@@ -46,7 +47,7 @@ export function createRoster(sb: SpellBoxServerApi, now: () => Date = () => new 
   const log = sb.logger('sb-jobs');
   const db = sb.database.db;
   let available = true;
-  const ready: Promise<void> = sb.database.migrate('sb-jobs', rosterMigrations).catch((e: Error) => {
+  const ready: Promise<void> = sb.database.migrate('sb-jobs', { ...rosterMigrations, ...ledgerMigrations }).catch((e: Error) => {
     available = false;
     log.error('the staff book could not be set up; bosses will only see staff who are in town', e);
   });
