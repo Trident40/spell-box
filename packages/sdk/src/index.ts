@@ -12,6 +12,7 @@ import type {
   SpellBoxAdminApi, SpellBoxAurorApi, SpellBoxClientApi, SpellBoxGringottsApi, SpellBoxJobsApi, SpellBoxLevelingApi, SpellBoxBillboardsApi, SpellBoxOwlPostApi, SpellBoxSchoolApi, SpellBoxServerApi, SpellBoxShopsApi, SpellBoxSpellsApi, SpellBoxThirdEyeApi, SpellBoxUiApi,
 } from './api.js';
 import { createDatabase } from './database.js';
+import type { SpellBoxCreaturesApi } from './api.js';
 
 declare const Imports: { get(resourceName: string): Record<string, unknown> | undefined };
 declare function setTimeout(fn: () => void, ms: number): unknown;
@@ -27,6 +28,7 @@ export const RESOURCES = {
   admin: 'sb-admin',
   gringotts: 'sb-gringotts',
   owlPost: 'sb-owlpost',
+  creatures: 'sb-creatures',
   inventory: 'sb-inventory',
   leveling: 'sb-leveling',
   billboards: 'sb-billboards',
@@ -117,6 +119,11 @@ export function getJobs(): SpellBoxJobsApi | undefined {
 /** sb-gringotts on the server, or undefined when the server doesn't run it. */
 export function getGringotts(): SpellBoxGringottsApi | undefined {
   return optional(RESOURCES.gringotts, 'gringotts');
+}
+
+/** Read the pens when sb-creatures is running. */
+export function getCreatures(): SpellBoxCreaturesApi | undefined {
+  return optional(RESOURCES.creatures, 'creatures');
 }
 
 /** Owl Post is optional. Server resources can post notices without charging a player. */
