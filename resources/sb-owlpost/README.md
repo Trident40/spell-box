@@ -6,7 +6,7 @@ Owls carry letters and parcels between characters, even when the recipient is aw
 
 Owl Post needs `sb-core` and `sb-ui` running. Add `sb-inventory` for parcels and `sb-3rdeye` for a shortcut at each office.
 
-Press **O** or use `/owl` or `/letters` to open Owl Post. Students and graduates can read and write anywhere. Change the key under Controls.
+Press **P** or use `/owl` or `/letters` to open Owl Post. Students and graduates can read and write anywhere. Change the key under Controls.
 
 Use `/me` to find your own citizen ID. Only people you have exchanged letters with appear in suggestions.
 
@@ -52,6 +52,7 @@ Staff placements persist in the database. They appear alongside the offices you 
 
 ```json
 {
+  "key": "p",
   "postage": { "letter": "3s", "parcel": "12s" },
   "limits": { "subject": 60, "body": 1200, "inbox": 50, "perMinute": 4 },
   "office": { "radius": 250 },
@@ -67,7 +68,7 @@ Staff placements persist in the database. They appear alongside the offices you 
 }
 ```
 
-Use `0` for free postage. The radius is in centimetres. Each office needs a unique ID, label, area and coordinates. For example, replace the empty list with an array containing `{ "id": "west", "label": "West Tower", "area": "Overland", "x": 100, "y": 200, "z": 300 }` using your own coordinates.
+`key` is the default key that opens Owl Post. It is P because O opens the school planner. A key a player has chosen under Controls takes priority over this setting. Use `0` for free postage. The radius is in centimetres. Each office needs a unique ID, label, area and coordinates. For example, replace the empty list with an array containing `{ "id": "west", "label": "West Tower", "area": "Overland", "x": 100, "y": 200, "z": 300 }` using your own coordinates.
 
 ## Real owls (optional)
 

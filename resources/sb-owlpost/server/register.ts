@@ -86,7 +86,10 @@ export async function register(sb: SpellBoxServerApi, options: Options): Promise
     sb.emit('owlpost:delivered', id, count);
     if (sender) fly?.(id, p.source);
   }
-  sb.on('player:loaded', (p) => { void announce(p.citizenId).catch(console.error); });
+  const hello = (p: Player) => p.push('owlpost:key', { key: cfg.key });
+  sb.on('player:loaded', (p) => { hello(p); void announce(p.citizenId).catch(console.error); });
+  // Started (or restarted) with people already playing.
+  for (const p of sb.getPlayers()) hello(p);
 
   async function post(input: OwlLetter, p?: Player, picks: Picked[] = []): Promise<Result> {
     if (!input || typeof input.to !== 'string' || typeof input.body !== 'string' ||

@@ -55,12 +55,30 @@ core.on('owlpost:open', show);
 core.on('owlpost:changed', () => { if (active) void load(); });
 core.on('characters', () => { if (active) hide(); });
 
-let bound = false;
-if (typeof Keybinds !== 'undefined') {
+/* ---- the key ---- */
+
+// P by default: O belongs to the school planner. The server's config can name another, and a key
+// the player picked under Controls always wins.
+const DEFAULT_KEY = 'p';
+let owlKey = '';
+let direct = '';
+function defineKey(key: string) {
+  if (key === owlKey) return;
+  if (typeof Keybinds !== 'undefined') {
+    // Defining it again only changes the default.
+    try { Keybinds.define('owlpost', { label: 'Owl Post', category: 'Spell-Box', key }); owlKey = key; return; }
+    catch { /* Older game builds have only Key.bind. */ }
+  }
+  if (typeof Key === 'undefined') return;
   try {
-    Keybinds.define('owlpost', { label: 'Owl Post', category: 'Spell-Box', key: 'o' });
-    Events.on('keybindPressed', (id: string) => { if (id === 'owlpost') toggle(); });
-    bound = true;
-  } catch { /* Older game builds have only Key.bind. */ }
+    if (direct) Key.unbind(direct, 'down', toggle);
+    Key.bind(key, 'down', toggle);
+    direct = owlKey = key;
+  } catch { /* not a key name this build knows */ }
 }
-if (!bound && typeof Key !== 'undefined') Key.bind('o', 'down', toggle);
+if (typeof Events !== 'undefined') Events.on('keybindPressed', (id: string) => { if (id === 'owlpost') toggle(); });
+// As soon as the script loads, so it's under Controls from the start.
+defineKey(DEFAULT_KEY);
+core.on('owlpost:key', (p: { key?: string }) => {
+  if (typeof p?.key === 'string' && p.key) defineKey(p.key.toLowerCase());
+});
