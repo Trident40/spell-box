@@ -1,0 +1,178 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, it } from 'node:test';
+import { boot, flush, playable, type World } from './harness.js';
+import { Modules, startupSummary } from '../resources/sb-core/server/core/summary.js';
+import { startSpellBox } from '../resources/sb-core/server/app.js';
+import { FakeHost } from './fake-host.js';
+
+/* What a resource author sees when they call the core wrong, and what an owner sees at start-up. */
+
+let w: World | undefined;
+const lines: string[] = [];
+const start = async (options: Parameters<typeof boot>[0] = {}) => {
+  lines.length = 0;
+  w = await boot({ resources: ['sb-characters'], logSink: (l) => lines.push(l), ...options });
+  return w;
+};
+afterEach(async () => { await w?.stop(); w = undefined; });
+
+describe('core: calling the API wrong', () => {
+  it('names the call, what it got and what it wanted', async () => {
+    const { sb } = await start();
+    const bad = (fn: () => unknown, message: RegExp) => assert.throws(fn, (e: Error) => e instanceof TypeError && message.test(e.message), String(message));
+    bad(() => sb.on('player:loaded', undefined as never), /^sb\.on\("player:loaded", handler\): handler must be a function, got undefined$/);
+    bad(() => sb.on('' as never, () => {}), /^sb\.on\(event, handler\): event must be a non-empty string, got ""$/);
+    bad(() => sb.callbacks.register('shop:buy', 'nope' as never), /^sb\.callbacks\.register\("shop:buy", handler, options\): handler must be a function, got "nope"$/);
+    bad(() => sb.callbacks.register('shop:buy', () => 1, { perSecond: 0 }), /options\.perSecond must be a number above 0, got 0$/);
+    bad(() => sb.callbacks.register('shop:buy', () => 1, { validate: {} as never }), /options\.validate must be a function, got an object$/);
+    bad(() => sb.callbacks.registerPreLogin(undefined as never, () => 1), /name must be a non-empty string, got undefined$/);
+    bad(() => sb.commands.register('/wave', { help: 'Wave' }, () => {}), /a command name is letters, numbers, - and _ only \(leave out the slash\)$/);
+    bad(() => sb.commands.register('wave', {} as never, () => {}), /options\.help must be a string/);
+    bad(() => sb.commands.register('wave', { help: 'Wave' }, null as never), /handler must be a function, got null$/);
+    bad(() => sb.console.register('thing', 5 as never), /^sb\.console\.register\("thing", handler\): handler must be a function, got 5$/);
+    bad(() => sb.every('soon' as never, () => {}), /^sb\.every\(ms, fn\): ms must be a number above 0, got "soon"$/);
+    bad(() => sb.items.useable('chocolate_frog', undefined as never), /^sb\.items\.useable\("chocolate_frog", handler\): handler must be a function/);
+    bad(() => sb.characters.onCreate({} as never), /^sb\.characters\.onCreate\(hook\): hook must be a function, got an object$/);
+    bad(() => sb.i18n.register('my-thing', 'en' as never), /^sb\.i18n\.register\("my-thing", locales\): locales must be an object, got "en"$/);
+    bad(() => sb.subjects.register('runes', { } as never), /subject\.label must be a non-empty string/);
+    bad(() => sb.logger('' as never), /^sb\.logger\(name\): name must be a non-empty string/);
+    // The right calls still work.
+    sb.commands.register('wave', { help: 'Wave' }, () => {});
+    sb.callbacks.register('shop:buy', () => 1, { perSecond: 2 });
+  });
+
+  it('explains once why a harmless wrong call did nothing', async () => {
+    const world = await start();
+    await playable(world);
+    const p = world.sb.getPlayer(1)!;
+    assert.equal(p.money.add('bank', 100, 'wages'), false);
+    assert.equal(p.money.add('bank', 100, 'wages'), false);
+    assert.equal(p.money.add('purse', 'ten' as never, 'wages'), false);
+    assert.equal(p.items.add('golden_snitch', 1), false);
+    assert.equal(p.items.add('chocolate_frog', 1.5), false);
+    assert.equal(world.sb.getPlayer('1' as never), undefined);
+    assert.equal(await world.sb.money.addOffline(p.citizenId.replace(/.$/, 'Z'), 'savings', 5, 'x'), false);
+    const hints = lines.filter((l) => l.startsWith('[sb-core:api] WARN'));
+    assert.equal(hints.filter((l) => l.includes('there is no account "bank". The accounts are: purse, gringotts.')).length, 1, 'said once, not every time');
+    assert.ok(hints.some((l) => l.includes('the amount must be a number of Knuts, got NaN')));
+    assert.ok(hints.some((l) => l.includes('player.items.add("golden_snitch"): there is no such item')));
+    assert.ok(hints.some((l) => l.includes('count must be a whole number of 1 or more')));
+    assert.ok(hints.some((l) => l.includes('sb.getPlayer("1"): expects the game\'s connection number')));
+    assert.ok(hints.some((l) => l.includes('sb.money.addOffline(..., "savings", ...): there is no such account')));
+    // Ordinary "no" answers stay quiet: not enough money is not a bug.
+    const before = hints.length;
+    assert.equal(p.money.remove('purse', 10 ** 9, 'too much'), false);
+    assert.equal(lines.filter((l) => l.startsWith('[sb-core:api] WARN')).length, before);
+  });
+
+  it('uses the real character when another resource hands a player back', async () => {
+    const world = await start();
+    await playable(world);
+    const p = world.sb.getPlayer(1)!;
+    p.items.add('chocolate_frog', 1);
+    let uses = 0;
+    let release!: () => void;
+    world.sb.items.useable('chocolate_frog', async () => { uses++; await new Promise<void>((r) => { release = r; }); });
+    // Two copies of the same player, the way they arrive from another resource: one use at a time still holds.
+    const first = world.sb.items.use({ ...p }, 1);
+    const second = await world.sb.items.use({ ...p }, 1);
+    assert.equal(second, false, 'the second click waits its turn');
+    release();
+    assert.equal(await first, true);
+    assert.equal(uses, 1);
+    assert.equal(p.items.count('chocolate_frog'), 0);
+    assert.equal(await world.sb.items.use({ source: 99 } as never, 1), false);
+  });
+
+  it('does not write to the database for a language picked over and over', async () => {
+    const world = await start();
+    await playable(world);
+    let changes = 0;
+    world.sb.on('player:languageChanged', () => { changes++; });
+    for (let i = 0; i < 40; i++) await world.host.callClient(1, 'spellbox:lang', { choose: i % 2 ? 'de' : 'fr' });
+    assert.ok(changes >= 1 && changes <= 5, `a burst of 40 picks went through ${changes} time(s)`);
+  });
+});
+
+describe('core: the start-up summary', () => {
+  const base = { version: '0.2.37', hostVersion: '1.18.2', database: 'mysql 127.0.0.1:3306/spellbox (pool of 20)', login: true, language: 'en', counts: { items: 9, jobs: 10, gangs: 1 } };
+
+  it('lists what started, what failed, what is only installed and what is missing', () => {
+    const out = startupSummary({
+      ...base,
+      modules: { tracked: true, started: ['sb-characters', 'sb-core', 'sb-ui'], idle: ['sb-shops'], failed: [{ name: 'sb-school', reason: 'config/school.json is invalid' }], missing: ['sb-login', 'sb-auror'] },
+      recovered: { found: 2, left: 0 },
+    });
+    const text = out.map((l) => l.text.replace(/ {2,}/g, ' '));
+    assert.equal(text[0], '---- Spell-Box 0.2.37 on ArcaneMP 1.18.2 ----');
+    assert.ok(text.includes(' database mysql 127.0.0.1:3306/spellbox (pool of 20)'));
+    assert.ok(text.includes(' started sb-characters, sb-core, sb-ui (3)'));
+    assert.ok(text.includes(' FAILED sb-school: config/school.json is invalid'));
+    assert.ok(text.some((t) => t.startsWith(' not started sb-shops. It is in the resources folder but didn\'t start')));
+    assert.ok(text.includes(' not installed sb-login, sb-auror (optional)'));
+    assert.ok(text.includes(" recovered 2 character save(s) the last run couldn't write"));
+    assert.equal(out.find((l) => l.text.includes('FAILED'))!.level, 'warn');
+  });
+
+  it('shouts when a resource Spell-Box cannot do without is missing', () => {
+    const out = startupSummary({ ...base, modules: { tracked: true, started: ['sb-core'], idle: [], failed: [], missing: ['sb-ui', 'sb-shops'] } });
+    const missing = out.find((l) => l.text.includes('MISSING'))!;
+    assert.equal(missing.level, 'warn');
+    assert.match(missing.text, /sb-ui\. Spell-Box needs it: copy the folder from the release/);
+    assert.ok(out.some((l) => /not installed +sb-shops \(optional\)/.test(l.text)));
+  });
+
+  it('follows resources as the game reports them, and prints the summary on request', async () => {
+    const world = await start();
+    const parent = path.dirname(world.host.resourceDir);
+    for (const name of ['sb-ui', 'sb-school', 'sb-jobs']) {
+      fs.mkdirSync(path.join(parent, name), { recursive: true });
+      fs.writeFileSync(path.join(parent, name, 'package.json'), JSON.stringify({ name, version: '0.0.0' }));
+    }
+    const m = new Modules(world.host.resourceDir);
+    m.tracked = true;
+    m.start('sb-ui'); m.start('sb-school'); m.start('some-other-resource');
+    m.fail('sb-school', 'sb-core did not start in time.\n  at somewhere');
+    const r = m.report();
+    assert.deepEqual(r.started, ['sb-core', 'sb-ui']);
+    assert.deepEqual(r.failed, [{ name: 'sb-school', reason: 'sb-core did not start in time.' }]);
+    assert.deepEqual(r.idle, ['sb-jobs']);
+    assert.ok(r.missing.includes('sb-login') && !r.missing.includes('sb-ui'));
+    m.stop('sb-ui');
+    assert.deepEqual(m.report().idle, ['sb-jobs', 'sb-ui']);
+
+    lines.length = 0;
+    await world.host.consoleCommand('sbmodules');
+    assert.ok(lines.some((l) => /---- Spell-Box \d+\.\d+\.\d+ on ArcaneMP test ----/.test(l)));
+    assert.ok(lines.some((l) => /database +(sqlite|mysql)/.test(l)));
+  });
+
+  it('prints by itself once resources have stopped arriving, and marks one that failed to start', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-dx-'));
+    const coreDir = path.join(dir, 'sb-core');
+    fs.mkdirSync(coreDir);
+    const host = new FakeHost(coreDir);
+    let started: ((name: string) => void) | undefined;
+    Object.assign(host, { onResourceStarted: (h: (name: string) => void) => { started = h; }, onResourceStopped: () => {} });
+    const out: string[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    // The summary waits for a quiet moment; here that moment is "now".
+    globalThis.setTimeout = ((fn: () => void, _ms?: number) => realSetTimeout(fn, 0)) as never;
+    let sb;
+    try {
+      sb = await startSpellBox(host, { config: { database: { driver: 'sqlite', sqlite: { file: ':memory:' } }, accounts: { login: false }, counter: { enabled: false } }, logSink: (l) => out.push(l), schedule: () => {} });
+      started!('sb-school');
+      sb.api.errors.report(new Error('config/school.json is invalid'), { resource: 'sb-school', context: 'starting up' });
+      await new Promise((r) => realSetTimeout(r, 20));
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+    assert.ok(out.some((l) => /WARN +FAILED +sb-school: config\/school.json is invalid/.test(l)), out.join('\n'));
+    assert.ok(out.some((l) => /started +sb-core \(1\)/.test(l)));
+    await sb.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
