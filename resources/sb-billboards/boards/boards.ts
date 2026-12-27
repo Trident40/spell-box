@@ -3,9 +3,15 @@
    (index.html#<data>), and a new address arrives when staff change the board. */
 
 import { crest } from '@spellbox/ui-kit';
+import { translate } from '@spellbox/sdk/i18n';
+import { locales } from '../locales/index.js';
 import { decodeHash, VIDEO_LINK } from '../shared/content.js';
 
-interface Data { t?: string; f?: Record<string, string>; a?: boolean; h?: Record<string, number>; u?: string; fit?: string }
+interface Data { t?: string; f?: Record<string, string>; a?: boolean; h?: Record<string, number>; u?: string; fit?: string; l?: string }
+
+/** The viewer's language (it comes in the address); the design's own words are drawn in it. */
+let lang = 'en';
+const B = (key: string) => translate(locales, lang, `billboards.board.${key}`);
 
 const root = document.getElementById('board')!;
 
@@ -61,7 +67,7 @@ const picture = (url: string | undefined, cls: string) => {
 
 const dateLine = () => {
   const d = new Date();
-  return d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  return d.toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long' });
 };
 
 const DESIGNS: Record<string, (f: Record<string, string>, d: Data) => HTMLElement> = {
@@ -69,7 +75,7 @@ const DESIGNS: Record<string, (f: Record<string, string>, d: Data) => HTMLElemen
   picture(_f, d) {
     const box = el('article', `picture fit-${d.fit === 'contain' ? 'contain' : 'cover'}`);
     if (d.u && /^https:\/\//i.test(d.u)) {
-      const failed = () => box.replaceChildren(kids(el('div', 'missing'), el('div', 'glyph', '\u2726'), el('p', '', "This picture wouldn't load."), el('small', '', d.u!.slice(0, 90))));
+      const failed = () => box.replaceChildren(kids(el('div', 'missing'), el('div', 'glyph', '\u2726'), el('p', '', B('noPicture')), el('small', '', d.u!.slice(0, 90))));
       if (VIDEO_LINK.test(d.u)) {
         // Short clips (Imgur gifv, mp4, webm): silent, looping, like a GIF.
         const v = document.createElement('video');
@@ -104,15 +110,18 @@ const DESIGNS: Record<string, (f: Record<string, string>, d: Data) => HTMLElemen
 
   wanted(f) {
     const sheet = el('article', 'paper wanted');
-    const reward = f.reward ? kids(el('div', 'reward'), el('span', 'label', 'Reward'), el('strong', '', f.reward)) : null;
+    const reward = f.reward ? kids(el('div', 'reward'), el('span', 'label', B('reward')), el('strong', '', f.reward)) : null;
+    // "Wanted" is a long word in some languages: it shrinks to stay on the sheet.
+    const big = el('h1', 'big', B('wanted'));
+    fit(big, 24);
     kids(sheet,
-      el('div', 'ministry', 'By order of the Ministry of Magic'),
-      el('h1', 'big', 'Wanted'),
+      el('div', 'ministry', B('ministry')),
+      big,
       picture(f.picture, 'mugshot'),
       f.name ? el('h2', 'name', f.name) : null,
-      f.crime ? kids(el('div', 'crime'), el('span', 'label', 'Wanted for'), el('p', '', f.crime)) : null,
+      f.crime ? kids(el('div', 'crime'), el('span', 'label', B('wantedFor')), el('p', '', f.crime)) : null,
       reward,
-      el('div', 'small', 'Any witch or wizard with information should contact the Department of Magical Law Enforcement.'),
+      el('div', 'small', B('contact')),
     );
     return sheet;
   },
@@ -122,7 +131,7 @@ const DESIGNS: Record<string, (f: Record<string, string>, d: Data) => HTMLElemen
     const title = el('h1', 'gilt', f.title ?? 'Spell-Box');
     kids(board,
       el('div', 'corner tl'), el('div', 'corner tr'), el('div', 'corner bl'), el('div', 'corner br'),
-      f.since ? el('div', 'since', `Est. ${f.since}`) : null,
+      f.since ? el('div', 'since', B('est').replace('{year}', f.since)) : null,
       title,
       f.subtitle ? el('div', 'subtitle', f.subtitle) : null,
       kids(el('div', 'twinkles'), ...Array.from({ length: 14 }, () => el('i'))),
@@ -134,11 +143,13 @@ const DESIGNS: Record<string, (f: Record<string, string>, d: Data) => HTMLElemen
   prophet(f) {
     const page = el('article', 'paper prophet');
     const headline = el('h2', 'headline', f.headline ?? '');
+    const masthead = el('h1', '', B('prophet'));
+    fit(masthead, 20);
     kids(page,
       kids(el('header', 'masthead'),
-        kids(el('div', 'ears'), el('span', '', 'Price: 5 Knuts'), el('span', '', dateLine())),
-        el('h1', '', 'The Daily Prophet'),
-        el('div', 'tagline', 'The wizarding world’s beguiling broadsheet of choice')),
+        kids(el('div', 'ears'), el('span', '', B('price')), el('span', '', dateLine())),
+        masthead,
+        el('div', 'tagline', B('tagline'))),
       headline,
       picture(f.picture, 'photo'),
       f.body ? paragraphs(f.body, 'columns') : null,
@@ -160,10 +171,10 @@ const DESIGNS: Record<string, (f: Record<string, string>, d: Data) => HTMLElemen
       col.dataset.house = h;
       const glass = kids(el('div', 'glass'), kids(el('div', 'sand'), el('i'), el('i'), el('i')));
       (glass.firstElementChild as HTMLElement).style.setProperty('--fill', `${Math.max(4, (p / top) * 100)}%`);
-      kids(col, kids(el('div', 'crest'), crest(h)), glass, el('div', 'points', p.toLocaleString('en-GB')), el('div', 'hname', h));
+      kids(col, kids(el('div', 'crest'), crest(h)), glass, el('div', 'points', p.toLocaleString(lang)), el('div', 'hname', h));
       cols.append(col);
     }
-    kids(board, el('h1', '', f.title || 'The House Cup'), el('div', 'rule'), cols);
+    kids(board, el('h1', '', f.title || B('houseCup')), el('div', 'rule'), cols);
     return board;
   },
 };
@@ -171,6 +182,8 @@ const DESIGNS: Record<string, (f: Record<string, string>, d: Data) => HTMLElemen
 function render(): void {
   let data: Data = {};
   try { data = (decodeHash(location.hash) ?? {}) as Data; } catch { data = { t: 'notice', f: { title: 'Spell-Box', body: "This board's details didn't come through." } }; }
+  lang = typeof data.l === 'string' && data.l in locales ? data.l : 'en';
+  document.documentElement.lang = lang;
   const design = DESIGNS[data.t ?? ''] ?? DESIGNS.notice!;
   document.body.classList.toggle('still', data.a === false);
   document.body.classList.toggle('bare', data.t === 'picture');

@@ -151,17 +151,17 @@ export function modelFromBounds(label: string, mesh: string, bounds: { center: V
 }
 
 /** Is this a usable model? Returns a reason when it isn't. Used on config, the database and the panel. */
-export function checkModel(raw: unknown): { ok: true; model: BoardModel } | { ok: false; reason: string } {
+export function checkModel(raw: unknown): { ok: true; model: BoardModel } | { ok: false; reason: string; key: string; vars: { field: string } } {
   const m = (raw ?? {}) as Record<string, any>;
   const num = (v: unknown, min: number, max: number) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
-  if (typeof m.mesh !== 'string' || !/^\/[\w/.\- ]{3,300}$/.test(m.mesh)) return { ok: false, reason: 'mesh should be an asset path like /Game/.../SM_Sign.SM_Sign' };
-  if (!num(m.slot ?? 0, 0, 255) || !Number.isInteger(m.slot ?? 0)) return { ok: false, reason: 'slot should be a whole number from 0 to 255' };
-  if (typeof (m.parameter ?? 'Diffuse Map') !== 'string' || !(m.parameter ?? 'Diffuse Map').trim() || (m.parameter ?? '').length > 64) return { ok: false, reason: 'parameter should be the texture parameter name, like "Diffuse Map"' };
+  if (typeof m.mesh !== 'string' || !/^\/[\w/.\- ]{3,300}$/.test(m.mesh)) return { ok: false, reason: 'mesh should be an asset path like /Game/.../SM_Sign.SM_Sign', key: 'billboards.e.modelField', vars: { field: 'mesh' } };
+  if (!num(m.slot ?? 0, 0, 255) || !Number.isInteger(m.slot ?? 0)) return { ok: false, reason: 'slot should be a whole number from 0 to 255', key: 'billboards.e.modelField', vars: { field: 'slot' } };
+  if (typeof (m.parameter ?? 'Diffuse Map') !== 'string' || !(m.parameter ?? 'Diffuse Map').trim() || (m.parameter ?? '').length > 64) return { ok: false, reason: 'parameter should be the texture parameter name, like "Diffuse Map"', key: 'billboards.e.modelField', vars: { field: 'parameter' } };
   const size = m.size ?? {};
-  if (!num(size.width, 1, 100000) || !num(size.height, 1, 100000) || !num(size.depth ?? 2, 0, 100000)) return { ok: false, reason: 'size should be { "width", "height", "depth" } in cm' };
-  if (!num(m.pivotUp ?? 0, -100000, 100000)) return { ok: false, reason: 'pivotUp should be a number of cm' };
-  if (!num(m.faceYaw ?? 0, -360, 360)) return { ok: false, reason: 'faceYaw should be degrees, -360 to 360' };
-  if (m.material !== undefined && m.material !== null && m.material !== '' && (typeof m.material !== 'string' || !/^\/[\w/.\- ]{3,300}$/.test(m.material))) return { ok: false, reason: 'material should be an asset path, or left out' };
+  if (!num(size.width, 1, 100000) || !num(size.height, 1, 100000) || !num(size.depth ?? 2, 0, 100000)) return { ok: false, reason: 'size should be { "width", "height", "depth" } in cm', key: 'billboards.e.modelField', vars: { field: 'size' } };
+  if (!num(m.pivotUp ?? 0, -100000, 100000)) return { ok: false, reason: 'pivotUp should be a number of cm', key: 'billboards.e.modelField', vars: { field: 'pivotUp' } };
+  if (!num(m.faceYaw ?? 0, -360, 360)) return { ok: false, reason: 'faceYaw should be degrees, -360 to 360', key: 'billboards.e.modelField', vars: { field: 'faceYaw' } };
+  if (m.material !== undefined && m.material !== null && m.material !== '' && (typeof m.material !== 'string' || !/^\/[\w/.\- ]{3,300}$/.test(m.material))) return { ok: false, reason: 'material should be an asset path, or left out', key: 'billboards.e.modelField', vars: { field: 'material' } };
   return {
     ok: true,
     model: {

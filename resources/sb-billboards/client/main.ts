@@ -39,12 +39,14 @@ const opts: StreamOptions = { webRange: 3000, imageRange: 20000, budget: 200, ma
 /** New boards painted per pass, so walking into a busy street doesn't hitch. */
 const PER_PASS = 6;
 
+/** The player's language: a design's own words (Wanted, Reward, the masthead) are drawn in it. */
+const lang = () => safe('language', () => core.language().lang, 'en');
 const isLive = (b: ClientBoard) => b.content.kind !== 'image';
 const isHouseCup = (b: ClientBoard) => b.content.kind === 'template' && b.content.template === 'housecup';
 function textureOf(b: ClientBoard) {
   let t = textures.get(b.id);
   if (!t) {
-    const tex = toTexture(b.content, live);
+    const tex = toTexture(b.content, live, lang());
     t = { tex, sig: JSON.stringify(tex) };
     textures.set(b.id, t);
   }
@@ -86,13 +88,24 @@ function paint(b: ClientBoard): boolean {
 }
 
 let streamTimer = -1;
-/** Works out which boards to draw from here and brings the game in line. Runs on a timer and on changes. */
-function stream(): void {
+/** Where the last full pass was worked out from, and whether it showed every board it wanted to. */
+let streamedAt: Vec3 | null = null;
+let streamSettled = false;
+/** A pass is skipped while the player has moved less than this (cm) and nothing else changed. */
+const RESTREAM = 150;
+/**
+ * Works out which boards to draw from here and brings the game in line. Runs on a timer and on
+ * changes. The timer's own passes do nothing while the player stands still and the last pass
+ * finished, so a server with hundreds of boards costs an idle player one position read a second.
+ */
+function stream(changed = true): void {
   if (streamTimer >= 0) clearTimeout(streamTimer);
   streamTimer = -1;
   let pending = false;
-  if (boards.size || drawn.size) {
-    const me = here();
+  const me = boards.size || drawn.size ? here() : null;
+  const still = !changed && streamSettled && !!me && !!streamedAt
+    && Math.abs(me.x - streamedAt.x) < RESTREAM && Math.abs(me.y - streamedAt.y) < RESTREAM && Math.abs(me.z - streamedAt.z) < RESTREAM;
+  if ((boards.size || drawn.size) && !still) {
     const list: StreamBoard[] = [];
     for (const b of boards.values()) list.push({ id: b.id, centre: b.centre, live: isLive(b) });
     const want = pickDrawn(list, me, drawn, opts);
@@ -105,10 +118,16 @@ function stream(): void {
       if (fresh && made >= PER_PASS) { pending = true; break; }
       if (paint(b) && fresh) made++;
     }
+    streamedAt = me;
+    // Settled only when everything wanted is up: a board that failed to paint is tried again next pass.
+    streamSettled = !!me && !pending && want.every((id) => drawn.has(id));
   }
   // Quicker while there's still a queue to paint; at rest once a second is plenty.
-  streamTimer = setTimeout(stream, pending ? 200 : 1000) as unknown as number;
+  streamTimer = setTimeout(() => stream(false), pending ? 200 : 1000) as unknown as number;
 }
+
+// A new language redraws the designs, whose own words follow it.
+safe('language watch', () => core.onLanguage(() => { textures.clear(); stream(); }), undefined);
 
 core.on('sb-billboards:all', (p: { boards?: ClientBoard[]; live?: LiveData; rev?: number; webRange?: number; imageRange?: number; budget?: number; maxLive?: number }) => {
   if (typeof p?.webRange === 'number') opts.webRange = p.webRange;
@@ -180,14 +199,14 @@ function lookRay(range = 3000, ignore: number[] = []) {
   return { origin: { x: ray.origin.x, y: ray.origin.y, z: ray.origin.z }, dir: { x: ray.dir.x, y: ray.dir.y, z: ray.dir.z }, hit };
 }
 
-async function openPanel(note?: { ok: boolean; message: string }): Promise<void> {
+async function openPanel(said?: Note): Promise<void> {
   const look = lookRay();
   const lookingAt = look?.hit?.entity?.type === 'worldObject' ? look.hit.entity.id : undefined;
   try {
     const data = await core.callbacks.trigger<PanelData & { ok?: false; reason?: string }>('sb-billboards:open', { lookingAt });
     if (data?.ok === false) return;
     lastPanel = data;
-    view.emit('open', { data, note: note ?? null });
+    view.emit('open', { data, note: said ?? null });
     view.take('screen', 'billboards');
     panelOpen = true;
   } catch { /* not staff, or the server is busy */ }
@@ -204,30 +223,38 @@ core.on('sb-billboards:panel', () => { if (!tool) void openPanel(); });
 view.on('close', () => closePanel());
 view.on('refresh', () => { void openPanel(); });
 
+/**
+ * What the panel says after a change. The page holds the words: this sends the name of the line
+ * (billboards.r.<done>), or the server's own reason, which already comes in the player's language.
+ */
+interface Note { ok: boolean; message?: string; key?: string; vars?: Record<string, string | number> }
+const note = (r: { ok: boolean; reason?: string }, done: string, vars?: Record<string, string | number>): Note =>
+  r.ok ? { ok: true, key: `billboards.r.${done}`, ...(vars ? { vars } : {}) } : r.reason ? { ok: false, message: r.reason } : { ok: false, key: 'billboards.e.noAnswer' };
+
 const call = async (name: string, input: unknown): Promise<{ ok: boolean; reason?: string; [k: string]: unknown }> => {
-  try { return await core.callbacks.trigger(name, input); } catch (e) { return { ok: false, reason: (e as Error)?.message ?? 'No answer from the server.' }; }
+  try { return await core.callbacks.trigger(name, input); } catch (e) { return { ok: false }; }
 };
 
 view.on('edit', async (p: { id: string; content?: unknown; label?: string; scale?: number; turn?: number; lift?: number }) => {
   const r = await call('sb-billboards:edit', p);
   const nudge = p.turn !== undefined || p.lift !== undefined;
-  void openPanel({ ok: r.ok, message: r.ok ? (nudge ? 'Board adjusted.' : 'Board updated.') : r.reason ?? "Couldn't change it." });
+  void openPanel(note(r, nudge ? 'adjusted' : 'updated'));
 });
 view.on('undo', async () => {
   const r = await call('sb-billboards:undo', {});
-  void openPanel({ ok: r.ok, message: r.ok ? String(r.message ?? 'Undone.') : r.reason ?? "Couldn't undo that." });
+  void openPanel(r.ok && typeof r.message === 'string' ? { ok: true, message: r.message } : note(r, 'undone'));
 });
 view.on('remove', async (p: { id: string }) => {
   const r = await call('sb-billboards:remove', p);
-  void openPanel({ ok: r.ok, message: r.ok ? 'Board taken down.' : r.reason ?? "Couldn't take it down." });
+  void openPanel(note(r, 'takenDown'));
 });
 view.on('saveModel', async (p: { name: string; model: unknown }) => {
   const r = await call('sb-billboards:model', p);
-  void openPanel({ ok: r.ok, message: r.ok ? `Model "${p.name}" saved.` : r.reason ?? "Couldn't save the model." });
+  void openPanel(note(r, 'modelSaved', { name: p.name }));
 });
 view.on('removeModel', async (p: { name: string }) => {
   const r = await call('sb-billboards:modelRemove', p);
-  void openPanel({ ok: r.ok, message: r.ok ? `Model "${p.name}" removed.` : r.reason ?? "Couldn't remove it." });
+  void openPanel(note(r, 'modelRemoved', { name: p.name }));
 });
 view.on('place', (p: { model: string; content: BoardContent; label?: string; scale?: number }) => {
   const m = lastPanel?.models.find((x) => x.name === p.model);
@@ -451,7 +478,7 @@ function syncGhostMesh(): void {
         // page doesn't reload every time the ghost turns.
         const p = placing;
         if (ghostPainted && safe('ghost picture', () => Billboards.update('ghost', { entity }), false)) return;
-        const tex = toTexture(p.content, live);
+        const tex = toTexture(p.content, live, lang());
         ghostPainted = safe('ghost picture', () => Billboards.create('ghost', { entity, slot: p.data.slot, parameter: p.data.parameter, ...tex }), false);
       }
     })
@@ -461,24 +488,26 @@ function syncGhostMesh(): void {
 async function confirm(): Promise<void> {
   if (!placing || !aimed || busy) return;
   if (aimed.surface === 'free' && !state.free) {
-    hud('aimNote', { ok: false, message: 'Aim at a wall or the floor (or press G to place it in the air).' });
+    hud('aimNote', { ok: false, key: 'billboards.tool.needSurface' });
     return;
   }
   const keepGoing = fine() && !placing.editing;
   busy = true;
-  const r = await call('sb-billboards:place', {
-    id: placing.editing, model: placing.model, centre: aimed.centre, facing: aimed.facing, scale: state.scale,
-    content: placing.content, label: placing.label,
-  });
+  // A move sends only where the board goes. Sending what it shows again would make the server
+  // check it afresh, and refuse to move a board whose picture link or image has since been
+  // switched off or deleted.
+  const r = await call('sb-billboards:place', placing.editing
+    ? { id: placing.editing, centre: aimed.centre, facing: aimed.facing, scale: state.scale }
+    : { model: placing.model, centre: aimed.centre, facing: aimed.facing, scale: state.scale, content: placing.content, label: placing.label });
   busy = false;
-  if (!r.ok) { hud('aimNote', { ok: false, message: r.reason ?? "Couldn't put it up." }); return; }
+  if (!r.ok) { hud('aimNote', note(r, 'up')); return; }
   ghostEntity = 0;
   ghostPainted = false;
   safe('clear ghost picture', () => Billboards.destroy('ghost'), false);
-  if (keepGoing) { hud('aimNote', { ok: true, message: 'Up! Placing another.' }); ghostSent = { at: 0, sig: '' }; return; }
+  if (keepGoing) { hud('aimNote', { ok: true, key: 'billboards.tool.another' }); ghostSent = { at: 0, sig: '' }; return; }
   const editing = !!placing.editing;
   stopTool(false);
-  void openPanel({ ok: true, message: editing ? 'Board moved.' : 'Board up.' });
+  void openPanel({ ok: true, key: editing ? 'billboards.r.moved' : 'billboards.r.up' });
 }
 
 /* ---- picking a mesh from the world ---- */
@@ -507,7 +536,7 @@ function pickTick(): void {
 }
 
 function takePick(): void {
-  if (!picked) { hud('aimNote', { ok: false, message: "Aim at a sign, a painting or a poster that's part of the world." }); return; }
+  if (!picked) { hud('aimNote', { ok: false, key: 'billboards.tool.needMesh' }); return; }
   const p = picked;
   stopTool(false);
   const base = p.mesh.split('/').pop()!.split('.')[0]!.replace(/^SM_/i, '');
