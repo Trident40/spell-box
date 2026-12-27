@@ -184,5 +184,6 @@
   "core.item.hand_of_glory": "Mão da Glória",
   "core.item.hand_of_glory.description": "Só dá luz a quem a segura. A melhor amiga dos ladrões.",
   "core.item.erumpent_horn": "Chifre de Erumpente",
-  "core.item.erumpent_horn.description": "Classe B, comercializável com licença. Este não tem. Não deixes cair."
+  "core.item.erumpent_horn.description": "Classe B, comercializável com licença. Este não tem. Não deixes cair.",
+  "crime.ui.keysClose": "Esc fecha"
 }

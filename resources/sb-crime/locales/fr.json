@@ -184,5 +184,6 @@
   "core.item.hand_of_glory": "Main de la Gloire",
   "core.item.hand_of_glory.description": "N'éclaire que celui qui la tient. Meilleure amie des voleurs.",
   "core.item.erumpent_horn": "Corne d'Éruptif",
-  "core.item.erumpent_horn.description": "Classe B, commercialisable avec permis. Celle-ci n'en a pas. Ne pas faire tomber."
+  "core.item.erumpent_horn.description": "Classe B, commercialisable avec permis. Celle-ci n'en a pas. Ne pas faire tomber.",
+  "crime.ui.keysClose": "Échap pour fermer"
 }

@@ -184,5 +184,6 @@
   "core.item.hand_of_glory": "Hand van de Gehangene",
   "core.item.hand_of_glory.description": "Geeft alleen licht aan wie hem vasthoudt. Beste vriend van dieven.",
   "core.item.erumpent_horn": "Erumpenthoorn",
-  "core.item.erumpent_horn.description": "Klasse B, verhandelbaar met vergunning. Deze heeft er geen. Niet laten vallen."
+  "core.item.erumpent_horn.description": "Klasse B, verhandelbaar met vergunning. Deze heeft er geen. Niet laten vallen.",
+  "crime.ui.keysClose": "Esc sluit"
 }

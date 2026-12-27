@@ -184,5 +184,6 @@
   "core.item.hand_of_glory": "Ręka Glorii",
   "core.item.hand_of_glory.description": "Świeci tylko temu, kto ją trzyma. Najlepsza przyjaciółka złodziei.",
   "core.item.erumpent_horn": "Róg buchorożca",
-  "core.item.erumpent_horn.description": "Klasa B, handel za zezwoleniem. Ten go nie ma. Nie upuszczać."
+  "core.item.erumpent_horn.description": "Klasa B, handel za zezwoleniem. Ten go nie ma. Nie upuszczać.",
+  "crime.ui.keysClose": "Esc zamyka"
 }

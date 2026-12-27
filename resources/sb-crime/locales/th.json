@@ -184,5 +184,6 @@
   "core.item.hand_of_glory": "หัตถ์แห่งเกียรติยศ",
   "core.item.hand_of_glory.description": "ให้แสงเฉพาะคนที่ถือ เพื่อนรักของโจร",
   "core.item.erumpent_horn": "เขาอีรัมเพนต์",
-  "core.item.erumpent_horn.description": "ระดับ B ซื้อขายได้เมื่อมีใบอนุญาต ชิ้นนี้ไม่มี ห้ามทำตก"
+  "core.item.erumpent_horn.description": "ระดับ B ซื้อขายได้เมื่อมีใบอนุญาต ชิ้นนี้ไม่มี ห้ามทำตก",
+  "crime.ui.keysClose": "Esc ปิด"
 }

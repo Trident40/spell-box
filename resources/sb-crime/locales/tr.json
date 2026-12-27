@@ -184,5 +184,6 @@
   "core.item.hand_of_glory": "Zafer Eli",
   "core.item.hand_of_glory.description": "Yalnızca tutana ışık verir. Hırsızların en iyi dostu.",
   "core.item.erumpent_horn": "Erumpent Boynuzu",
-  "core.item.erumpent_horn.description": "B sınıfı, izinle ticareti serbest. Bunun izni yok. Düşürme."
+  "core.item.erumpent_horn.description": "B sınıfı, izinle ticareti serbest. Bunun izni yok. Düşürme.",
+  "crime.ui.keysClose": "Esc kapatır"
 }

@@ -184,5 +184,6 @@
   "core.item.hand_of_glory": "Mano della Gloria",
   "core.item.hand_of_glory.description": "Fa luce solo a chi la tiene. La migliore amica dei ladri.",
   "core.item.erumpent_horn": "Corno di Erumpent",
-  "core.item.erumpent_horn.description": "Classe B, commerciabile con permesso. Questo non ce l'ha. Non farlo cadere."
+  "core.item.erumpent_horn.description": "Classe B, commerciabile con permesso. Questo non ce l'ha. Non farlo cadere.",
+  "crime.ui.keysClose": "Esc chiude"
 }

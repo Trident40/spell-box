@@ -113,7 +113,7 @@ function shell(icon: string, title: string, sub: string, side: Kid, ...body: Kid
     ),
     ornament(),
     ...body,
-    el('footer', {}, el('div', { class: `note${note ? ` on ${note.kind}` : ''}`, role: 'status' }, note?.text ?? ''), el('span', { class: 'keys' }, t('crime.ui.keys'))),
+    el('footer', {}, el('div', { class: `note${note ? ` on ${note.kind}` : ''}`, role: 'status' }, note?.text ?? ''), el('span', { class: 'keys' }, t(v?.screen === 'brew' ? 'crime.ui.keysClose' : 'crime.ui.keys'))),
   );
 }
 
@@ -199,7 +199,7 @@ function drawBrew(view: BrewView) {
       pic(r.category),
       el('div', { class: 'what' },
         el('div', { class: 'name' }, el('b', {}, r.label), klass(r.severity)),
-        el('div', { class: 'needs' }, ...r.inputs.map((i) => el('span', { class: `need${i.have >= i.need ? ' ok' : ''}` }, glyph(i.have >= i.need ? 'check' : 'close'), `${i.label} ${Math.min(i.have, 99)}/${i.need}`))),
+        el('div', { class: 'needs' }, ...r.inputs.map((i) => el('span', { class: `need${i.have >= i.need ? ' ok' : ''}` }, glyph(i.have >= i.need ? 'check' : 'close'), `${i.label} ×${i.need}`))),
       ),
     );
     b.disabled = !!fire;
@@ -217,10 +217,12 @@ function drawBrew(view: BrewView) {
     el('h3', {}, now.label),
     now.description ? el('p', { class: 'flavour' }, now.description) : null,
     el('div', { class: 'facts' },
-      el('div', {}, glyph('goblet'), el('span', {}, t('crime.ui.makes', { count: now.count }))),
+      el('div', {}, glyph('potion'), el('span', {}, t('crime.ui.makes', { count: now.count }))),
       el('div', {}, glyph('hourglass'), el('span', {}, t('crime.ui.seconds', { seconds: now.seconds }))),
       el('div', { class: now.risk >= 25 ? 'risky' : '' }, glyph('alert'), el('span', {}, t('crime.ui.risk', { pct: now.risk }))),
     ),
+    el('div', { class: 'stock' }, ...now.inputs.map((i) => el('div', { class: i.have >= i.need ? 'ok' : 'low' },
+      glyph(i.have >= i.need ? 'check' : 'close'), el('span', {}, `${i.label} ×${i.need}`), el('em', {}, t('crime.ui.have', { count: i.have }))))),
     fire
       ? el('div', { class: 'fire' },
         el('div', { class: 'bar' }, el('i', {})),

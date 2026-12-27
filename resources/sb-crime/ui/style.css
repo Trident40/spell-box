@@ -18,7 +18,7 @@ body { pointer-events: none; }
 
 .slab {
   position: relative; display: flex; flex-direction: column; gap: 12px;
-  width: min(1040px, 94vw); height: min(700px, 90vh); padding: 24px 28px 12px; --corner: 22px;
+  width: min(1180px, 94vw); height: min(760px, 90vh); padding: 24px 28px 12px; --corner: 22px;
   background:
     radial-gradient(120% 50% at 50% 0%, rgba(143, 208, 160, .07), transparent 60%),
     linear-gradient(180deg, rgba(17, 21, 34, .97), rgba(7, 9, 16, .98));
@@ -59,7 +59,10 @@ body { pointer-events: none; }
 .tab .badge { font-style: normal; min-width: 20px; padding: 1px 6px; border-radius: 10px; font-size: 11px; letter-spacing: 0; text-align: center; background: var(--gold); color: #1a1206; }
 .tab.on .badge { background: #1a1206; color: var(--gold-hi); }
 
-.body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 2px 6px 2px 0; }
+.body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 2px 8px 18px 0; scrollbar-width: thin; scrollbar-color: rgba(212, 175, 55, .35) transparent; -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - 22px), transparent); }
+.body::-webkit-scrollbar { width: 6px; }
+.body::-webkit-scrollbar-thumb { background: rgba(212, 175, 55, .35); border-radius: 3px; }
+.body::-webkit-scrollbar-track { background: transparent; }
 .body h3, .bench h3 { margin: 8px 0 0; font-family: var(--display); font-weight: 600; font-size: 12px; letter-spacing: .22em; text-transform: uppercase; color: var(--text-dim); }
 .body .hint { margin: 6px 0 0; font-size: 15px; }
 
@@ -131,14 +134,22 @@ body { pointer-events: none; }
 .bench .facts div { display: flex; align-items: center; gap: 10px; font-size: 15.5px; }
 .bench .facts .sb-glyph { font-size: 17px; color: var(--gold); }
 .bench .facts .risky { color: #f3c27a; }
+.stock { align-self: stretch; display: grid; gap: 4px; margin-top: 6px; padding-top: 10px; border-top: 1px solid rgba(240, 163, 90, .14); }
+.stock div { display: flex; align-items: center; gap: 8px; font-size: 15px; color: #ffcbc3; }
+.stock div.ok { color: var(--text); }
+.stock div.ok .sb-glyph { color: #a9dcae; }
+.stock .sb-glyph { font-size: 12px; flex: none; }
+.stock span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stock em { flex: none; font-size: 14px; color: var(--text-dim); }
 .bench .facts .risky .sb-glyph { color: #f3c27a; }
 .fire { align-self: stretch; display: grid; gap: 8px; margin-top: auto; }
 .fire .btn { width: 100%; }
 .fire .hint { margin: 0; text-align: center; font-size: 14.5px; }
 .fire .hint.warn { color: #f3c27a; }
-.fire .row { display: flex; justify-content: space-between; padding: 0; background: none; border: 0; }
+.fire .row { display: flex; align-items: center; gap: 14px; justify-content: space-between; padding: 0; background: none; border: 0; }
 .fire .row:hover { background: none; }
-.fire .left { font-family: var(--display); font-size: 18px; color: var(--ember); font-variant-numeric: lining-nums tabular-nums; }
+/* never "28" on one line and "s" on the next */
+.fire .left { white-space: nowrap; flex: none; min-width: 3.2em; font-family: var(--display); font-size: 18px; color: var(--ember); font-variant-numeric: lining-nums tabular-nums; }
 .fire .bar { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, .08); overflow: hidden; box-shadow: inset 0 1px 2px rgba(0, 0, 0, .6); }
 .fire .bar i { display: block; height: 100%; width: 0; border-radius: 4px; background: linear-gradient(90deg, #a5521c, var(--ember), #ffe1a8); box-shadow: 0 0 12px rgba(240, 163, 90, .6); transition: width .2s linear; }
 

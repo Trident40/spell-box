@@ -184,5 +184,6 @@
   "core.item.hand_of_glory": "Hand des Ruhmes",
   "core.item.hand_of_glory.description": "Leuchtet nur dem, der sie hält. Bester Freund der Diebe.",
   "core.item.erumpent_horn": "Erumpent-Horn",
-  "core.item.erumpent_horn.description": "Klasse B, handelbar mit Genehmigung. Dieses hat keine. Nicht fallen lassen."
+  "core.item.erumpent_horn.description": "Klasse B, handelbar mit Genehmigung. Dieses hat keine. Nicht fallen lassen.",
+  "crime.ui.keysClose": "Esc schließt"
 }

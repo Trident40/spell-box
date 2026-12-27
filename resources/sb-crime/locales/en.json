@@ -184,5 +184,6 @@
   "core.item.hand_of_glory": "Hand of Glory",
   "core.item.hand_of_glory.description": "Gives light only to the one who holds it. Best friend of thieves.",
   "core.item.erumpent_horn": "Erumpent Horn",
-  "core.item.erumpent_horn.description": "Class B Tradeable, with a permit. This one has no permit. Do not drop."
+  "core.item.erumpent_horn.description": "Class B Tradeable, with a permit. This one has no permit. Do not drop.",
+  "crime.ui.keysClose": "Esc to close"
 }

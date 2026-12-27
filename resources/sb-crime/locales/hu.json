@@ -184,5 +184,6 @@
   "core.item.hand_of_glory": "Dicsőség Keze",
   "core.item.hand_of_glory.description": "Csak annak világít, aki tartja. A tolvajok legjobb barátja.",
   "core.item.erumpent_horn": "Erumpentszarv",
-  "core.item.erumpent_horn.description": "B osztályú, engedéllyel forgalmazható. Ennek nincs engedélye. Ne ejtsd el."
+  "core.item.erumpent_horn.description": "B osztályú, engedéllyel forgalmazható. Ennek nincs engedélye. Ne ejtsd el.",
+  "crime.ui.keysClose": "Esc bezár"
 }

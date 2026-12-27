@@ -660,7 +660,7 @@ function drawFiles() {
       ),
       classStamp(e.severity),
       inFile ? null : pick,
-      can('warrant') ? el('div', { class: 'row tight' },
+      can('warrant') ? el('div', { class: `row tight${e.severity && !inFile ? ' beside' : ''}` },
         e.severity ? null : button(t('auror.ui.giveBack'), 'btn-ghost small', async () => {
           if (!(await ask(t('auror.ui.giveBackSure', { item: e.label, name: e.fromName })))) return;
           void act('evidenceSettle', { ref: e.ref, how: 'returned' }, () => t('auror.ui.givenBack', { name: e.fromName })).then(() => draw());

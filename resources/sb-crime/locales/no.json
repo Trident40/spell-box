@@ -184,5 +184,6 @@
   "core.item.hand_of_glory": "Glorihånd",
   "core.item.hand_of_glory.description": "Gir lys bare til den som holder den. Tyvenes beste venn.",
   "core.item.erumpent_horn": "Erumpenthorn",
-  "core.item.erumpent_horn.description": "Klasse B, omsettelig med løyve. Dette har ikke løyve. Ikke mist det."
+  "core.item.erumpent_horn.description": "Klasse B, omsettelig med løyve. Dette har ikke løyve. Ikke mist det.",
+  "crime.ui.keysClose": "Esc lukker"
 }
