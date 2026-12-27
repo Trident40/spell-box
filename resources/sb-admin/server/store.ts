@@ -30,6 +30,23 @@ export interface ActionRecord {
   revokeReason: string | null;
   /** Warns: when the player clicked "I understand". */
   ackedAt: string | null;
+  /** Bans: what staff wrote down about an appeal (staff only, the player never sees it). */
+  appealNote: string | null;
+}
+
+/** One line of the audit log: who did what, kept in the database. */
+export interface AuditRecord {
+  id: number;
+  at: string;
+  byId: string;
+  by: string;
+  via: 'game' | 'web' | 'console';
+  /** The action's short name ("kicked", "roleGive"): screens show it in the reader's language. */
+  code: string | null;
+  /** The same in English, for the server log and anything that reads the feed. */
+  action: string;
+  target: string | null;
+  detail: string;
 }
 
 export interface ReportRecord {
@@ -62,7 +79,7 @@ function toAction(r: Record<string, any>): ActionRecord {
   return {
     id: Number(r.id), ref: r.ref, kind: r.kind, accountId: r.account_id ?? null, targetName: r.target_name, citizenId: r.citizen_id ?? null,
     ids: json(r.ids, []) as string[], reason: r.reason, authorId: r.author_id, authorName: r.author_name, createdAt: r.created_at,
-    expiresAt: r.expires_at ?? null, revokedAt: r.revoked_at ?? null, revokedBy: r.revoked_by ?? null, revokeReason: r.revoke_reason ?? null, ackedAt: r.acked_at ?? null,
+    expiresAt: r.expires_at ?? null, revokedAt: r.revoked_at ?? null, revokedBy: r.revoked_by ?? null, revokeReason: r.revoke_reason ?? null, ackedAt: r.acked_at ?? null, appealNote: r.appeal_note ?? null,
   };
 }
 
@@ -73,6 +90,13 @@ function toReport(r: Record<string, any>): ReportRecord {
     createdAt: r.created_at, closedAt: r.closed_at ?? null,
   };
 }
+
+const toAudit = (r: Record<string, any>): AuditRecord => ({
+  id: Number(r.id), at: r.at, byId: r.by_id, by: r.by_name, via: r.via, code: r.code ?? null, action: r.action, target: r.target ?? null, detail: r.detail ?? '',
+});
+
+/** What staff typed in a search box, as a LIKE pattern (their own % and _ don't count). */
+const likeOf = (text: string) => `%${text.trim().slice(0, 64).replace(/[%_\\]/g, '')}%`;
 
 export interface HistoryQuery { kind?: ActionKind | 'all'; accountId?: string; search?: string; activeBans?: boolean; limit?: number; offset?: number }
 
@@ -136,6 +160,28 @@ export class AdminStore {
             .addColumn('closed_at', 'varchar(32)')
             .execute();
           await d.schema.createIndex('sb_admin_reports_status').on('sb_admin_reports').columns(['status', 'created_at']).execute();
+        },
+      },
+      // Everything staff do, kept across restarts (the Log tab reads it back, searchable).
+      '003_audit': {
+        async up(d: any) {
+          await d.schema.createTable('sb_admin_audit')
+            .addColumn('id', 'integer', (c: any) => c.primaryKey().autoIncrement())
+            .addColumn('at', 'varchar(32)', (c: any) => c.notNull())
+            .addColumn('by_id', 'varchar(32)', (c: any) => c.notNull())
+            .addColumn('by_name', 'varchar(80)', (c: any) => c.notNull())
+            .addColumn('via', 'varchar(8)', (c: any) => c.notNull())
+            .addColumn('code', 'varchar(40)')
+            .addColumn('action', 'varchar(80)', (c: any) => c.notNull())
+            .addColumn('target', 'varchar(120)')
+            .addColumn('detail', 'varchar(500)', (c: any) => c.notNull())
+            .execute();
+          await d.schema.createIndex('sb_admin_audit_at').on('sb_admin_audit').column('at').execute();
+        },
+      },
+      '004_ban_appeal': {
+        async up(d: any) {
+          await d.schema.alterTable('sb_admin_actions').addColumn('appeal_note', 'varchar(500)').execute();
         },
       },
     });
@@ -215,7 +261,7 @@ export class AdminStore {
     return [...this.bans.values()].sort((a, b) => a.id - b.id).map((b) => ({ ...b, ids: [...b.ids] }));
   }
 
-  async add(a: Omit<ActionRecord, 'id' | 'ref' | 'createdAt' | 'revokedAt' | 'revokedBy' | 'revokeReason' | 'ackedAt'> & { ackedAt?: string | null }): Promise<ActionRecord> {
+  async add(a: Omit<ActionRecord, 'id' | 'ref' | 'createdAt' | 'revokedAt' | 'revokedBy' | 'revokeReason' | 'ackedAt' | 'appealNote'> & { ackedAt?: string | null; appealNote?: string | null }): Promise<ActionRecord> {
     const prefix = { ban: 'B', warn: 'W', kick: 'K', note: 'N', edit: 'E' }[a.kind];
     const row = {
       ref: newRef(prefix), kind: a.kind, account_id: a.accountId, target_name: a.targetName.slice(0, 80), citizen_id: a.citizenId,
@@ -235,16 +281,38 @@ export class AdminStore {
     return r ? toAction(r) : undefined;
   }
 
-  /** Lifts a ban or takes back a warn. False if there's no such action or it's already revoked. */
-  async revoke(ref: string, by: string, reason: string): Promise<ActionRecord | undefined> {
+  /** Lifts a ban, takes back a warn or strikes a note. Undefined if there's no such action or it's already revoked. */
+  async revoke(ref: string, by: string, reason: string, kinds: ActionKind[] = ['ban', 'warn']): Promise<ActionRecord | undefined> {
     const a = await this.byRef(ref);
-    if (!a || a.revokedAt || (a.kind !== 'ban' && a.kind !== 'warn')) return undefined;
+    if (!a || a.revokedAt || !kinds.includes(a.kind)) return undefined;
     const change = { revoked_at: this.now(), revoked_by: by.slice(0, 80), revoke_reason: reason.slice(0, 500) };
     // "revoked_at is null" too, so two staff lifting the same ban at once can't both win.
     const r = await this.db.updateTable('sb_admin_actions').set(change).where('id', '=', a.id).where('revoked_at', 'is', null).executeTakeFirst();
     if (r && r.numUpdatedRows !== undefined && Number(r.numUpdatedRows) === 0) return undefined;
     this.drop(a.id);
     return { ...a, revokedAt: change.revoked_at, revokedBy: change.revoked_by, revokeReason: change.revoke_reason };
+  }
+
+  /**
+   * Changes when a ban ends (null for never, undefined to leave it) and/or its appeal note. The
+   * ban keeps its id and history; one that now ends in the past simply stops being in force.
+   */
+  async editBan(ref: string, change: { expiresAt?: string | null; appealNote?: string }): Promise<ActionRecord | undefined> {
+    const a = await this.byRef(ref);
+    if (!a || a.kind !== 'ban' || a.revokedAt) return undefined;
+    const set: Record<string, unknown> = {};
+    if (change.expiresAt !== undefined) set.expires_at = change.expiresAt;
+    if (change.appealNote !== undefined) set.appeal_note = change.appealNote.slice(0, 500) || null;
+    if (!Object.keys(set).length) return a;
+    await this.db.updateTable('sb_admin_actions').set(set).where('id', '=', a.id).where('revoked_at', 'is', null).execute();
+    const next: ActionRecord = {
+      ...a,
+      ...(change.expiresAt !== undefined ? { expiresAt: change.expiresAt } : {}),
+      ...(change.appealNote !== undefined ? { appealNote: change.appealNote.slice(0, 500) || null } : {}),
+    };
+    this.drop(a.id);
+    if (this.inForce(next)) this.index(next);
+    return next;
   }
 
   /** A banned player came back on another PC: remember it on the ban too. */
@@ -284,7 +352,7 @@ export class AdminStore {
           .where((eb: any) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', this.now())]));
       }
       if (q.search) {
-        const like = `%${q.search.trim().slice(0, 64).replace(/[%_\\]/g, '')}%`;
+        const like = likeOf(q.search);
         x = x.where((eb: any) => eb.or([eb('target_name', 'like', like), eb('reason', 'like', like), eb('ref', 'like', like.toUpperCase()),
           eb('account_id', 'like', like.toUpperCase()), eb('author_name', 'like', like)]));
       }
@@ -362,5 +430,40 @@ export class AdminStore {
     }).where('id', '=', r.id).execute();
     this.openReports = null;
     return this.report(ref);
+  }
+
+  /* ---------------- the audit log ---------------- */
+
+  async addAudit(a: Omit<AuditRecord, 'id'>): Promise<number> {
+    const res = await this.db.insertInto('sb_admin_audit').values({
+      at: a.at, by_id: a.byId.slice(0, 32), by_name: a.by.slice(0, 80), via: a.via, code: a.code?.slice(0, 40) ?? null,
+      action: a.action.slice(0, 80), target: a.target?.slice(0, 120) ?? null, detail: a.detail.slice(0, 500),
+    }).executeTakeFirst();
+    return Number(res?.insertId ?? 0) || 0;
+  }
+
+  /** The audit log, newest first. `search` looks in who, what, whom and the detail. */
+  async audit(q: { search?: string; via?: string; offset?: number; limit?: number } = {}): Promise<{ rows: AuditRecord[]; total: number }> {
+    const limit = Math.max(1, Math.min(q.limit ?? 50, 200));
+    const offset = Math.max(0, Math.floor(Number(q.offset) || 0));
+    const filter = (b: any) => {
+      let x = b;
+      if (q.via === 'game' || q.via === 'web' || q.via === 'console') x = x.where('via', '=', q.via);
+      if (q.search?.trim()) {
+        const like = likeOf(q.search);
+        x = x.where((eb: any) => eb.or([eb('by_name', 'like', like), eb('action', 'like', like), eb('target', 'like', like), eb('detail', 'like', like), eb('by_id', 'like', like.toUpperCase())]));
+      }
+      return x;
+    };
+    const rows = (await filter(this.db.selectFrom('sb_admin_audit').selectAll()).orderBy('id', 'desc').limit(limit).offset(offset).execute()).map(toAudit);
+    if (offset === 0 && rows.length < limit) return { rows, total: rows.length };
+    const count = await filter(this.db.selectFrom('sb_admin_audit').select((eb: any) => eb.fn.countAll().as('n'))).executeTakeFirst();
+    return { rows, total: Number(count?.n ?? 0) };
+  }
+
+  /** Forgets audit lines older than this. Returns how many went. */
+  async pruneAudit(before: string): Promise<number> {
+    const r = await this.db.deleteFrom('sb_admin_audit').where('at', '<', before).executeTakeFirst();
+    return Number(r?.numDeletedRows ?? 0);
   }
 }

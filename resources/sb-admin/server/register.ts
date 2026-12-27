@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { formatCoins, parseCoins, type AdminRecord, type AdminResult, type SpellBoxAdminApi, type SpellBoxServerApi } from '@spellbox/sdk';
+import { type AdminRecord, type AdminResult, type SpellBoxAdminApi, type SpellBoxServerApi } from '@spellbox/sdk';
 import { loadConfig } from '@spellbox/sdk/config';
 import { createAdmin, PERMISSIONS, type Actor, type ActResult, type Admin, type AdminWorld } from './actions.js';
 import { adminSchema, DEFAULTS, type AdminConfig } from './config.js';
@@ -56,6 +56,12 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
   await AdminStore.migrate(sb);
   const store = new AdminStore(sb, clock);
   await store.load();
+  if (config.audit.keepDays > 0) {
+    // Old audit lines go once a day (and once at start).
+    const prune = () => { store.pruneAudit(new Date(clock() - config.audit.keepDays * 86_400_000).toISOString()).catch((e) => log.warn(`couldn't tidy the audit log: ${(e as Error).message}`)); };
+    prune();
+    sb.every(86_400_000, prune);
+  }
   const admin = createAdmin(sb, store, config, world, clock);
   const stats = createStats(sb, clock);
   const web = config.web.enabled
@@ -73,7 +79,8 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
     const perms = await admin.allowed(actor);
     return {
       me: { name: actor.name, source, perms, self: admin.selfState(source) },
-      players: perms.includes('admin.players') ? admin.players() : [],
+      // The list itself is asked for a page at a time (sb-admin:players); this only says when it changed.
+      playersRev: admin.playersRev,
       server: { ...stats.snapshot(), chart: undefined, restart: admin.restart.at ? { in: Math.max(0, Math.round((admin.restart.at - clock()) / 1000)), reason: admin.restart.reason } : null },
       reports: perms.includes('admin.reports') ? await store.openReportCount() : 0,
       // The newest few, for the front page of the menu (kept in memory, so the poll costs nothing).
@@ -84,6 +91,7 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
         clock: world?.clock() ?? null,
         ...admin.lists(perms),
         web: !!web && perms.includes('admin.web'),
+        pageSize: config.players.pageSize,
       } : {}),
     };
   }
@@ -91,16 +99,20 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
   const staffOnly = (source: number) => sb.permissions.has(source, 'admin.panel');
   const pre = <T>(name: string, fn: (source: number, input: Record<string, unknown>) => Promise<T> | T, perSecond = 8) => {
     sb.callbacks.registerPreLogin(name, async (source, input) => {
-      if (!staffOnly(source)) return { ok: false, error: 'You need admin.panel for that.' };
+      if (!staffOnly(source)) return { ok: false, error: sb.i18n.t(source, 'admin.e.needPerm', { perm: 'admin.panel' }) };
       return fn(source, (input && typeof input === 'object' ? input : {}) as Record<string, unknown>);
     }, { perSecond });
   };
 
   pre('sb-admin:open', (s) => menuState(s, true), 4);
   pre('sb-admin:refresh', (s) => menuState(s, false), 4);
+  pre('sb-admin:players', (s, i) => (sb.permissions.has(s, 'admin.players')
+    ? admin.playerPage({ search: String(i.search ?? ''), offset: Number(i.offset) || 0, limit: Number(i.limit) || 0 })
+    : { rows: [], total: 0, online: 0, rev: admin.playersRev }));
   pre('sb-admin:details', async (s, i) => {
-    if (!sb.permissions.has(s, 'admin.players')) return { ok: false, error: 'You need admin.players.' };
-    return admin.details(typeof i.source === 'number' ? { source: i.source } : { accountId: String(i.accountId ?? '') });
+    if (!sb.permissions.has(s, 'admin.players')) return { ok: false, error: sb.i18n.t(s, 'admin.e.needPerm', { perm: 'admin.players' }) };
+    // What this staff member may see (IPs and hardware ids only with admin.ban, the record only with admin.history).
+    return admin.details(typeof i.source === 'number' ? { source: i.source } : { accountId: String(i.accountId ?? '').slice(0, 64) }, await admin.allowed(admin.actor(s)));
   });
   pre('sb-admin:act', (s, i) => admin.run(admin.actor(s), String(i.action ?? ''), i), 6);
   pre('sb-admin:history', async (s, i) => {
@@ -109,14 +121,16 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
     return store.history({ kind: (['ban', 'warn', 'kick', 'note', 'edit'].includes(kind) ? kind : 'all') as 'all', search: String(i.search ?? ''), activeBans: i.active === true, offset: Number(i.offset) || 0, limit: 40 });
   });
   pre('sb-admin:reports', async (s, i) => (sb.permissions.has(s, 'admin.reports') ? store.reports(i.all === true ? 'all' : 'open') : []));
-  pre('sb-admin:activity', () => admin.activity(100));
+  pre('sb-admin:activity', async (s, i) => (sb.permissions.has(s, 'admin.history')
+    ? admin.audit({ search: String(i.search ?? '').slice(0, 100), via: typeof i.via === 'string' ? i.via : undefined, offset: Number(i.offset) || 0, limit: 40 })
+    : { rows: [], total: 0 }));
   pre('sb-admin:search', async (s, i) => (sb.permissions.has(s, 'admin.players') ? sb.accounts.search(String(i.q ?? ''), 20) : []));
   // Teleport to the marker on their map: the client reads it and sends it here.
   pre('sb-admin:waypoint', (s, i) => admin.run(admin.actor(s), 'tp', { x: i.x, y: i.y, z: Number(i.z) + 100, snap: true }));
   pre('sb-admin:panel', (s) => panelLink(s));
 
   const openMenu = (source: number) => sb.push(source, 'sb-admin:menu', { open: true });
-  sb.commands.register('admin', { help: 'Open the staff menu (or press F7)', permission: 'admin.panel', preLogin: true }, (_p, _a, source) => openMenu(source));
+  sb.commands.register('admin', { help: 'admin.cmd.admin', permission: 'admin.panel', preLogin: true }, (_p, _a, source) => openMenu(source));
   // The client's menu key: a claim, checked here.
   sb.callbacks.registerPreLogin('sb-admin:key', (source) => {
     if (staffOnly(source)) openMenu(source);
@@ -132,15 +146,15 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
   /* ---------------- the web panel's door ---------------- */
 
   function panelLink(source: number): ActResult {
-    if (!web) return { ok: false, error: 'The web panel is switched off (web.enabled in config/admin.json).' };
-    if (!sb.permissions.has(source, 'admin.web')) return { ok: false, error: 'You need admin.web for the web panel.' };
+    if (!web) return { ok: false, error: sb.i18n.t(source, 'admin.e.webOff') };
+    if (!sb.permissions.has(source, 'admin.web')) return { ok: false, error: sb.i18n.t(source, 'admin.e.needPerm', { perm: 'admin.web' }) };
     const code = web.issue(admin.actor(source));
     const url = web.link(code);
     sb.push(source, 'sb-admin:clipboard', { text: url });
-    log.info(`${admin.actor(source).name} asked for a web panel login code`);
-    return { ok: true, message: `Web panel login (copied, works once, 5 minutes): ${url}`, data: { url, code } };
+    admin.recordCode(admin.actor(source), 'panelCode', null, '');
+    return { ok: true, message: sb.i18n.t(source, 'admin.r.panelLink', { url }), data: { url, code } };
   }
-  sb.commands.register('panel', { help: 'A one-time login link for the web panel', permission: 'admin.web', preLogin: true }, (_p, _a, source) => reply(source, panelLink(source)));
+  sb.commands.register('panel', { help: 'admin.cmd.panel', permission: 'admin.web', preLogin: true }, (_p, _a, source) => reply(source, panelLink(source)));
 
   /* ---------------- chat commands (everything the menu does, typed) ---------------- */
 
@@ -157,49 +171,25 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
   cmd('announce', '/announce <message>', 'admin.announce', (s, a) => run(s, 'announce', { text: rest(a, 0) }));
   cmd('goto', '/goto <id>', 'admin.teleport', (s, a) => run(s, 'goto', { target: a[0] }));
   cmd('bring', '/bring <id>', 'admin.teleport', (s, a) => run(s, 'bring', { target: a[0] }));
-  cmd('sendback', '/sendback <id>: back to where they were before /bring', 'admin.teleport', (s, a) => run(s, 'sendback', { target: a[0] }));
+  cmd('sendback', 'admin.cmd.sendback', 'admin.teleport', (s, a) => run(s, 'sendback', { target: a[0] }));
+  cmd('return', 'admin.cmd.return', 'admin.teleport', (s) => run(s, 'return', {}));
   cmd('tp', '/tp <x> <y> <z>', 'admin.teleport', (s, a) => run(s, 'tp', { x: a[0], y: a[1], z: a[2] }));
-  cmd('tpm', 'Teleport to the marker on your map', 'admin.teleport', (s) => sb.push(s, 'sb-admin:tpm', {}));
-  cmd('spectate', '/spectate <id> (again, or no id, to stop)', 'admin.spectate', (s, a) => run(s, 'spectate', { target: a[0] ?? 'stop' }));
-  cmd('freeze', '/freeze <id> (again to unfreeze)', 'admin.freeze', (s, a) => run(s, 'freeze', { target: a[0] }));
-  cmd('heal', '/heal [id]: you, or them', 'admin.heal', (s, a) => run(s, 'heal', { target: a[0] ?? 'me' }));
-  cmd('invisible', 'Turn invisible to everyone else (again to undo)', 'admin.ghost', (s) => run(s, 'invisible', {}));
-  cmd('god', 'God mode: nothing can hurt you (again to undo)', 'admin.ghost', (s) => run(s, 'god', {}));
-  cmd('ids', 'Show session numbers over heads (again to hide)', 'admin.ids', (s) => run(s, 'ids', {}));
+  cmd('tpm', 'admin.cmd.tpm', 'admin.teleport', (s) => sb.push(s, 'sb-admin:tpm', {}));
+  cmd('spectate', 'admin.cmd.spectate', 'admin.spectate', (s, a) => run(s, 'spectate', { target: a[0] ?? 'stop' }));
+  cmd('freeze', 'admin.cmd.freeze', 'admin.freeze', (s, a) => run(s, 'freeze', { target: a[0] }));
+  cmd('heal', 'admin.cmd.heal', 'admin.heal', (s, a) => run(s, 'heal', { target: a[0] ?? 'me' }));
+  cmd('invisible', 'admin.cmd.invisible', 'admin.ghost', (s) => run(s, 'invisible', {}));
+  cmd('god', 'admin.cmd.god', 'admin.ghost', (s) => run(s, 'god', {}));
+  cmd('ids', 'admin.cmd.ids', 'admin.ids', (s) => run(s, 'ids', {}));
   cmd('settime', '/settime <hour> [minute]', 'admin.world', (s, a) => run(s, 'time', { hour: Number(a[0]), minute: Number(a[1] ?? 0) }));
   cmd('setweather', '/setweather <name>', 'admin.world', (s, a) => run(s, 'weather', { weather: rest(a, 0) }));
   cmd('restartin', '/restartin <minutes> [reason] | /restartin cancel', 'admin.server', (s, a) => (a[0] === 'cancel' ? run(s, 'cancelRestart', {}) : run(s, 'restart', { minutes: Number(a[0]), reason: rest(a, 1) })));
 
-  /* ---- older staff commands, kept as they were ---- */
+  /* ---- money and items, typed (the answers come from the same actions the menu uses) ---- */
 
-  /** Staff type a session number (see /id), a Spell-Box id or a citizen id. */
-  const target = (source: number, id: string | undefined) => {
-    const p = sb.findPlayer(id);
-    if (!p) say(source, `Nobody with a character in play matches ${id ?? '?'} (use their session number from /id).`);
-    return p;
-  };
-
-  sb.commands.register('givemoney', { help: '/givemoney <id> purse|gringotts <amount, e.g. 5g 3s>', permission: 'admin.money' }, (_p, args, source) => {
-    const t = target(source, args[0]);
-    if (!t) return;
-    const amount = parseCoins(args.slice(2).join(' '));
-    if (amount === null || amount <= 0) return say(source, 'Amounts look like 5g, 12s, 40k or 5g 3s 2k.');
-    void admin.run(admin.actor(source), 'money', { target: t.source, account: args[1] ?? '', amount }).then((r) => say(source, r.ok ? `Gave ${formatCoins(amount)}.` : r.error));
-  });
-
-  sb.commands.register('takemoney', { help: '/takemoney <id> purse|gringotts <amount>', permission: 'admin.money' }, (_p, args, source) => {
-    const t = target(source, args[0]);
-    if (!t) return;
-    const amount = parseCoins(args.slice(2).join(' '));
-    if (amount === null || amount <= 0) return say(source, 'Amounts look like 5g, 12s, 40k or 5g 3s 2k.');
-    void admin.run(admin.actor(source), 'money', { target: t.source, account: args[1] ?? '', amount, take: true }).then((r) => say(source, r.ok ? `Took ${formatCoins(amount)}.` : r.error));
-  });
-
-  sb.commands.register('giveitem', { help: '/giveitem <id> <item> [count]', permission: 'admin.items' }, (_p, args, source) => {
-    const t = target(source, args[0]);
-    if (!t) return;
-    void admin.run(admin.actor(source), 'item', { target: t.source, item: args[1] ?? '', count: Number(args[2] ?? 1) }).then((r) => say(source, r.ok ? 'Item given.' : "Couldn't give that (unknown item or full pockets)."));
-  });
+  cmd('givemoney', '/givemoney <id> purse|gringotts <5g 3s>', 'admin.money', (s, a) => run(s, 'money', { target: a[0], account: a[1], amount: rest(a, 2), op: 'give' }));
+  cmd('takemoney', '/takemoney <id> purse|gringotts <5g 3s>', 'admin.money', (s, a) => run(s, 'money', { target: a[0], account: a[1], amount: rest(a, 2), op: 'take' }));
+  cmd('giveitem', '/giveitem <id> <item> [count]', 'admin.items', (s, a) => run(s, 'item', { target: a[0], item: a[1], count: Number(a[2] ?? 1) }));
 
   /* ---- editing a character (the player card's Character section, typed) ---- */
 
@@ -207,30 +197,27 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
   cmd('sethouse', '/sethouse <id> <Gryffindor|Hufflepuff|Ravenclaw|Slytherin|none>', 'admin.school', (s, a) => run(s, 'house', { target: a[0], house: a[1] === 'none' ? 'Unaffiliated' : a[1] }));
   cmd('setstage', '/setstage <id> student|graduate', 'admin.school', (s, a) => run(s, 'stage', { target: a[0], stage: a[1] }));
   cmd('setexam', '/setexam <id> owl|newt <subject> <O|E|A|P|D|T|none>', 'admin.school', (s, a) => run(s, 'exam', { target: a[0], kind: a[1], subject: a[2], grade: a[3] }));
-  cmd('removejob', '/removejob <id>: back to the default job', 'admin.jobs', (s, a) => run(s, 'job', { target: a[0], remove: true }));
+  cmd('removejob', 'admin.cmd.removejob', 'admin.jobs', (s, a) => run(s, 'job', { target: a[0], remove: true }));
   cmd('setname', '/setname <id> <first name> <last name>', 'admin.character', (s, a) => run(s, 'charinfo', { target: a[0], firstName: a[1], lastName: rest(a, 2) }));
   cmd('setmoney', '/setmoney <id> purse|gringotts <amount, e.g. 5g 3s>', 'admin.money', (s, a) => run(s, 'money', { target: a[0], account: a[1], amount: rest(a, 2), op: 'set' }));
   cmd('takeitem', '/takeitem <id> <item> [count]', 'admin.items', (s, a) => run(s, 'item', { target: a[0], item: a[1], count: Number(a[2] ?? 1), take: true }));
-  cmd('charselect', '/charselect <id>: save them and send them to character select', 'admin.character', (s, a) => run(s, 'charselect', { target: a[0] }));
+  cmd('charselect', 'admin.cmd.charselect', 'admin.character', (s, a) => run(s, 'charselect', { target: a[0] }));
 
   /* ---- where am I: for filling in configs ---- */
 
-  sb.commands.register('getloc', { help: 'Your position and facing, copied in config format', permission: 'admin.getloc', preLogin: true }, (_p, args, source) => {
+  sb.commands.register('getloc', { help: 'admin.cmd.getloc', permission: 'admin.getloc', preLogin: true }, (_p, args, source) => {
     const here = world?.where(source);
-    if (!here) return say(source, "Can't read your position right now (still loading in?).");
+    if (!here) return say(source, sb.i18n.t(source, 'admin.e.noOwnSpot'));
     const spot = formatSpot(here);
     const note = args.join(' ').slice(0, 60);
     sb.push(source, 'sb-admin:clipboard', { text: spot });
-    say(source, `${spot}  (copied, map ${here.area})`);
+    say(source, `${spot}  (${here.area})`);
     log.info(`getloc ${world!.name(source)} [${source}]${note ? ` "${note}"` : ''} map ${here.area}: ${spot}`);
   });
 
   /* ---- noclip: fly through walls. Movement is on the admin's own client; the server hides them. ---- */
 
-  sb.commands.register('noclip', { help: 'Fly through walls, unseen (again to land)', permission: 'admin.noclip', preLogin: true }, (_p, _a, source) => {
-    if (!world) return say(source, 'Noclip needs the game (not available here).');
-    void admin.run(admin.actor(source), 'noclip', {}).then((r) => reply(source, r.ok ? { ...r, message: r.message.startsWith('Noclip on') ? `${r.message} Nobody can see you. /noclip again to land.` : 'Noclip off. Back on your feet.' } : r));
-  });
+  sb.commands.register('noclip', { help: 'admin.cmd.noclip', permission: 'admin.noclip', preLogin: true }, (_p, _a, source) => run(source, 'noclip', {}));
   // The client's keybind (staff only get it once they've used /noclip). Checked here, not there.
   world?.onNoclipKey((source) => {
     if (sb.permissions.has(source, 'admin.noclip')) admin.toggleNoclip(source);
@@ -256,6 +243,11 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
       }
       case 'web': {
         if (!web) return log.info('the web panel is switched off (web.enabled in config/admin.json)');
+        if (a[0] === 'sessions') {
+          const list = web.sessions();
+          return log.info(list.length ? `${list.length} web panel session(s):\n${list.map((x) => `    ${x.name} (${x.console ? 'console' : x.accountId})  since ${x.since}  last used ${x.lastUsed}  ${x.tabs} open tab(s)`).join('\n')}` : 'nobody is signed in to the web panel');
+        }
+        if (a[0] === 'signout') return log.info(`signed ${web.signOut(a[1] ? (await sb.accounts.find(a[1])) ?? a[1] : undefined)} web panel session(s) out`);
         const code = web.issue(CONSOLE_CONSOLE);
         return log.info(`web panel login code (works once, 5 minutes, full access): ${code}\n    ${web.link(code)}`);
       }
@@ -279,6 +271,8 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
     log.info([
       'usage:',
       '  sbadmin web                                  a login code for the web panel',
+      '  sbadmin web sessions                         who is signed in to the web panel',
+      '  sbadmin web signout [who]                    sign everyone (or one account) out of it',
       '  sbadmin players                              who is online',
       '  sbadmin kick|warn <session> <reason>',
       '  sbadmin ban <session, SB-id or username> <30m|6h|3d|2w|perm> <reason>',

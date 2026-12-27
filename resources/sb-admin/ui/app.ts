@@ -7,7 +7,7 @@ import { locales } from '../locales/index.js';
 import {
   activityScreen, ago, btn, dialogOpen, historyScreen, icon, playerScreen, playersScreen, reportsScreen, serverScreen, told, toast, listsFrom, type ServerState,
 } from '../shared/screens.js';
-import type { Backend, Context, Lists, PlayerRow, ReportRecord } from '../shared/types.js';
+import type { Backend, Context, Lists, ReportRecord } from '../shared/types.js';
 
 useLocales(locales);
 
@@ -19,7 +19,7 @@ let nextId = 1;
 const pending = new Map<number, (v: any) => void>();
 const call = <T>(name: string, input: Record<string, unknown> = {}): Promise<T> => new Promise((resolve, reject) => {
   const id = nextId++;
-  const timer = setTimeout(() => { pending.delete(id); reject(new Error('The server took too long to answer.')); }, 15_000);
+  const timer = setTimeout(() => { pending.delete(id); reject(new Error(t('admin.ui.timeout'))); }, 15_000);
   pending.set(id, (v) => { clearTimeout(timer); resolve(v as T); });
   send('call', { id, name, input });
 });
@@ -27,15 +27,15 @@ on('reply', ({ id, result }: { id: number; result: unknown }) => { pending.get(i
 
 const backend: Backend = {
   inGame: true,
-  players: async () => (await call<{ players: PlayerRow[] }>('refresh')).players ?? [],
+  players: (q) => call('players', q),
   details: (q) => call('details', q),
   act: async (action, input) => {
     const r = await call<{ ok: boolean; message?: string; error?: string }>('act', { ...input, action });
-    return r && typeof r === 'object' && 'ok' in r ? (r as never) : { ok: false, error: 'No answer.' };
+    return r && typeof r === 'object' && 'ok' in r ? (r as never) : { ok: false, error: t('admin.ui.timeout') };
   },
   history: (q) => call('history', q),
   reports: (all) => call('reports', { all }),
-  activity: () => call('activity'),
+  activity: (q) => call('activity', q),
   search: (q) => call('search', { q }),
 };
 const copy = (text: string) => send('copy', { text });
@@ -46,7 +46,8 @@ const copy = (text: string) => send('copy', { text });
 
 interface MenuState {
   me: { name: string; source: number; perms: string[]; self: SelfState };
-  players: PlayerRow[];
+  playersRev: number;
+  pageSize?: number;
   server: { version: string; uptimeSeconds: number; players: number; peak: number; restart: { in: number; reason: string } | null };
   reports: number;
   latestReports?: ReportRecord[];
@@ -90,7 +91,7 @@ const TABS: [id: string, icon: string, label: string, perm: string | null][] = [
   ['players', 'users', 'admin.menu.tab.players', 'admin.players'],
   ['reports', 'flag', 'admin.menu.tab.reports', 'admin.reports'],
   ['history', 'clock', 'admin.menu.tab.history', 'admin.history'],
-  ['activity', 'wand', 'admin.menu.tab.activity', 'admin.panel'],
+  ['activity', 'wand', 'admin.menu.tab.activity', 'admin.history'],
   ['server', 'server', 'admin.menu.tab.server', null],
 ];
 /** The tabs this staff member can open, in order: number keys 1-6 pick from these. */
@@ -99,7 +100,7 @@ let visibleTabs: string[] = [];
 function build(s: MenuState) {
   const perms = new Set(s.me.perms);
   ctx = {
-    backend, perms, durations: s.durations ?? [], weather: s.weather ?? [], ...listsFrom(s), self: s.me.source,
+    backend, perms, durations: s.durations ?? [], weather: s.weather ?? [], ...listsFrom(s), self: s.me.source, pageSize: s.pageSize ?? state?.pageSize ?? 50,
   };
   screens = {
     players: playersScreen(ctx, openCard),
@@ -128,21 +129,18 @@ function build(s: MenuState) {
       tabs, body),
     cardBox);
   cardBox.hidden = true;
-  playersSig = '';
   buildHome(s);
   paint(s);
   show(tab);
 }
 
-/** Players, the badge, the front page: everything the five-second poll can change. */
-let playersSig = '';
+/** The badge, the front page, and whether the player list changed: everything the five-second poll brings. */
 const headOnline = el('span', { class: 'adm-online' });
 function paint(s: MenuState) {
   state = { ...state, ...s } as MenuState;
   if (!ctx || !screens) return;
-  // Redrawing an unchanged list throws away hover and scroll for nothing; only redraw on a change.
-  const sig = JSON.stringify(s.players);
-  if (sig !== playersSig) { playersSig = sig; screens.players.set(s.players); }
+  // The poll only carries a counter; the list is fetched (one page) when it moved and the tab is open.
+  if (tab === 'players') screens.players.changed(s.playersRev);
   screens.server.set({ restart: s.server.restart, clock: state.clock ?? null });
   const badge = tabs.querySelector('.badge') as HTMLElement | null;
   if (badge) { badge.hidden = !s.reports; badge.textContent = s.reports > 99 ? '99+' : String(s.reports); }
@@ -158,6 +156,7 @@ function show(id: string) {
   const pick: Record<string, HTMLElement> = { home: homeBox, players: screens.players.root, reports: screens.reports.root, history: screens.history.root, server: screens.server.root, activity: screens.activity.root };
   body.replaceChildren(pick[id] ?? homeBox);
   body.scrollTop = 0;
+  if (id === 'players') screens.players.load();
   if (id === 'reports') screens.reports.load();
   if (id === 'history') screens.history.load();
   if (id === 'activity') void screens.activity.load();
@@ -166,7 +165,7 @@ function show(id: string) {
 function openCard(q: { source?: number; accountId?: string }) {
   if (!ctx) return;
   if (!card) {
-    card = playerScreen(ctx, q, { onClose: closeCard, onChanged: () => void refresh(), onOpen: openCard, copy });
+    card = playerScreen(ctx, q, { onClose: closeCard, onChanged: () => { void refresh(); if (tab === 'players') screens?.players.load(); }, onOpen: openCard, copy });
     cardBox.replaceChildren(card.root);
   } else card.show(q);
   cardBox.hidden = false;
@@ -225,6 +224,7 @@ function buildHome(s: MenuState) {
   home.quick.replaceChildren(...[
     can('admin.heal') ? btn(t('admin.menu.healMe'), { icon: 'heart', onClick: async () => { told(await backend.act('heal', { target: 'me' })); } }) : null,
     can('admin.teleport') ? btn(t('admin.menu.toMarker'), { icon: 'pin', onClick: () => send('tpm') }) : null,
+    can('admin.teleport') ? btn(t('admin.menu.return'), { icon: 'undo', title: t('admin.menu.return.hint'), onClick: async () => { told(await backend.act('return', {})); } }) : null,
     can('admin.getloc') ? btn(t('admin.menu.copyPos'), { icon: 'copy', onClick: () => send('getloc') }) : null,
     s.web ? btn(t('admin.menu.webLink'), { icon: 'link', onClick: async () => { const r = await call<{ ok: boolean; message?: string; error?: string }>('panel'); told(r.ok ? { ok: true, message: t('admin.menu.webLinkCopied') } : r); } }) : null,
     spectateBtn,
