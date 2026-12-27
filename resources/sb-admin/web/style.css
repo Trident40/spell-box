@@ -227,3 +227,12 @@ body.drawer-open .web-scrim { display: block; }
   .web-link { padding: 10px 14px 12px; }
   .web-link .badge { margin-left: 2px; }
 }
+
+/* ---------- language picker ---------- */
+.web-lang-wrap { display: flex; align-items: center; gap: 8px; margin: 0 8px 10px; padding: 0 10px; border: 1px solid var(--sbx-line); border-radius: 6px; background: rgba(255, 255, 255, .03); color: var(--text-dim); }
+.web-lang-wrap svg { flex: none; width: 15px; height: 15px; }
+.web-lang-wrap:focus-within { border-color: var(--gold, #d4af37); }
+.web-lang { flex: 1; min-width: 0; appearance: none; background: transparent; border: 0; outline: 0; color: var(--text, #e9e4d6); font: inherit; font-size: 14px; padding: 7px 0; cursor: pointer; }
+.web-lang option { background: #12121c; color: #e9e4d6; }
+.login .web-lang-wrap, .login-card .web-lang-wrap { margin: 14px auto 0; max-width: 220px; }
+@media (max-width: 900px) { .web-side .web-lang-wrap { display: none; } }

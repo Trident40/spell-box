@@ -3,11 +3,56 @@
    one live stream (/api/stream) open for players, reports, staff activity, log lines and the
    dashboard numbers, so nothing on the page has to poll. */
 
-import { el, glyph } from '@spellbox/ui-kit';
+import { el, glyph, language, t, useLocales } from '@spellbox/ui-kit';
+import { LANGUAGES, matchLanguage } from '@spellbox/sdk/i18n';
+import { locales } from '../locales/index.js';
 import {
   activityLine, activityScreen, ago, ask, btn, confirmIt, dialogOpen, historyScreen, icon, playerScreen, playersScreen, reportsScreen, serverScreen, toast, told, listsFrom,
 } from '../shared/screens.js';
-import type { Activity, Backend, Context, Lists, PlayerRow, ReportRecord } from '../shared/types.js';
+import type { Activity, Backend, Context, Lists, PlayerPage, PlayerRow, ReportRecord } from '../shared/types.js';
+
+/* =====================================================================================
+ * Language: the panel runs in an ordinary browser, so it picks its own. What you chose last
+ * time wins, then the browser's language, then the server's default.
+ * ===================================================================================== */
+
+useLocales(locales);
+const tw = (key: string, vars?: Record<string, string | number>) => t(`admin.web.${key}`, vars);
+const LANG_KEY = 'sbadmin.lang';
+let offered: { code: string; native: string }[] = Object.keys(locales).map((code) => ({ code, native: LANGUAGES[code]?.native ?? code }));
+let serverLanguage = 'en';
+
+/** ui-kit takes its language from sb-core in game; here we hand it over ourselves. */
+function applyLanguage(code: string) {
+  window.dispatchEvent(new CustomEvent('sb:lang', { detail: { lang: code, fallback: 'en', available: offered.map((l) => l.code), choose: true, overrides: {} } }));
+  document.documentElement.lang = code;
+}
+function pickLanguage(): string {
+  const codes = offered.map((l) => l.code);
+  let saved: string | null = null;
+  try { saved = localStorage.getItem(LANG_KEY); } catch { /* private mode */ }
+  if (saved && codes.includes(saved)) return saved;
+  return matchLanguage(Array.from(navigator.languages ?? [navigator.language]), codes) ?? (codes.includes(serverLanguage) ? serverLanguage : 'en');
+}
+/** The picker: a plain select, so it works with a keyboard and a screen reader. `after` redraws the page. */
+function languagePicker(after: () => void): HTMLElement {
+  const sel = el('select', { class: 'web-lang', 'aria-label': tw('language'), title: tw('language') },
+    ...offered.map((l) => el('option', { value: l.code }, l.native))) as HTMLSelectElement;
+  sel.value = language();
+  sel.addEventListener('change', () => {
+    try { localStorage.setItem(LANG_KEY, sel.value); } catch { /* private mode */ }
+    applyLanguage(sel.value);
+    after();
+  });
+  return el('label', { class: 'web-lang-wrap' }, icon('globe'), sel);
+}
+applyLanguage(pickLanguage());
+/** Asks the server which languages it offers and which is its own (works signed out). */
+const hello = fetch('/api/hello', { credentials: 'same-origin' }).then((r) => r.json()).then((h: { language?: string; languages?: { code: string; native: string }[] }) => {
+  if (Array.isArray(h.languages) && h.languages.length) offered = h.languages.filter((l) => l.code in locales);
+  if (typeof h.language === 'string') serverLanguage = h.language;
+  applyLanguage(pickLanguage());
+}).catch(() => { /* the bundled list will do */ });
 
 /* =====================================================================================
  * The API
@@ -16,7 +61,7 @@ import type { Activity, Backend, Context, Lists, PlayerRow, ReportRecord } from 
 class SignedOut extends Error {}
 
 async function get<T>(path: string): Promise<T> {
-  const r = await fetch(`/api/${path}`, { credentials: 'same-origin' });
+  const r = await fetch(`/api/${path}`, { credentials: 'same-origin', headers: { 'X-Spellbox-Lang': language() } });
   if (r.status === 401) throw new SignedOut();
   const body = await r.json().catch(() => ({}));
   if (!r.ok && !('ok' in body)) throw new Error(body.error ?? `HTTP ${r.status}`);
@@ -26,41 +71,33 @@ async function get<T>(path: string): Promise<T> {
 async function post<T>(path: string, data: unknown): Promise<T> {
   let r: Response;
   try {
-    r = await fetch(`/api/${path}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Spellbox': '1' }, body: JSON.stringify(data) });
+    r = await fetch(`/api/${path}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Spellbox': '1', 'X-Spellbox-Lang': language() }, body: JSON.stringify(data) });
   } catch {
-    return { ok: false, error: "Couldn't reach the server. Check your connection." } as T;
+    return { ok: false, error: tw('unreachable') } as T;
   }
   if (r.status === 401 && path !== 'login') throw new SignedOut();
   const body = await r.json().catch(() => ({}));
-  if (!r.ok && !('ok' in body)) return { ok: false, error: body.error ?? `The server said ${r.status}.` } as T;
+  if (!r.ok && !('ok' in body)) return { ok: false, error: body.error ?? tw('status', { status: r.status }) } as T;
   return body as T;
 }
 
 const qs = (o: Record<string, unknown>) => Object.entries(o).filter(([, v]) => v !== undefined && v !== '' && v !== false).map(([k, v]) => `${k}=${encodeURIComponent(String(v === true ? 1 : v))}`).join('&');
 
-/** The latest player list the stream sent, so switching to Players doesn't have to ask again. */
-let latestPlayers: { rows: PlayerRow[]; at: number } | null = null;
-
 const backend: Backend = {
   inGame: false,
-  players: async () => {
-    if (latestPlayers && live.state === 'live' && Date.now() - latestPlayers.at < 10_000) return latestPlayers.rows;
-    const rows = await get<PlayerRow[]>('players');
-    latestPlayers = { rows, at: Date.now() };
-    return rows;
-  },
+  players: (q) => get<PlayerPage>(`players?${qs({ q: q.search, offset: q.offset, limit: q.limit })}`),
   details: (q) => get(`player?${q.source !== undefined ? `source=${q.source}` : `account=${encodeURIComponent(q.accountId ?? '')}`}`),
   act: (action, input) => post('act', { ...input, action }),
   history: (q) => get(`history?${qs({ kind: q.kind, q: q.search, active: q.active, offset: q.offset })}`),
   reports: (all) => get(`reports?${all ? 'all=1' : ''}`),
-  activity: () => get('activity'),
+  activity: (q) => get(`activity?${qs({ q: q.search, via: q.via, offset: q.offset })}`),
   search: (q) => get(`search?q=${encodeURIComponent(q)}`),
 };
 
 const copy = (text: string) => { void navigator.clipboard?.writeText(text).catch(() => { /* not allowed */ }); };
 
 window.addEventListener('unhandledrejection', (e) => {
-  if (e.reason instanceof SignedOut) { e.preventDefault(); showLogin('You were signed out.'); }
+  if (e.reason instanceof SignedOut) { e.preventDefault(); showLogin(tw('signedOutNote')); }
 });
 
 /* =====================================================================================
@@ -72,17 +109,28 @@ const app = document.getElementById('app')!;
 /** Keeps a code typed or pasted in the XXXX-XXXX-XXXX shape. */
 const shapeCode = (v: string) => v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12).replace(/(.{4})(?=.)/g, '$1-');
 
+/** The login card's hint, with /panel and sbadmin web set as keys wherever the sentence puts them. */
+function helpLine(): (Node | string)[] {
+  const out: (Node | string)[] = [];
+  for (const part of tw('help').split(/(\{panel\}|\{console\})/)) {
+    if (part === '{panel}') out.push(el('kbd', {}, '/panel'));
+    else if (part === '{console}') out.push(el('code', {}, 'sbadmin web'));
+    else if (part) out.push(part);
+  }
+  return out;
+}
+
 function showLogin(message = '') {
   live.stop();
-  document.title = 'Spell-Box Staff Panel';
+  document.title = tw('title');
   // Whoever signs in next gets fresh screens (their permissions may differ).
   card = null;
   order = [];
   drawer.hidden = true;
   document.body.classList.remove('drawer-open');
-  const code = el('input', { type: 'text', placeholder: 'XXXX-XXXX-XXXX', maxlength: '20', autocomplete: 'one-time-code', spellcheck: 'false', autocapitalize: 'characters', 'aria-label': 'Login code' }) as HTMLInputElement;
+  const code = el('input', { type: 'text', placeholder: 'XXXX-XXXX-XXXX', maxlength: '20', autocomplete: 'one-time-code', spellcheck: 'false', autocapitalize: 'characters', 'aria-label': tw('code') }) as HTMLInputElement;
   const err = el('div', { class: 'sbx-err', role: 'alert' }, message);
-  const go = btn('Sign in', { kind: 'gold' });
+  const go = btn(tw('signIn'), { kind: 'gold' });
   go.type = 'submit';
   code.addEventListener('input', () => {
     const at = code.selectionStart === code.value.length;
@@ -92,23 +140,24 @@ function showLogin(message = '') {
   });
   const form = el('form', { class: 'login-card frame' },
     el('div', { class: 'login-mark' }, glyph('shield', 'ic', true)),
-    el('h1', {}, 'Spell-Box'), el('div', { class: 'login-sub' }, 'Staff panel'),
-    el('label', { class: 'sbx-field' }, el('span', { class: 'sbx-label' }, 'Login code'), code),
+    el('h1', {}, 'Spell-Box'), el('div', { class: 'login-sub' }, tw('sub')),
+    el('label', { class: 'sbx-field' }, el('span', { class: 'sbx-label' }, tw('code')), code),
     err, go,
-    el('p', { class: 'login-help' }, 'Type ', el('kbd', {}, '/panel'), ' in game for a one-time link, or ', el('code', {}, 'sbadmin web'), ' in the server console.'));
+    el('p', { class: 'login-help' }, ...helpLine()),
+    languagePicker(() => showLogin()));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (code.value.replace(/-/g, '').length < 12) { err.textContent = 'A code has twelve letters and numbers.'; code.focus(); return; }
+    if (code.value.replace(/-/g, '').length < 12) { err.textContent = tw('codeShape'); code.focus(); return; }
     go.disabled = true;
     form.classList.add('busy');
     const label = go.querySelector('span');
-    if (label) label.textContent = 'Signing in…';
+    if (label) label.textContent = tw('signingIn');
     const r = await post<{ ok?: boolean; error?: string }>('login', { code: code.value });
     go.disabled = false;
     form.classList.remove('busy');
-    if (label) label.textContent = 'Sign in';
+    if (label) label.textContent = tw('signIn');
     if (r.ok) void start();
-    else { err.textContent = r.error ?? 'That did not work.'; form.classList.remove('shake'); void form.offsetWidth; form.classList.add('shake'); code.select(); }
+    else { err.textContent = r.error ?? t('admin.ui.failed'); form.classList.remove('shake'); void form.offsetWidth; form.classList.add('shake'); code.select(); }
   });
   app.replaceChildren(el('div', { class: 'login' }, form));
   // A link from /panel carries the code after the #: sign straight in.
@@ -133,12 +182,11 @@ const live = (() => {
   let handlers: Handlers = {};
   let wait = 1_000;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const dot = el('div', { class: 'web-live', 'data-state': 'off', role: 'status', title: 'Live updates' }, el('i'), el('span', {}, 'Offline'));
-  const label: Record<LiveState, string> = { connecting: 'Connecting…', live: 'Live', retrying: 'Reconnecting…', off: 'Offline' };
+  const dot = el('div', { class: 'web-live', 'data-state': 'off', role: 'status', title: tw('live.title') }, el('i'), el('span', {}, ''));
   const api = {
     state: 'off' as LiveState,
     dot,
-    set(state: LiveState) { api.state = state; dot.dataset.state = state; dot.lastElementChild!.textContent = label[state]; },
+    set(state: LiveState) { api.state = state; dot.dataset.state = state; dot.lastElementChild!.textContent = tw(`live.${state}`); dot.title = tw('live.title'); },
     start(h: Handlers) { handlers = h; wait = 1_000; open(); },
     stop() {
       if (timer) clearTimeout(timer);
@@ -167,7 +215,7 @@ const live = (() => {
       api.set('retrying');
       timer = setTimeout(() => {
         timer = null;
-        get('me').then(() => open()).catch((e) => { if (e instanceof SignedOut) showLogin('Your session ended. Sign in again.'); else open(); });
+        get('me').then(() => open()).catch((e) => { if (e instanceof SignedOut) showLogin(tw('sessionEnded')); else open(); });
       }, wait);
       wait = Math.min(wait * 2, 30_000);
     };
@@ -183,13 +231,13 @@ const live = (() => {
  * The shell
  * ===================================================================================== */
 
-interface Me extends Partial<Lists> { name: string; accountId: string; console: boolean; online: boolean; perms: string[]; expires?: string; server: { version: string; durations: string[]; weather: string[] } }
+interface Me extends Partial<Lists> { name: string; accountId: string; console: boolean; online: boolean; perms: string[]; expires?: string; server: { version: string; durations: string[]; weather: string[]; pageSize?: number } }
 
 let ctx: Context;
 let page = 'dashboard';
 const main = el('main', { class: 'web-main', id: 'main', tabindex: '-1' });
-const drawer = el('aside', { class: 'web-drawer', 'aria-label': 'Player' });
-const nav = el('nav', { class: 'web-nav', 'aria-label': 'Sections' });
+const drawer = el('aside', { class: 'web-drawer' });
+const nav = el('nav', { class: 'web-nav' });
 /** Dims the page behind an open player card; a click on it closes the card. */
 const scrim = el('div', { class: 'web-scrim', 'aria-hidden': 'true' });
 scrim.addEventListener('click', () => closeCard());
@@ -202,7 +250,7 @@ async function start() {
   let me: Me;
   try { me = await get<Me>('me'); } catch (e) { if (e instanceof SignedOut) return showLogin(); throw e; }
   const perms = new Set(me.perms);
-  ctx = { backend, perms, durations: me.server.durations, weather: me.server.weather, ...listsFrom(me), ...(me.online ? { self: -1 } : {}) };
+  ctx = { backend, perms, durations: me.server.durations, weather: me.server.weather, pageSize: me.server.pageSize ?? 50, ...listsFrom(me), ...(me.online ? { self: -1 } : {}) };
 
   const players = playersScreen(ctx, openCard);
   const history = historyScreen(ctx);
@@ -212,11 +260,10 @@ async function start() {
   const dash = dashboard();
   const con = consoleScreen();
   const staff = staffScreen();
-  const loadPlayers = () => void backend.players().then((r) => players.set(r)).catch(() => {});
 
   screens = {
     dashboard: { root: dash.root, enter: () => void dash.load() },
-    players: { root: players.root, enter: loadPlayers },
+    players: { root: players.root, enter: () => players.load() },
     reports: { root: reports.root, enter: () => reports.load() },
     history: { root: history.root, enter: () => history.load() },
     console: { root: con.root, enter: () => void con.load() },
@@ -225,14 +272,14 @@ async function start() {
     server: { root: server.root, enter: () => void get<Dash>('dashboard?points=2').then((d) => server.set({ restart: d.restart ? { in: d.restart.in, reason: d.restart.reason } : null, clock: d.game })).catch(() => {}) },
   };
   const items: [string, string, string, string | null][] = [
-    ['dashboard', 'gauge', 'Dashboard', null],
-    ['players', 'users', 'Players', 'admin.players'],
-    ['reports', 'flag', 'Reports', 'admin.reports'],
-    ['history', 'clock', 'History', 'admin.history'],
-    ['console', 'terminal', 'Live console', 'admin.console'],
-    ['activity', 'wand', 'Staff activity', null],
-    ['staff', 'crown', 'Staff roles', 'admin.roles'],
-    ['server', 'server', 'Server', null],
+    ['dashboard', 'gauge', tw('nav.dashboard'), null],
+    ['players', 'users', t('admin.menu.tab.players'), 'admin.players'],
+    ['reports', 'flag', t('admin.menu.tab.reports'), 'admin.reports'],
+    ['history', 'clock', t('admin.menu.tab.history'), 'admin.history'],
+    ['console', 'terminal', tw('nav.console'), 'admin.console'],
+    ['activity', 'wand', t('admin.ui.log.title'), 'admin.history'],
+    ['staff', 'crown', tw('nav.staff'), 'admin.roles'],
+    ['server', 'server', t('admin.menu.tab.server'), null],
   ];
   const shown = items.filter(([, , , p]) => !p || perms.has(p));
   order = shown.map(([id]) => id);
@@ -243,14 +290,15 @@ async function start() {
   }));
   reportBadge = nav.querySelector('.badge');
 
-  const logout = btn('', { icon: 'logout', kind: 'quiet', title: 'Sign out', onClick: async () => { await post('logout', {}).catch(() => {}); showLogin('Signed out.'); } });
+  const logout = btn('', { icon: 'logout', kind: 'quiet', title: tw('signOut'), onClick: async () => { await post('logout', {}).catch(() => {}); showLogin(tw('signedOut')); } });
   app.replaceChildren(el('div', { class: 'web-app' },
-    el('a', { class: 'web-skip', href: '#main' }, 'Skip to content'),
+    el('a', { class: 'web-skip', href: '#main' }, tw('skip')),
     el('aside', { class: 'web-side' },
-      el('div', { class: 'web-brand' }, el('div', { class: 'adm-mark' }, icon('shield')), el('div', {}, el('b', {}, 'Spell-Box'), el('small', {}, 'Staff panel')), live.dot),
+      el('div', { class: 'web-brand' }, el('div', { class: 'adm-mark' }, icon('shield')), el('div', {}, el('b', {}, 'Spell-Box'), el('small', {}, tw('sub'))), live.dot),
       nav,
-      el('div', { class: 'web-me' }, el('div', { class: 'web-avatar' }, (me.name.trim()[0] ?? '?').toUpperCase()), el('div', {}, el('b', {}, me.name), el('small', {}, me.console ? 'Server console' : `${me.accountId}${me.online ? ' · in game' : ''}`)), logout),
-      el('div', { class: 'web-ver' }, `Spell-Box ${me.server.version}`, el('span', { class: 'web-keys' }, 'Press ', el('kbd', {}, '/'), ' to search'))),
+      el('div', { class: 'web-me' }, el('div', { class: 'web-avatar' }, (me.name.trim()[0] ?? '?').toUpperCase()), el('div', {}, el('b', {}, me.name), el('small', {}, me.console ? tw('console') : `${me.accountId}${me.online ? ` · ${tw('inGame')}` : ''}`)), logout),
+      languagePicker(() => { live.stop(); void start(); }),
+      el('div', { class: 'web-ver' }, `Spell-Box ${me.server.version}`, el('span', { class: 'web-keys' }, el('kbd', {}, '/'), ` ${t('admin.ui.search')}`))),
     main, scrim, drawer));
   drawer.hidden = true;
 
@@ -259,15 +307,14 @@ async function start() {
   live.start({
     // After a drop, catch up on whatever was missed while the stream was down.
     hello: () => { if (!reconnected++) return; void refreshBadge(); screens[page]?.enter?.(); },
-    players: (rows: PlayerRow[]) => {
-      latestPlayers = { rows, at: Date.now() };
-      // Only the page on screen repaints; the other one picks the list up when it's opened.
-      if (page === 'players') players.set(rows);
-      if (page === 'dashboard') dash.online(rows);
+    // The stream only says the list changed; whichever page is on screen fetches what it shows.
+    players: (p: { online: number; rev: number }) => {
+      if (page === 'players') players.changed(p.rev);
+      if (page === 'dashboard') dash.online(p.online);
     },
     activity: (a: Activity) => { activity.prepend(a); dash.activity(a); },
     report: (r: ReportRecord) => {
-      if (r.status === 'open' && !r.handlerId) toast(`New report ${r.ref} from ${r.reporterName}: ${r.message.slice(0, 80)}`);
+      if (r.status === 'open' && !r.handlerId) toast(tw('newReport', { ref: r.ref, name: r.reporterName, message: r.message.slice(0, 80) }));
       if (page === 'reports') reports.load();
     },
     counts: (c: { openReports: number | null }) => { if (c.openReports !== null) setBadge(c.openReports); },
@@ -321,7 +368,7 @@ document.addEventListener('keydown', (e) => {
 
 function setBadge(n: number) {
   if (reportBadge) { reportBadge.hidden = !n; reportBadge.textContent = n > 99 ? '99+' : String(n); }
-  document.title = n ? `(${n}) Spell-Box Staff Panel` : 'Spell-Box Staff Panel';
+  document.title = n ? `(${n}) ${tw('title')}` : tw('title');
   dashTiles.reports?.set(String(n), n ? 'warn' : '');
 }
 
@@ -375,41 +422,49 @@ function dashboard() {
   let restartAt: { at: string; reason: string } | null = null;
   let loading = false;
 
-  dashTiles.players = tile('users', 'online');
-  dashTiles.uptime = tile('clock', 'uptime');
-  dashTiles.memory = tile('server', 'memory');
+  for (const k of Object.keys(dashTiles) as (keyof typeof dashTiles)[]) delete dashTiles[k];
+  dashTiles.players = tile('users', t('admin.menu.stat.online'));
+  dashTiles.uptime = tile('clock', t('admin.menu.stat.uptime'));
+  dashTiles.memory = tile('server', tw('dash.memory'));
   dashTiles.cpu = tile('gauge', 'CPU');
-  if (ctx.perms.has('admin.reports')) dashTiles.reports = tile('flag', 'open reports');
-  dashTiles.bans = tile('gavel', 'bans in force');
+  if (ctx.perms.has('admin.reports')) dashTiles.reports = tile('flag', t('admin.menu.stat.reports'));
+  dashTiles.bans = tile('gavel', t('admin.ui.history.active'));
   stats.replaceChildren(...Object.values(dashTiles).map((t) => t!.root));
   chartBox.replaceChildren(el('div', { class: 'web-skel', style: 'height:200px' }));
 
-  const paintRestart = () => restart.replaceChildren(...(restartAt ? [el('div', { class: 'sbx-callout warn' }, icon('power'), el('span', {}, `Restart ${ago(restartAt.at)} · ${restartAt.reason}`))] : []));
+  const paintRestart = () => restart.replaceChildren(...(restartAt ? [el('div', { class: 'sbx-callout warn' }, icon('power'), el('span', {}, `${t('admin.ui.server.restart')} ${ago(restartAt.at)} · ${restartAt.reason}`))] : []));
   const paintStats = (s: Omit<LiveStats, 'last'>) => {
-    dashTiles.players!.set(String(s.players), '', `online · peak ${s.peak}`);
+    dashTiles.players!.set(String(s.players), '', `${t('admin.menu.stat.online')} · ${t('admin.menu.stat.peak')} ${s.peak}`);
     dashTiles.uptime!.set(uptime(s.uptimeSeconds));
-    dashTiles.memory!.set(`${s.memoryMb} MB`, s.memoryMb > 4096 ? 'warn' : '', `memory · heap ${s.heapMb} MB`);
-    dashTiles.cpu!.set(`${s.cpuPercent}%`, s.cpuPercent >= 90 ? 'bad' : s.cpuPercent >= 60 ? 'warn' : '', `CPU · load ${s.load.map((l) => l.toFixed(2)).join(' ')}`);
+    dashTiles.memory!.set(`${s.memoryMb} MB`, s.memoryMb > 4096 ? 'warn' : '', `${tw('dash.memory')} · heap ${s.heapMb} MB`);
+    dashTiles.cpu!.set(`${s.cpuPercent}%`, s.cpuPercent >= 90 ? 'bad' : s.cpuPercent >= 60 ? 'warn' : '', `CPU · ${tw('dash.load')} ${s.load.map((l) => l.toFixed(2)).join(' ')}`);
     dashTiles.bans!.set(String(s.activeBans));
   };
 
   const root = el('section', { class: 'sbx-screen web-dash' },
-    el('div', { class: 'sbx-row-head' }, el('h2', {}, 'Dashboard'), status, btn('', { icon: 'refresh', kind: 'quiet', title: 'Refresh', onClick: () => void load() })),
+    el('div', { class: 'sbx-row-head' }, el('h2', {}, tw('nav.dashboard')), status, btn('', { icon: 'refresh', kind: 'quiet', title: tw('refresh'), onClick: () => void load() })),
     restart, stats,
-    el('div', { class: 'web-card' }, el('h3', {}, 'Players, last 24 hours'), chartBox),
+    el('div', { class: 'web-card' }, el('h3', {}, tw('dash.chart')), chartBox),
     el('div', { class: 'web-cols' },
-      el('div', { class: 'web-card' }, el('h3', {}, 'Online now', onlineCount), online),
-      el('div', { class: 'web-card' }, el('h3', {}, 'Staff activity'), feed)));
+      el('div', { class: 'web-card' }, el('h3', {}, t('admin.ui.players.online'), onlineCount), online),
+      el('div', { class: 'web-card' }, el('h3', {}, t('admin.ui.log.title')), feed)));
 
-  function paintOnline(rows: PlayerRow[]) {
-    onlineCount.textContent = String(rows.length);
+  function paintOnline(rows: PlayerRow[], total: number) {
+    onlineCount.textContent = String(total);
     online.replaceChildren(...(rows.length ? rows.slice(0, 12).map((p) => {
       const b = el('button', { type: 'button', class: 'sbx-player', 'data-house': p.character?.house ?? 'Unaffiliated' },
         el('span', { class: 'sbx-session' }, String(p.session)), el('span', { class: 'sbx-who' }, el('b', {}, p.character?.name ?? p.nickname), el('small', {}, [p.nickname, p.ping >= 0 ? `${p.ping}ms` : ''].filter(Boolean).join(' · '))));
       b.addEventListener('click', () => openCard({ source: p.source }));
       return b;
-    }) : [el('div', { class: 'sbx-empty' }, 'Nobody is online.')]), ...(rows.length > 12 ? [btn(`All ${rows.length} players`, { kind: 'quiet', onClick: () => go('players') })] : []));
+    }) : [el('div', { class: 'sbx-empty' }, t('admin.ui.players.none'))]), ...(total > rows.length ? [btn(tw('dash.all', { count: total }), { kind: 'quiet', onClick: () => go('players') })] : []));
   }
+  /** The first dozen players, asked for at most every few seconds however often the list changes. */
+  let onlineAt = 0;
+  let onlineTimer: ReturnType<typeof setTimeout> | null = null;
+  const loadOnline = () => {
+    onlineAt = Date.now();
+    void backend.players({ limit: 12 }).then((p) => paintOnline(p.rows, p.online)).catch(() => {});
+  };
 
   async function load() {
     if (loading) return;
@@ -418,7 +473,7 @@ function dashboard() {
     try {
       const d = await get<Dash>('dashboard?points=360').catch((e) => { if (e instanceof SignedOut) throw e; return null; });
       if (!d) {
-        status.replaceChildren(el('span', { class: 'sbx-err' }, "Couldn't load the dashboard. "), btn('Try again', { kind: 'quiet', onClick: () => void load() }));
+        status.replaceChildren(el('span', { class: 'sbx-err' }, `${t('admin.ui.loadFailed')} `), btn(tw('retry'), { kind: 'quiet', onClick: () => void load() }));
         return;
       }
       status.replaceChildren();
@@ -428,9 +483,9 @@ function dashboard() {
       paintRestart();
       points = d.chart;
       chartBox.replaceChildren(chart(points));
-      feed.replaceChildren(...(d.activity.length ? d.activity.map(activityLine) : [el('div', { class: 'sbx-empty' }, 'Quiet so far.')]));
-      if (ctx.perms.has('admin.players')) paintOnline(await backend.players().catch(() => []));
-      else { onlineCount.textContent = String(d.players); online.replaceChildren(el('div', { class: 'sbx-empty' }, `${d.players} online.`)); }
+      feed.replaceChildren(...(d.activity.length ? d.activity.map(activityLine) : [el('div', { class: 'sbx-empty' }, t('admin.ui.log.quiet'))]));
+      if (ctx.perms.has('admin.players')) loadOnline();
+      else { onlineCount.textContent = String(d.players); online.replaceChildren(); }
     } finally {
       loading = false;
       root.classList.remove('busy');
@@ -439,7 +494,12 @@ function dashboard() {
 
   return {
     root, load,
-    online(rows: PlayerRow[]) { if (ctx.perms.has('admin.players')) paintOnline(rows); },
+    online(n: number) {
+      onlineCount.textContent = String(n);
+      if (!ctx.perms.has('admin.players') || onlineTimer) return;
+      const wait = Math.max(0, 5_000 - (Date.now() - onlineAt));
+      onlineTimer = setTimeout(() => { onlineTimer = null; if (page === 'dashboard') loadOnline(); }, wait);
+    },
     activity(a: Activity) {
       if (page !== 'dashboard') return;
       feed.querySelector('.sbx-empty')?.remove();
@@ -461,7 +521,7 @@ function dashboard() {
 
 /** An area chart of players online, drawn as SVG, with a readout under the pointer. */
 function chart(points: { t: string; n: number }[]): Element {
-  if (points.length < 2) return el('div', { class: 'sbx-empty' }, 'The chart fills in as the server runs (a point a minute).');
+  if (points.length < 2) return el('div', { class: 'sbx-empty' }, tw('dash.chartEmpty'));
   const W = 1000, H = 200, P = 28, B = 22;
   const max = Math.max(4, ...points.map((p) => p.n));
   const times = points.map((p) => Date.parse(p.t));
@@ -476,11 +536,11 @@ function chart(points: { t: string; n: number }[]): Element {
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   svg.setAttribute('preserveAspectRatio', 'none');
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', `Players online over time, ${points.at(-1)!.n} now, highest ${max}`);
+  svg.setAttribute('aria-label', `${tw('dash.chart')}: ${points.at(-1)!.n}, ${t('admin.menu.stat.peak')} ${max}`);
   svg.innerHTML = `<defs><linearGradient id="web-chart-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#d4af37" stop-opacity=".35"/><stop offset="1" stop-color="#d4af37" stop-opacity="0"/></linearGradient></defs>${grid}<path d="${area}" fill="url(#web-chart-fill)"/><path d="${line}" class="ln"/>`;
 
   // Labels are HTML on top, so they don't stretch with the SVG.
-  const hhmm = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const hhmm = (at: number) => new Date(at).toLocaleTimeString(language(), { hour: '2-digit', minute: '2-digit' });
   const yLabels = [0, 0.5, 1].map((f) => { const n = Math.round(max * f); return el('span', { class: 'web-chart-y', style: `top:${(y(n) / H) * 100}%` }, String(n)); });
   const xLabels = [0, 0.25, 0.5, 0.75, 1].map((f) => el('span', { class: 'web-chart-x', style: `left:${((P + f * (W - P * 2)) / W) * 100}%` }, hhmm(t0 + f * (t1 - t0))));
   const guide = el('div', { class: 'web-chart-guide', hidden: '' });
@@ -488,7 +548,7 @@ function chart(points: { t: string; n: number }[]): Element {
   const tip = el('div', { class: 'web-chart-tip', hidden: '' });
   const last = points.at(-1)!;
   const plot = el('div', { class: 'web-chart-plot' }, svg, ...yLabels, guide, dot, tip);
-  const wrap = el('div', { class: 'web-chart-wrap' }, plot, el('div', { class: 'web-chart-axis' }, ...xLabels), el('div', { class: 'web-chart-now' }, `${last.n} now`));
+  const wrap = el('div', { class: 'web-chart-wrap' }, plot, el('div', { class: 'web-chart-axis' }, ...xLabels), el('div', { class: 'web-chart-now' }, `${last.n} ${t('admin.menu.stat.online')}`));
 
   const hide = () => { guide.hidden = dot.hidden = tip.hidden = true; };
   plot.addEventListener('pointerleave', hide);
@@ -503,7 +563,7 @@ function chart(points: { t: string; n: number }[]): Element {
     const px = (xs[i]! / W) * 100, py = (y(points[i]!.n) / H) * 100;
     guide.style.left = dot.style.left = `${px}%`;
     dot.style.top = `${py}%`;
-    tip.textContent = `${points[i]!.n} online · ${hhmm(times[i]!)}`;
+    tip.textContent = `${points[i]!.n} ${t('admin.menu.stat.online')} · ${hhmm(times[i]!)}`;
     tip.style.left = `${Math.min(88, Math.max(12, px))}%`;
     guide.hidden = dot.hidden = tip.hidden = false;
   });
@@ -518,8 +578,8 @@ const MAX_LINES = 2000;
 
 function consoleScreen() {
   const out = el('div', { class: 'web-console', role: 'log', 'aria-live': 'off', 'data-only': 'all' });
-  const input = el('input', { type: 'text', placeholder: 'A Spell-Box console command, e.g. sbadmin players  (Tab completes, ↑ ↓ for history)', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Console command' }) as HTMLInputElement;
-  const find = el('input', { type: 'search', placeholder: 'Filter lines…', class: 'web-con-find', 'aria-label': 'Filter log lines' }) as HTMLInputElement;
+  const input = el('input', { type: 'text', placeholder: tw('con.placeholder'), spellcheck: 'false', autocomplete: 'off', 'aria-label': tw('nav.console') }) as HTMLInputElement;
+  const find = el('input', { type: 'search', placeholder: tw('con.filter'), class: 'web-con-find', 'aria-label': tw('con.filter') }) as HTMLInputElement;
   const cmds = el('div', { class: 'sbx-chips' });
   const newer = el('button', { type: 'button', class: 'web-con-newer', hidden: '' });
   const shownCount = el('span', { class: 'sbx-dim web-con-count' });
@@ -558,7 +618,7 @@ function consoleScreen() {
     const extra = out.childElementCount - MAX_LINES;
     for (let i = 0; i < extra; i++) out.firstElementChild!.remove();
     if (stick) out.scrollTop = out.scrollHeight;
-    else { unseen += batch.length; newer.hidden = false; newer.textContent = `↓ ${unseen} new line${unseen === 1 ? '' : 's'}`; }
+    else { unseen += batch.length; newer.hidden = false; newer.textContent = `↓ ${tw('con.newLines', { count: unseen })}`; }
     count();
   };
   const add = (lines: LogLine[]) => {
@@ -567,7 +627,7 @@ function consoleScreen() {
     // rAF doesn't run in a hidden tab; the queue is capped, and drains when the tab comes back.
     if (!frame) frame = requestAnimationFrame(flush);
   };
-  const count = () => { shownCount.textContent = `${out.childElementCount} lines`; };
+  const count = () => { shownCount.textContent = tw('con.lines', { count: out.childElementCount }); };
 
   const filterRows = () => {
     needle = find.value.trim().toLowerCase();
@@ -576,7 +636,7 @@ function consoleScreen() {
   let findTimer: ReturnType<typeof setTimeout> | undefined;
   find.addEventListener('input', () => { clearTimeout(findTimer); findTimer = setTimeout(filterRows, 120); });
 
-  const levels = el('div', { class: 'web-seg', role: 'group', 'aria-label': 'Show' }, ...([['all', 'All'], ['warn', 'Warnings'], ['error', 'Errors']] as const).map(([v, label]) => {
+  const levels = el('div', { class: 'web-seg', role: 'group', 'aria-label': t('admin.ui.all') }, ...([['all', t('admin.ui.all')], ['warn', tw('con.warnings')], ['error', tw('con.errors')]] as const).map(([v, label]) => {
     const b = el('button', { type: 'button', class: v === 'all' ? 'on' : '', 'aria-pressed': String(v === 'all') }, label);
     b.addEventListener('click', () => {
       out.dataset.only = v;
@@ -597,7 +657,7 @@ function consoleScreen() {
     add([{ at: new Date().toISOString(), level: 'cmd', text: `> ${text}` }]);
     jump();
     const r = await post<{ ok: boolean; error?: string }>('console', { line: text });
-    if (!r.ok) add([{ at: new Date().toISOString(), level: 'error', text: r.error ?? 'That failed.' }]);
+    if (!r.ok) add([{ at: new Date().toISOString(), level: 'error', text: r.error ?? t('admin.ui.failed') }]);
   };
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') void run();
@@ -613,29 +673,30 @@ function consoleScreen() {
       let common = hits[0]!;
       for (const h of hits) while (!h.toLowerCase().startsWith(common.toLowerCase())) common = common.slice(0, -1);
       input.value = common;
-      toast(`Matches: ${hits.join(', ')}`);
+      toast(hits.join(', '));
     }
   });
 
-  const clear = btn('', { icon: 'close', kind: 'quiet', title: 'Clear the view (the server log is untouched)', onClick: () => { queue = []; out.replaceChildren(); count(); jump(); } });
+  const clear = btn('', { icon: 'close', kind: 'quiet', title: tw('con.clear'), onClick: () => { queue = []; out.replaceChildren(); count(); jump(); } });
   const root = el('section', { class: 'sbx-screen web-con' },
-    el('div', { class: 'sbx-row-head' }, el('h2', {}, 'Live console'), el('small', { class: 'sbx-dim' }, 'Spell-Box log lines as they happen')),
+    el('div', { class: 'sbx-row-head' }, el('h2', {}, tw('nav.console')), el('small', { class: 'sbx-dim' }, tw('con.sub'))),
+    el('p', { class: 'sbx-hint' }, tw('con.warning')),
     el('div', { class: 'web-con-bar' }, levels, find, shownCount, clear),
     el('div', { class: 'web-con-out' }, out, newer),
-    el('div', { class: 'sbx-inline web-con-in' }, el('span', { class: 'prompt' }, '›'), input, btn('Run', { kind: 'gold', onClick: () => void run() })), cmds);
+    el('div', { class: 'sbx-inline web-con-in' }, el('span', { class: 'prompt' }, '›'), input, btn(tw('con.run'), { kind: 'gold', onClick: () => void run() })), cmds);
   return {
     root,
     lines(lines: LogLine[]) { if (loaded) add(lines); },
     async load() {
       const r = await get<{ lines: LogLine[]; commands: string[] }>('console').catch((e) => { if (e instanceof SignedOut) throw e; return null; });
-      if (!r) { out.replaceChildren(el('div', { class: 'sbx-empty' }, "Couldn't load the console.")); return; }
+      if (!r) { out.replaceChildren(el('div', { class: 'sbx-empty' }, t('admin.ui.loadFailed'))); return; }
       queue = [];
       out.replaceChildren();
       stick = true;
       loaded = true;
       add(r.lines);
       commands = r.commands;
-      cmds.replaceChildren(el('span', { class: 'sbx-dim' }, 'Commands: '), ...r.commands.map((c) => { const b = el('button', { type: 'button', class: 'sbx-chip' }, c); b.addEventListener('click', () => { input.value = `${c} `; input.focus(); }); return b; }));
+      cmds.replaceChildren(...r.commands.map((c) => { const b = el('button', { type: 'button', class: 'sbx-chip' }, c); b.addEventListener('click', () => { input.value = `${c} `; input.focus(); }); return b; }));
       input.focus();
     },
   };
@@ -648,39 +709,39 @@ function consoleScreen() {
 function staffScreen() {
   const list = el('div', { class: 'sbx-list' });
   const roles = el('div', { class: 'web-roles' });
-  const filter = el('input', { type: 'search', placeholder: 'Filter by name, SB id or role…', class: 'sbx-search' }) as HTMLInputElement;
+  const filter = el('input', { type: 'search', placeholder: tw('staff.filter'), class: 'sbx-search' }) as HTMLInputElement;
   const count = el('span', { class: 'sbx-count' });
   const root = el('section', { class: 'sbx-screen' },
-    el('div', { class: 'sbx-row-head' }, el('h2', {}, 'Staff roles'), count, btn('Give a role', { kind: 'gold', icon: 'crown', onClick: () => void give() })),
-    el('p', { class: 'sbx-hint' }, "Roles and what they allow live in sb-core's config/core.json (permissions.roles). Owners listed there aren't shown here."),
-    filter, list, el('h3', {}, 'Roles on this server'), roles);
+    el('div', { class: 'sbx-row-head' }, el('h2', {}, tw('nav.staff')), count, btn(tw('staff.give'), { kind: 'gold', icon: 'crown', onClick: () => void give() })),
+    el('p', { class: 'sbx-hint' }, tw('staff.hint')),
+    filter, list, el('h3', {}, tw('staff.roles')), roles);
   let roleNames: string[] = [];
   let holders: { accountId: string; role: string; grantedBy: string; at: string; username: string | null }[] = [];
 
   async function give() {
-    const v = await ask('Give a role', [
-      { name: 'account', label: 'Who', required: true, placeholder: 'SB-id, username, or session number' },
-      { name: 'role', label: 'Role', type: 'select', options: roleNames.map((r) => ({ value: r, label: r })) },
-    ], { confirm: 'Give role' });
+    const v = await ask(tw('staff.give'), [
+      { name: 'account', label: tw('staff.who'), required: true, placeholder: tw('staff.whoHint') },
+      { name: 'role', label: t('admin.ui.c.role'), type: 'select', options: roleNames.map((r) => ({ value: r, label: r })) },
+    ], { confirm: tw('staff.give') });
     if (v && told(await backend.act('role', { account: v.account, role: v.role }))) void load();
   }
 
   function paint() {
     const q = filter.value.trim().toLowerCase();
     const shown = holders.filter((h) => !q || [h.username, h.accountId, h.role].some((v) => v?.toLowerCase().includes(q)));
-    count.textContent = `${holders.length} staff`;
+    count.textContent = String(holders.length);
     list.replaceChildren(...(shown.length ? shown.map((h) => el('div', { class: 'sbx-line web-holder' },
-      el('b', {}, h.username ?? h.accountId), el('code', {}, h.accountId), el('i', { class: 'tag staff sb-ribbon' }, h.role), el('span', { class: 'sbx-dim' }, `by ${h.grantedBy} · ${ago(h.at)}`),
-      btn('Remove', { kind: 'quiet', icon: 'close', onClick: async () => {
-        if (await confirmIt(`Take ${h.role} from ${h.username ?? h.accountId}?`, 'They lose everything the role allowed, straight away.', 'Take it', true)
+      el('b', {}, h.username ?? h.accountId), el('code', {}, h.accountId), el('i', { class: 'tag staff sb-ribbon' }, h.role), el('span', { class: 'sbx-dim' }, `${t('admin.ui.by', { name: h.grantedBy })} · ${ago(h.at)}`),
+      btn(t('admin.ui.remove'), { kind: 'quiet', icon: 'close', onClick: async () => {
+        if (await confirmIt(tw('staff.takeTitle', { role: h.role, name: h.username ?? h.accountId }), tw('staff.takeText'), t('admin.ui.remove'), true)
           && told(await backend.act('role', { account: h.accountId, role: h.role, remove: true }))) void load();
-      } }))) : [el('div', { class: 'sbx-empty' }, holders.length ? 'Nobody matches that.' : 'Nobody holds a role yet.')]));
+      } }))) : [el('div', { class: 'sbx-empty' }, holders.length ? t('admin.ui.players.noMatch') : tw('staff.none'))]));
   }
   filter.addEventListener('input', paint);
 
   async function load() {
     const r = await get<{ roles: Record<string, string[]>; holders: typeof holders; permissions: Record<string, string> }>('staff').catch((e) => { if (e instanceof SignedOut) throw e; return null; });
-    if (!r) { list.replaceChildren(el('div', { class: 'sbx-empty' }, "Couldn't load the staff list.")); return; }
+    if (!r) { list.replaceChildren(el('div', { class: 'sbx-empty' }, t('admin.ui.loadFailed'))); return; }
     roleNames = Object.keys(r.roles);
     holders = r.holders;
     paint();
@@ -693,4 +754,4 @@ function staffScreen() {
 // A /panel link pasted into a tab that's already open: sign in with it (or again, as whoever it belongs to).
 window.addEventListener('hashchange', () => { if (/code=/i.test(location.hash)) showLogin(); });
 
-void start().catch((e) => { if (e instanceof SignedOut) showLogin(); else showLogin(String(e?.message ?? e)); });
+void hello.then(() => start()).catch((e) => { if (e instanceof SignedOut) showLogin(); else showLogin(String(e?.message ?? e)); });

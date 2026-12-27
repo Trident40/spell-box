@@ -50,7 +50,7 @@ The outline is gold on a good spot, red when there's nothing to stick to, and vi
 ## Changing boards that are already up
 
 - **Edit** (or look at a board and type `/billboard`): change what it shows, its name and size. **Adjust where it hangs** turns it 15° either way, turns it round, or raises and lowers it 10 cm, right there, without picking it up.
-- **Move** picks it up with the placing tool. **Copy** places another board just like it.
+- **Move** picks it up with the placing tool. **Copy** places another board just like it. A move only sends where the board goes, so a board keeps what it shows even if that kind of content has been switched off in the config since.
 - **Undo** (the button at the top, or Ctrl+Z in the panel) steps back through your own last changes: putting up, editing, moving, taking down. A board you took down comes back with the same id. The list is per staff member, holds `undoSteps` changes, and is forgotten on a restart.
 - Picture links are checked as you paste them: the panel loads the picture, says whether it works and how big it is, picks the matching picture shape, and warns about links that won't last (Discord) or aren't the picture itself (Google search results, Pinterest pages, Drive pages).
 - The Boards list has a search box (press `/`): name, what it shows, model, id or map.
@@ -67,7 +67,11 @@ The `admin` role already has `admin.*`, so admins have it.
 
 ## How boards reach players
 
-Each player's game gets the list once when they join, then only the boards that change. It paints boards in by distance: nearest first, a few at a time so walking into a busy street doesn't hitch, server images out to `drawDistance`, live boards out to `webRange`, and never more than `clientBudget` boards or `maxLivePages` live ones at once. A board already painted keeps a little extra range before it's dropped, so it doesn't flicker at the edge. Moving or resizing a board slides the mesh where it is (players keep the picture they already have); only a turn or a new map respawns it.
+Each player's game gets the list once when they join, then only the boards that change. It paints boards in by distance: nearest first, a few at a time so walking into a busy street doesn't hitch, server images out to `drawDistance`, live boards out to `webRange`, and never more than `clientBudget` boards or `maxLivePages` live ones at once. A board already painted keeps a little extra range before it's dropped, so it doesn't flicker at the edge. Moving or resizing a board slides the mesh where it is (players keep the picture they already have); only a turn or a new map respawns it. While you stand still and nothing changed, the client skips its distance pass altogether, so a server with hundreds of boards costs nothing between steps.
+
+## Languages
+
+The panel, the placing tool, every message and the words printed on the designs ("Wanted", "By order of the Ministry of Magic", the Daily Prophet masthead, the House Cup heading) come in all 12 Spell-Box languages and follow each player's own language, so two players can read the same wanted poster in German and in Thai. What staff type into a design (headline, name, text) is shown as typed. House names on the House Cup board stay as they are. Lines live in `locales/*.json` under `billboards.*`; refusals from the server carry a `key` and `vars` next to the English `reason`.
 
 ## Config
 

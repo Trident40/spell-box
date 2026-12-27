@@ -51,6 +51,18 @@ export interface AdminConfig {
     publicUrl: string;
     /** Hours a browser stays signed in. */
     sessionHours: number;
+    /** A session nobody has used for this many minutes (no open tab, no request) is signed out. 0 turns that off. */
+    idleMinutes: number;
+    /** Browsers one account can be signed in on at once. One more signs the oldest out. */
+    maxSessions: number;
+  };
+  audit: {
+    /** Days the audit log (the Log tab) is kept. 0 keeps it forever. */
+    keepDays: number;
+  };
+  players: {
+    /** Players per page in the staff menu and the web panel. */
+    pageSize: number;
   };
 }
 
@@ -62,7 +74,9 @@ export const DEFAULTS: AdminConfig = {
   announce: { seconds: 12 },
   restarts: { times: [], warnAt: [30, 15, 5, 1], exit: true },
   world: { weather: [] },
-  web: { enabled: true, port: 40125, host: '0.0.0.0', publicUrl: '', sessionHours: 12 },
+  web: { enabled: true, port: 40125, host: '0.0.0.0', publicUrl: '', sessionHours: 12, idleMinutes: 120, maxSessions: 5 },
+  audit: { keepDays: 180 },
+  players: { pageSize: 50 },
 };
 
 interface Issue { path: PropertyKey[]; message: string }
@@ -79,6 +93,8 @@ export const adminSchema: ConfigSchema<AdminConfig> = {
       restarts: { ...DEFAULTS.restarts, ...(r.restarts ?? {}) },
       world: { ...DEFAULTS.world, ...(r.world ?? {}) },
       web: { ...DEFAULTS.web, ...(r.web ?? {}) },
+      audit: { ...DEFAULTS.audit, ...(r.audit ?? {}) },
+      players: { ...DEFAULTS.players, ...(r.players ?? {}) },
     };
     const issues: Issue[] = [];
     const num = (path: string[], v: unknown, min: number, max: number) => {
@@ -108,6 +124,10 @@ export const adminSchema: ConfigSchema<AdminConfig> = {
     text(['web', 'host'], c.web.host, 64);
     text(['web', 'publicUrl'], c.web.publicUrl, 200);
     num(['web', 'sessionHours'], c.web.sessionHours, 1, 168);
+    num(['web', 'idleMinutes'], c.web.idleMinutes, 0, 10080);
+    num(['web', 'maxSessions'], c.web.maxSessions, 1, 50);
+    num(['audit', 'keepDays'], c.audit.keepDays, 0, 3650);
+    num(['players', 'pageSize'], c.players.pageSize, 10, 200);
     if (issues.length) return { success: false, error: { issues } };
     c.restarts.warnAt = [...new Set(c.restarts.warnAt)].sort((a, b) => b - a);
     c.web.publicUrl = c.web.publicUrl.replace(/\/+$/, '');

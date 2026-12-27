@@ -23,18 +23,18 @@
   <!-- The staff panel. -->
   <div id="panel" hidden>
     <div class="sheet frame">
-      <button class="close" type="button" title="Close (Esc)" aria-label="Close">&#x2715;</button>
+      <button class="close" type="button" title="Close (Esc)" aria-label="Close" data-i18n-title="billboards.ui.close" data-i18n-aria-label="billboards.ui.close">&#x2715;</button>
       <header class="head">
-        <div class="eyebrow">Spell-Box &middot; Staff</div>
-        <h1>Billboards</h1>
+        <div class="eyebrow" data-i18n="billboards.ui.eyebrow">Spell-Box · Staff</div>
+        <h1 data-i18n="billboards.ui.title">Billboards</h1>
         <div class="count"></div>
-        <div class="meter" title="Boards up, against maxBoards"><i></i></div>
+        <div class="meter" title="Boards up, against maxBoards" data-i18n-title="billboards.ui.meter"><i></i></div>
       </header>
-      <button class="undo" type="button" hidden><span class="u-label">Undo</span><span class="what"></span><kbd>Ctrl Z</kbd></button>
+      <button class="undo" type="button" hidden><span class="u-label" data-i18n="billboards.ui.undo">Undo</span><span class="what"></span><kbd>Ctrl Z</kbd></button>
       <nav class="tabs" role="tablist">
-        <button class="tab" data-tab="boards">Boards</button>
+        <button class="tab" data-tab="boards" data-i18n="billboards.ui.tab.boards">Boards</button>
         <button class="tab" data-tab="new">New board</button>
-        <button class="tab" data-tab="models">Models</button>
+        <button class="tab" data-tab="models" data-i18n="billboards.ui.tab.models">Models</button>
       </nav>
       <section class="tab-body"></section>
       <div class="toast-line" hidden></div>

@@ -32,6 +32,8 @@ export interface ActionRecord {
   revokedBy: string | null;
   revokeReason: string | null;
   ackedAt: string | null;
+  /** Bans: the staff's note about an appeal. */
+  appealNote?: string | null;
 }
 
 export interface ReportRecord {
@@ -50,7 +52,11 @@ export interface ReportRecord {
   closedAt: string | null;
 }
 
-export interface Activity { at: string; by: string; via: 'game' | 'web' | 'console'; action: string; target: string | null; detail: string }
+/** `code` names the action (admin.log.<code> in the locales); `action` is the same in English. */
+export interface Activity { id?: number; at: string; by: string; via: 'game' | 'web' | 'console'; code?: string | null; action: string; target: string | null; detail: string }
+
+/** A page of the player list, searched on the server. */
+export interface PlayerPage { rows: PlayerRow[]; total: number; online: number; rev: number }
 
 export interface AccountProfile {
   spellboxId: string;
@@ -116,12 +122,12 @@ export type ActResult = { ok: true; message: string; data?: unknown } | { ok: fa
 /** How a screen talks to the server: callbacks in game, fetch in the browser. */
 export interface Backend {
   readonly inGame: boolean;
-  players(): Promise<PlayerRow[]>;
+  players(q: { search?: string; offset?: number; limit?: number }): Promise<PlayerPage>;
   details(q: { source?: number; accountId?: string }): Promise<Details | { ok: false; error: string }>;
   act(action: string, input: Record<string, unknown>): Promise<ActResult>;
   history(q: { kind?: string; search?: string; active?: boolean; offset?: number }): Promise<{ rows: ActionRecord[]; total: number }>;
   reports(all: boolean): Promise<ReportRecord[]>;
-  activity(): Promise<Activity[]>;
+  activity(q: { search?: string; via?: string; offset?: number }): Promise<{ rows: Activity[]; total: number }>;
   search(q: string): Promise<SearchRow[]>;
 }
 
@@ -133,4 +139,6 @@ export interface Context extends Lists {
   weather: string[];
   /** Your own source in game, to hide actions on yourself. */
   self?: number;
+  /** Players per page. */
+  pageSize: number;
 }

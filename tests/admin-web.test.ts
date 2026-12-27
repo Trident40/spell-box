@@ -182,7 +182,9 @@ describe('sb-admin web panel: live stream', () => {
       const stats = await s.until('stats');
       assert.equal(stats.players, 2);
       assert.equal(typeof stats.activeBans, 'number');
-      assert.equal(players.length, 2);
+      assert.equal(players.online, 2, 'the stream only says the list changed; pages are fetched');
+      assert.equal(typeof players.rev, 'number');
+      assert.equal(players.rows, undefined);
       const counts = await web.req('/api/counts');
       assert.equal(typeof counts.body.openReports, 'number');
       s.close();

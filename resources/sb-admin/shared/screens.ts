@@ -3,8 +3,11 @@
  * reports, the server controls, the activity feed, plus the little dialogs they open. They only
  * ever talk to a Backend, so the same code works over game callbacks and over HTTP.
  */
-import { el, glyph, type Kid } from '@spellbox/ui-kit';
+import { el, glyph, language, t, type Kid } from '@spellbox/ui-kit';
 import type { ActionRecord, Activity, CharacterDetails, Context, Details, Lists, PlayerRow, ReportRecord, SearchRow } from './types.js';
+
+/** The staff screens' own text: admin.ui.<key>, in the language of whoever is looking. */
+const T = (key: string, vars?: Record<string, string | number>) => t(`admin.ui.${key}`, vars);
 
 /* =====================================================================================
  * Little helpers
@@ -18,32 +21,41 @@ export function icon(name: string, cls = 'ic'): SVGElement {
   return glyph(ALIAS[name] ?? name, cls);
 }
 
+const relative = new Map<string, Intl.RelativeTimeFormat | null>();
+/** "5 min. ago", "in 2 days": the browser's own words for the language on screen. */
+const rel = (n: number, unit: Intl.RelativeTimeFormatUnit): string => {
+  const lang = language();
+  let f = relative.get(lang);
+  if (f === undefined) {
+    try { f = new Intl.RelativeTimeFormat(lang, { numeric: 'always', style: 'short' }); } catch { f = null; }
+    relative.set(lang, f);
+  }
+  return f ? f.format(n, unit) : `${n < 0 ? '-' : '+'}${Math.abs(n)} ${unit}`;
+};
+
 export const ago = (iso: string | null | undefined): string => {
-  if (!iso) return 'never';
+  if (!iso) return T('never');
   const s = Math.round((Date.now() - Date.parse(iso)) / 1000);
   if (!Number.isFinite(s)) return '';
-  if (s < 0) {
-    const f = -s;
-    if (f < 3600) return `in ${Math.max(1, Math.round(f / 60))}m`;
-    if (f < 86400 * 2) return `in ${Math.round(f / 3600)}h`;
-    return `in ${Math.round(f / 86400)}d`;
-  }
-  if (s < 45) return 'just now';
-  if (s < 3600) return `${Math.round(s / 60)}m ago`;
-  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
-  if (s < 86400 * 30) return `${Math.round(s / 86400)}d ago`;
-  return new Date(iso).toLocaleDateString();
+  const a = Math.abs(s), sign = s < 0 ? 1 : -1;
+  if (a < 45) return T('justNow');
+  if (a < 3600) return rel(sign * Math.max(1, Math.round(a / 60)), 'minute');
+  if (a < 86400 * 2) return rel(sign * Math.round(a / 3600), 'hour');
+  if (a < 86400 * 30 || s < 0) return rel(sign * Math.round(a / 86400), 'day');
+  return new Date(iso).toLocaleDateString(language());
 };
-export const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
+export const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(language(), { dateStyle: 'medium', timeStyle: 'short' }) : '');
 export const since = (iso: string) => {
   const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
 };
 
-const KIND: Record<ActionRecord['kind'], { label: string; icon: string }> = {
-  ban: { label: 'Ban', icon: 'gavel' }, warn: { label: 'Warn', icon: 'alert' }, kick: { label: 'Kick', icon: 'boot' }, note: { label: 'Note', icon: 'note' },
-  edit: { label: 'Edit', icon: 'scroll' },
+const KIND: Record<ActionRecord['kind'], { icon: string }> = {
+  ban: { icon: 'gavel' }, warn: { icon: 'alert' }, kick: { icon: 'boot' }, note: { icon: 'note' }, edit: { icon: 'scroll' },
 };
+const kindName = (k: ActionRecord['kind']) => T(`kind.${k}`);
+/** A house's name as this language's books have it (sb-core ships those). */
+const houseName = (h: string) => { const key = `core.house.${h}`; const s = t(key); return s === key ? h : s; };
 
 /** The server's picker lists, with safe defaults for anything an older server didn't send. */
 export function listsFrom(x: Partial<Lists>): Lists {
@@ -75,7 +87,7 @@ export function toast(text: string, ok = true) {
 }
 
 /** Shows a result as a toast and says whether it worked. */
-export const told = (r: { ok: boolean; message?: string; error?: string }) => { toast(r.ok ? r.message ?? 'Done.' : r.error ?? 'That failed.', r.ok); return r.ok; };
+export const told = (r: { ok: boolean; message?: string; error?: string }) => { toast(r.ok ? r.message ?? T('done') : r.error ?? T('failed'), r.ok); return r.ok; };
 
 export interface Field {
   name: string;
@@ -119,7 +131,7 @@ export function ask(title: string, fields: Field[], opts: { confirm?: string; da
         inputs.push({ f, get: () => s.value });
       } else if (f.type === 'chips') {
         let picked = f.value ?? f.options?.[0]?.value ?? '';
-        const free = f.free ? el('input', { type: 'text', placeholder: f.placeholder ?? 'or type…', maxlength: '24' }) as HTMLInputElement : null;
+        const free = f.free ? el('input', { type: 'text', placeholder: f.placeholder ?? T('orType'), maxlength: '24' }) as HTMLInputElement : null;
         const chips = el('div', { class: 'sbx-chips' }, ...(f.options ?? []).map((o) => {
           const c = el('button', { type: 'button', class: `sbx-chip sb-ribbon${o.value === picked ? ' on' : ''}` }, o.label);
           c.addEventListener('click', () => { picked = o.value; if (free) free.value = ''; chips.querySelectorAll('.sbx-chip').forEach((x) => x.classList.toggle('on', x === c)); });
@@ -138,8 +150,8 @@ export function ask(title: string, fields: Field[], opts: { confirm?: string; da
       body.append(el('label', { class: 'sbx-field' }, el('span', { class: 'sbx-label' }, f.label), control, f.hint ? el('small', {}, f.hint) : null));
     }
     const err = el('div', { class: 'sbx-err' });
-    const go = btn(opts.confirm ?? 'Confirm', { kind: opts.danger ? 'danger' : 'gold' });
-    const cancel = btn('Cancel', { kind: 'quiet' });
+    const go = btn(opts.confirm ?? T('confirm'), { kind: opts.danger ? 'danger' : 'gold' });
+    const cancel = btn(T('cancel'), { kind: 'quiet' });
     const card = el('form', { class: `sbx-dialog${opts.danger ? ' danger' : ''}` },
       el('h3', {}, title), opts.text ? el('p', { class: 'sbx-dialog-text' }, opts.text) : null, body, err, el('div', { class: 'sbx-dialog-actions' }, cancel, go));
     const veil = el('div', { class: 'sbx-veil' }, card);
@@ -158,7 +170,7 @@ export function ask(title: string, fields: Field[], opts: { confirm?: string; da
       e.preventDefault();
       for (const { f, get } of inputs) {
         const v = get().trim();
-        if (f.required && !v) { err.textContent = `${f.label} is needed.`; return; }
+        if (f.required && !v) { err.textContent = T('needed', { field: f.label }); return; }
         values[f.name] = v;
       }
       done(values);
@@ -169,7 +181,7 @@ export function ask(title: string, fields: Field[], opts: { confirm?: string; da
   });
 }
 
-export const confirmIt = async (title: string, text: string, confirm = 'Yes', danger = false) => (await ask(title, [], { text, confirm, danger })) !== null;
+export const confirmIt = async (title: string, text: string, confirm = T('yes'), danger = false) => (await ask(title, [], { text, confirm, danger })) !== null;
 
 /* =====================================================================================
  * Players
@@ -183,57 +195,93 @@ const STAMP: Record<string, string> = { open: 'amber', claimed: 'blue', closed: 
 
 export function playerRow(p: PlayerRow, onOpen: (q: { source: number }) => void): HTMLElement {
   const name = p.character?.name ?? p.nickname;
-  const sub = [p.character ? p.nickname : null, p.spellboxId, p.character?.job || (p.signedIn ? (p.character ? null : 'choosing a character') : 'on the login screen')].filter(Boolean).join(' · ');
+  const sub = [p.character ? p.nickname : null, p.spellboxId, p.character?.job || (p.signedIn ? (p.character ? null : T('choosing')) : T('atLogin'))].filter(Boolean).join(' · ');
   const r = el('button', { type: 'button', class: 'sbx-player', 'data-house': p.character?.house ?? 'Unaffiliated' },
     el('span', { class: 'sbx-session' }, String(p.session)),
     el('span', { class: 'sbx-who' }, el('b', {}, name), el('small', {}, sub)),
     el('span', { class: 'sbx-tags' },
-      p.staff ? el('i', { class: 'tag staff sb-ribbon', title: 'Staff' }, 'Staff') : null,
-      p.frozen ? el('i', { class: 'tag frozen sb-ribbon blue', title: 'Frozen' }, 'Frozen') : null,
-      el('i', { class: `ping ${pingClass(p.ping)}`, title: 'Ping' }, p.ping >= 0 ? `${p.ping}ms` : '–')));
+      p.staff ? el('i', { class: 'tag staff sb-ribbon' }, T('staff')) : null,
+      p.frozen ? el('i', { class: 'tag frozen sb-ribbon blue' }, T('frozen')) : null,
+      el('i', { class: `ping ${pingClass(p.ping)}`, title: T('ping') }, p.ping >= 0 ? `${p.ping}ms` : '–')));
   r.addEventListener('click', () => onOpen({ source: p.source }));
   return r;
 }
 
+/**
+ * The player list. The server searches and hands back one page, so the screen costs the same
+ * with 300 players online as with 3. `changed(rev)` (from the poll or the live stream) reloads
+ * the page on screen only when the list really changed.
+ */
 export function playersScreen(ctx: Context, onOpen: (q: { source?: number; accountId?: string }) => void) {
-  let rows: PlayerRow[] = [];
-  const filter = el('input', { type: 'search', placeholder: 'Filter by name, session, SB id, job…', class: 'sbx-search' }) as HTMLInputElement;
+  let offset = 0;
+  let total = 0;
+  let rev = -1;
+  let seq = 0;
+  let sig = '';
+  const size = Math.max(10, ctx.pageSize || 50);
+  const filter = el('input', { type: 'search', placeholder: T('players.filter'), class: 'sbx-search' }) as HTMLInputElement;
   const list = el('div', { class: 'sbx-list' });
   const count = el('span', { class: 'sbx-count' });
   const found = el('div', { class: 'sbx-list sbx-found' });
-  const lookup = el('input', { type: 'search', placeholder: 'Username, SB id, character name, ArcaneMP id', class: 'sbx-search' }) as HTMLInputElement;
+  const lookup = el('input', { type: 'search', placeholder: T('players.lookup'), class: 'sbx-search' }) as HTMLInputElement;
+  const range = el('span', { class: 'sbx-dim' });
+  const prev = btn('‹', { kind: 'quiet', title: T('prev'), onClick: () => { offset = Math.max(0, offset - size); void load(); } });
+  const next = btn('›', { kind: 'quiet', title: T('next'), onClick: () => { offset += size; void load(); } });
+  const pager = el('div', { class: 'sbx-pager', hidden: '' }, prev, range, next);
 
-  const paint = () => {
-    const q = filter.value.trim().toLowerCase();
-    const shown = rows.filter((p) => !q || [String(p.session), p.nickname, p.username, p.spellboxId, p.character?.name, p.character?.job, p.character?.citizenId]
-      .some((v) => v && String(v).toLowerCase().includes(q)));
-    list.replaceChildren(...(shown.length ? shown.map((p) => playerRow(p, onOpen)) : [el('div', { class: 'sbx-empty' }, rows.length ? 'Nobody matches that.' : 'Nobody is online.')]));
-    count.textContent = `${rows.length} online`;
-  };
-  filter.addEventListener('input', paint);
+  async function load() {
+    const mine = ++seq;
+    const q = filter.value.trim();
+    const page = await ctx.backend.players({ search: q, offset, limit: size }).catch(() => null);
+    if (mine !== seq) return; // a newer search answered first
+    if (!page || !Array.isArray(page.rows)) { if (!list.childElementCount) list.replaceChildren(el('div', { class: 'sbx-empty' }, T('loadFailed'))); return; }
+    // Someone left and this page is now past the end: step back to the last one.
+    if (!page.rows.length && page.total > 0 && offset > 0) { offset = Math.max(0, Math.floor((page.total - 1) / size) * size); return load(); }
+    total = page.total;
+    rev = page.rev;
+    // Redrawing an unchanged page throws away hover and scroll for nothing.
+    const now = JSON.stringify(page.rows.map((p) => [p.source, p.session, p.nickname, p.character?.name, p.character?.job, p.character?.house, p.frozen, p.staff, Math.round(p.ping / 25)]));
+    if (now !== sig || !list.childElementCount) {
+      sig = now;
+      list.replaceChildren(...(page.rows.length ? page.rows.map((p) => playerRow(p, onOpen)) : [el('div', { class: 'sbx-empty' }, page.online ? T('players.noMatch') : T('players.none'))]));
+    }
+    count.textContent = q ? T('players.countOf', { shown: total, online: page.online }) : T('players.count', { online: page.online });
+    pager.hidden = total <= size;
+    range.textContent = total ? `${offset + 1}–${Math.min(total, offset + size)} / ${total}` : '';
+    prev.disabled = offset <= 0;
+    next.disabled = offset + size >= total;
+  }
+  let timer = 0;
+  filter.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(() => { offset = 0; void load(); }, 220); });
 
   const search = async () => {
     const q = lookup.value.trim();
     if (q.length < 2) { found.replaceChildren(); return; }
-    found.replaceChildren(el('div', { class: 'sbx-empty' }, 'Searching…'));
+    found.replaceChildren(el('div', { class: 'sbx-empty' }, T('searching')));
     const res: SearchRow[] = await ctx.backend.search(q).catch(() => []);
     found.replaceChildren(...(res.length ? res.map((a) => {
       const b = el('button', { type: 'button', class: 'sbx-player' },
         el('span', { class: `sbx-session ${a.online ? 'on' : 'off'}` }, a.online ? '●' : '○'),
-        el('span', { class: 'sbx-who' }, el('b', {}, a.username ?? a.spellboxId), el('small', {}, [a.spellboxId, a.characters.join(', ') || 'no characters', `seen ${ago(a.lastLogin)}`].join(' · '))));
+        el('span', { class: 'sbx-who' }, el('b', {}, a.username ?? a.spellboxId), el('small', {}, [a.spellboxId, a.characters.join(', ') || T('players.noChars'), T('seen', { when: ago(a.lastLogin) })].join(' · '))));
       b.addEventListener('click', () => onOpen({ accountId: a.spellboxId }));
       return b;
-    }) : [el('div', { class: 'sbx-empty' }, 'No accounts match.')]));
+    }) : [el('div', { class: 'sbx-empty' }, T('players.noAccounts'))]));
   };
   lookup.addEventListener('keydown', (e) => { if (e.key === 'Enter') void search(); });
 
   const root = el('section', { class: 'sbx-screen' },
-    el('div', { class: 'sbx-row-head' }, el('h2', {}, 'Online'), count),
-    filter, list,
-    el('div', { class: 'sbx-row-head' }, el('h2', {}, 'Any account'), el('small', { class: 'sbx-dim' }, 'online or not')),
-    el('div', { class: 'sbx-inline' }, lookup, btn('', { icon: 'search', onClick: () => void search(), title: 'Search' })),
+    el('div', { class: 'sbx-row-head' }, el('h2', {}, T('players.online')), count),
+    filter, list, pager,
+    el('div', { class: 'sbx-row-head' }, el('h2', {}, T('players.any')), el('small', { class: 'sbx-dim' }, T('players.anyHint'))),
+    el('p', { class: 'sbx-hint' }, T('players.offlineHint')),
+    el('div', { class: 'sbx-inline' }, lookup, btn('', { icon: 'search', onClick: () => void search(), title: T('search') })),
     found);
-  return { root, set(r: PlayerRow[]) { rows = r; paint(); } };
+  return {
+    root,
+    load: () => void load(),
+    /** The list changed on the server (or might have): reload the page on screen if so. */
+    changed(now?: number) { if (now === undefined || now !== rev) void load(); },
+  };
 }
 
 /* =====================================================================================
@@ -242,25 +290,43 @@ export function playersScreen(ctx: Context, onOpen: (q: { source?: number; accou
 
 export function historyItem(ctx: Context, a: ActionRecord, onChanged: () => void, showTarget = false): HTMLElement {
   const k = KIND[a.kind];
-  const active = a.kind === 'ban' ? !a.revokedAt && (!a.expiresAt || Date.parse(a.expiresAt) > Date.now()) : a.kind === 'warn' && !a.revokedAt;
-  const state = a.revokedAt ? `revoked by ${a.revokedBy}${a.revokeReason ? `: ${a.revokeReason}` : ''}` :
-    a.kind === 'ban' ? (a.expiresAt ? (Date.parse(a.expiresAt) > Date.now() ? `ends ${ago(a.expiresAt)}` : 'ended') : 'permanent') :
-    a.kind === 'warn' ? (a.ackedAt ? 'seen' : 'not seen yet') : '';
-  const revoke = active && ((a.kind === 'ban' && ctx.perms.has('admin.ban')) || (a.kind === 'warn' && ctx.perms.has('admin.warn')))
-    ? btn(a.kind === 'ban' ? 'Unban' : 'Take back', {
-      icon: 'undo', kind: 'quiet', onClick: async () => {
-        const v = await ask(a.kind === 'ban' ? `Lift ${a.ref}?` : `Take back ${a.ref}?`, [{ name: 'reason', label: 'Why', placeholder: 'Appeal accepted, mistake…' }], { confirm: a.kind === 'ban' ? 'Lift the ban' : 'Take it back' });
-        if (!v) return;
-        if (told(await ctx.backend.act(a.kind === 'ban' ? 'unban' : 'revokeWarn', { ref: a.ref, reason: v.reason }))) onChanged();
+  const active = a.kind === 'ban' ? !a.revokedAt && (!a.expiresAt || Date.parse(a.expiresAt) > Date.now()) : (a.kind === 'warn' || a.kind === 'note') && !a.revokedAt;
+  const state = a.revokedAt ? T('hist.revoked', { name: a.revokedBy ?? '?', reason: a.revokeReason || '–' }) :
+    a.kind === 'ban' ? (a.expiresAt ? (Date.parse(a.expiresAt) > Date.now() ? T('hist.ends', { when: ago(a.expiresAt) }) : T('hist.ended')) : T('hist.permanent')) :
+    a.kind === 'warn' ? (a.ackedAt ? T('hist.seen') : T('hist.unseen')) : '';
+  const can = (p: string) => ctx.perms.has(p);
+  const buttons: HTMLElement[] = [];
+  if (active && a.kind === 'ban' && can('admin.ban')) {
+    // Move when it ends, or keep a note about the appeal, without lifting and re-banning.
+    buttons.push(btn(T('hist.change'), {
+      icon: 'clock', kind: 'quiet', title: T('hist.changeHint'), onClick: async () => {
+        const v = await ask(T('hist.changeTitle', { ref: a.ref }), [
+          { name: 'duration', label: T('hist.newEnd'), type: 'chips', free: true, placeholder: T('ban.durationHint'), value: 'keep', options: [{ value: 'keep', label: T('hist.keep') }, ...ctx.durations.map((x) => ({ value: x, label: x === 'perm' ? T('ban.permanent') : x }))], hint: T('hist.fromNow') },
+          { name: 'appeal', label: T('hist.appeal'), type: 'textarea', value: a.appealNote ?? '', placeholder: T('hist.appealHint') },
+        ], { confirm: T('save') });
+        if (v && told(await ctx.backend.act('banEdit', { ref: a.ref, duration: v.duration, appeal: v.appeal }))) onChanged();
       },
-    }) : null;
+    }));
+  }
+  if (active && ((a.kind === 'ban' && can('admin.ban')) || (a.kind === 'warn' && can('admin.warn')) || (a.kind === 'note' && can('admin.notes')))) {
+    const [label, title, confirm, action] = a.kind === 'ban' ? [T('unban'), T('hist.liftTitle', { ref: a.ref }), T('hist.lift'), 'unban']
+      : a.kind === 'warn' ? [T('hist.takeBack'), T('hist.takeBackTitle', { ref: a.ref }), T('hist.takeBack'), 'revokeWarn']
+        : [T('remove'), T('hist.removeTitle', { ref: a.ref }), T('remove'), 'removeNote'];
+    buttons.push(btn(label!, {
+      icon: 'undo', kind: 'quiet', onClick: async () => {
+        const v = await ask(title!, [{ name: 'reason', label: T('why'), placeholder: T('hist.whyHint') }], { confirm: confirm! });
+        if (v && told(await ctx.backend.act(action!, { ref: a.ref, reason: v.reason }))) onChanged();
+      },
+    }));
+  }
   return el('div', { class: `sbx-hist ${a.kind}${a.revokedAt ? ' revoked' : ''}${active && a.kind === 'ban' ? ' live' : ''}` },
     el('div', { class: 'sbx-hist-ic' }, icon(k.icon)),
     el('div', { class: 'sbx-hist-body' },
-      el('div', { class: 'sbx-hist-top' }, el('b', {}, k.label), showTarget ? el('span', { class: 'sbx-hist-target' }, a.targetName) : null, el('code', {}, a.ref), el('span', { class: 'sbx-dim' }, ago(a.createdAt))),
+      el('div', { class: 'sbx-hist-top' }, el('b', {}, kindName(a.kind)), showTarget ? el('span', { class: 'sbx-hist-target' }, a.targetName) : null, el('code', {}, a.ref), el('span', { class: 'sbx-dim', title: when(a.createdAt) }, ago(a.createdAt))),
       el('div', { class: 'sbx-hist-reason' }, a.reason),
-      el('div', { class: 'sbx-hist-meta' }, `by ${a.authorName}`, state ? ` · ${state}` : '')),
-    revoke);
+      a.appealNote ? el('div', { class: 'sbx-hist-appeal' }, icon('note'), el('span', {}, `${T('hist.appeal')}: ${a.appealNote}`)) : null,
+      el('div', { class: 'sbx-hist-meta' }, T('by', { name: a.authorName }), state ? ` · ${state}` : '')),
+    buttons.length ? el('div', { class: 'sbx-hist-acts' }, ...buttons) : null);
 }
 
 export interface PlayerScreenOptions {
@@ -274,12 +340,12 @@ export interface PlayerScreenOptions {
 }
 
 export function playerScreen(ctx: Context, q: { source?: number; accountId?: string }, o: PlayerScreenOptions) {
-  const root = el('section', { class: 'sbx-screen sbx-detail' }, el('div', { class: 'sbx-empty' }, 'Loading…'));
+  const root = el('section', { class: 'sbx-screen sbx-detail' }, el('div', { class: 'sbx-empty' }, T('loading')));
   let current = q;
 
   async function load() {
     const d = await ctx.backend.details(current).catch((e) => ({ ok: false as const, error: String(e?.message ?? e) }));
-    if ('ok' in d) { root.replaceChildren(el('div', { class: 'sbx-empty' }, d.error), btn('Close', { onClick: o.onClose })); return; }
+    if ('ok' in d) { root.replaceChildren(el('div', { class: 'sbx-empty' }, d.error), btn(T('close'), { onClick: o.onClose })); return; }
     paint(d);
   }
 
@@ -293,7 +359,7 @@ export function playerScreen(ctx: Context, q: { source?: number; accountId?: str
   function paint(d: Details) {
     const online = d.live;
     const target = online ? online.source : d.account?.spellboxId;
-    const name = d.character?.name ?? online?.nickname ?? d.account?.username ?? d.account?.spellboxId ?? 'Unknown';
+    const name = d.character?.name ?? online?.nickname ?? d.account?.username ?? d.account?.spellboxId ?? T('unknown');
     const isSelf = online && ctx.self === online.source;
     const can = (p: string) => ctx.perms.has(p);
     const inGame = ctx.self !== undefined;
@@ -303,23 +369,23 @@ export function playerScreen(ctx: Context, q: { source?: number; accountId?: str
       el('div', { class: 'sbx-detail-name' },
         el('h2', {}, name),
         el('div', { class: 'sbx-detail-sub' },
-          glyph('flame', `sb-lamp ${online ? 'green' : 'off'}`), online ? `Online for ${since(online.connectedAt)}` : `Offline · seen ${ago(d.account?.lastLogin)}`,
-          d.ban ? el('i', { class: 'tag banned sb-stamp red' }, 'Banned') : null,
+          glyph('flame', `sb-lamp ${online ? 'green' : 'off'}`), online ? T('card.onlineFor', { time: since(online.connectedAt) }) : T('card.offline', { when: ago(d.account?.lastLogin) }),
+          d.ban ? el('i', { class: 'tag banned sb-stamp red' }, T('card.banned')) : null,
           ...d.roles.map((r) => el('i', { class: 'tag staff sb-ribbon' }, r)))),
-      btn('', { icon: 'close', kind: 'quiet', onClick: o.onClose, title: 'Close' }));
+      btn('', { icon: 'close', kind: 'quiet', onClick: o.onClose, title: T('close') }));
 
     const facts: [string, Kid][] = [];
     if (d.account) {
-      facts.push(['Spell-Box id', copyable(d.account.spellboxId, o.copy)]);
-      if (d.account.username) facts.push(['Username', d.account.username]);
-      facts.push(['Account made', when(d.account.createdAt)]);
+      facts.push([T('f.sbid'), copyable(d.account.spellboxId, o.copy)]);
+      if (d.account.username) facts.push([T('f.username'), d.account.username]);
+      facts.push([T('f.created'), when(d.account.createdAt)]);
     }
-    if (online) facts.push(['Nickname', online.nickname], ['Ping', online.ping >= 0 ? `${online.ping} ms` : '–'], ['Map', online.map ?? '–']);
+    if (online) facts.push([T('f.nickname'), online.nickname], [T('ping'), online.ping >= 0 ? `${online.ping} ms` : '–'], [T('f.map'), online.map ?? '–']);
     if (d.character) {
-      facts.push(['Character', `${d.character.name} (${d.character.citizenId})`]);
-      facts.push(['Life', d.character.stage === 'student' ? `Student, year ${d.character.year ?? '?'}${house(d.character.house) ? `, ${d.character.house}` : ''}` : `Graduate${house(d.character.house) ? `, ${d.character.house}` : ''}`]);
-      if (d.character.job) facts.push(['Job', `${d.character.job.label}${d.character.job.gradeLabel && d.character.job.gradeLabel !== d.character.job.label ? ` · ${d.character.job.gradeLabel}` : ''}${d.character.job.onDuty ? ' (on duty)' : ''}`]);
-      facts.push(['Money', Object.entries(d.character.money).map(([k, v]) => `${k} ${v}`).join(' · ')]);
+      facts.push([T('f.character'), `${d.character.name} (${d.character.citizenId})`]);
+      facts.push([T('f.life'), [d.character.stage === 'student' ? T('f.student', { year: d.character.year ?? '?' }) : T('f.graduate'), house(d.character.house) ? houseName(d.character.house) : ''].filter(Boolean).join(', ')]);
+      if (d.character.job) facts.push([T('f.job'), `${ranked(d.character.job)}${d.character.job.onDuty ? ` (${T('f.onDuty')})` : ''}`]);
+      facts.push([T('f.money'), Object.entries(d.character.money).map(([k, v]) => `${k} ${v}`).join(' · ')]);
       facts.push(...characterFacts(ctx, d.character));
     }
     if (d.connection) {
@@ -327,46 +393,46 @@ export function playerScreen(ctx: Context, q: { source?: number; accountId?: str
       if (d.connection.steam) facts.push(['Steam', d.connection.steam]);
       if (d.connection.ip) facts.push(['IP', copyable(d.connection.ip, o.copy)]);
     }
-    if (d.spot) facts.push(['Position', copyable(`${Math.round(d.spot.x)} ${Math.round(d.spot.y)} ${Math.round(d.spot.z)}`, o.copy)]);
+    if (d.spot) facts.push([T('f.position'), copyable(`${Math.round(d.spot.x)} ${Math.round(d.spot.y)} ${Math.round(d.spot.z)}`, o.copy)]);
     const grid = el('dl', { class: 'sbx-facts' }, ...facts.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
 
-    const reason = (title: string, label = 'Reason', placeholder = '') => ask(title, [{ name: 'reason', label, type: 'textarea', required: true, placeholder }]);
+    const reason = (title: string, label = T('reason'), placeholder = '') => ask(title, [{ name: 'reason', label, type: 'textarea', required: true, placeholder }]);
 
     const groups: [string, (HTMLElement | null)[]][] = [];
     if (online) {
-      groups.push(['Talk', [
-        can('admin.dm') ? btn('Message', { icon: 'mail', onClick: async () => { const v = await ask(`Message ${name}`, [{ name: 'text', label: 'Message', type: 'textarea', required: true }], { confirm: 'Send' }); if (v) await act('dm', { target, text: v.text }); } }) : null,
+      groups.push([T('g.talk'), [
+        can('admin.dm') ? btn(T('a.message'), { icon: 'mail', onClick: async () => { const v = await ask(T('a.messageTitle', { name }), [{ name: 'text', label: T('a.message'), type: 'textarea', required: true }], { confirm: T('send') }); if (v) await act('dm', { target, text: v.text }); } }) : null,
       ]]);
-      groups.push(['Move', [
-        can('admin.teleport') && inGame && !isSelf ? btn('Go to', { icon: 'pin', onClick: () => void act('goto', { target }) }) : null,
-        can('admin.teleport') && inGame && !isSelf ? btn('Bring', { icon: 'bring', onClick: () => void act('bring', { target }) }) : null,
-        can('admin.teleport') && !isSelf ? btn('Send back', { icon: 'back', onClick: () => void act('sendback', { target }), title: 'Back to where they were before they were moved' }) : null,
-        can('admin.spectate') && inGame && !isSelf ? btn('Spectate', { icon: 'eye', onClick: () => void act('spectate', { target }) }) : null,
-        can('admin.freeze') && !isSelf ? btn(online.frozen ? 'Unfreeze' : 'Freeze', { icon: 'snow', onClick: () => void act('freeze', { target, on: !online.frozen }) }) : null,
-        can('admin.heal') ? btn('Heal', { icon: 'heart', onClick: () => void act('heal', { target }) }) : null,
+      groups.push([T('g.move'), [
+        can('admin.teleport') && inGame && !isSelf ? btn(T('a.goto'), { icon: 'pin', onClick: () => void act('goto', { target }) }) : null,
+        can('admin.teleport') && inGame && !isSelf ? btn(T('a.bring'), { icon: 'bring', onClick: () => void act('bring', { target }) }) : null,
+        can('admin.teleport') && !isSelf ? btn(T('a.sendBack'), { icon: 'back', onClick: () => void act('sendback', { target }), title: T('a.sendBackHint') }) : null,
+        can('admin.spectate') && inGame && !isSelf ? btn(T('a.spectate'), { icon: 'eye', onClick: () => void act('spectate', { target }) }) : null,
+        can('admin.freeze') && !isSelf ? btn(online.frozen ? T('a.unfreeze') : T('a.freeze'), { icon: 'snow', onClick: () => void act('freeze', { target, on: !online.frozen }) }) : null,
+        can('admin.heal') ? btn(T('a.heal'), { icon: 'heart', onClick: () => void act('heal', { target }) }) : null,
       ]]);
       if (d.character) groups.push(...characterGroups(ctx, d.character, target!, name, act));
     }
     if (!isSelf) {
-      groups.push(['Moderate', [
-        can('admin.warn') ? btn('Warn', { icon: 'alert', onClick: async () => { const v = await reason(`Warn ${name}`, 'What they did', 'They see this on screen and have to acknowledge it.'); if (v) await act('warn', { target, reason: v.reason }); } }) : null,
-        can('admin.kick') && online ? btn('Kick', { icon: 'boot', onClick: async () => { const v = await reason(`Kick ${name}`); if (v) await act('kick', { target, reason: v.reason }); } }) : null,
-        can('admin.ban') && !d.ban ? btn('Ban', {
+      groups.push([T('g.moderate'), [
+        can('admin.warn') ? btn(T('a.warn'), { icon: 'alert', title: online ? '' : T('a.offlineWarn'), onClick: async () => { const v = await reason(T('a.warnTitle', { name }), T('a.warnWhat'), online ? T('a.warnHint') : T('a.offlineWarn')); if (v) await act('warn', { target, reason: v.reason }); } }) : null,
+        can('admin.kick') && online ? btn(T('a.kick'), { icon: 'boot', onClick: async () => { const v = await reason(T('a.kickTitle', { name })); if (v) await act('kick', { target, reason: v.reason }); } }) : null,
+        can('admin.ban') && !d.ban ? btn(T('a.ban'), {
           icon: 'gavel', kind: 'danger', onClick: async () => {
-            const v = await ask(`Ban ${name}`, [
-              { name: 'duration', label: 'For', type: 'chips', free: true, placeholder: 'e.g. 10d', options: ctx.durations.map((x) => ({ value: x, label: x === 'perm' ? 'Permanent' : x })) },
-              { name: 'reason', label: 'Reason', type: 'textarea', required: true, placeholder: 'They see this when they try to join.' },
-            ], { confirm: 'Ban', danger: true });
+            const v = await ask(T('a.banTitle', { name }), [
+              { name: 'duration', label: T('ban.for'), type: 'chips', free: true, placeholder: T('ban.durationHint'), options: ctx.durations.map((x) => ({ value: x, label: x === 'perm' ? T('ban.permanent') : x })) },
+              { name: 'reason', label: T('reason'), type: 'textarea', required: true, placeholder: T('ban.reasonHint') },
+            ], { confirm: T('a.ban'), danger: true });
             if (v) await act('ban', { target, duration: v.duration, reason: v.reason });
           },
         }) : null,
-        can('admin.ban') && d.ban ? btn('Unban', {
+        can('admin.ban') && d.ban ? btn(T('unban'), {
           icon: 'undo', onClick: async () => {
-            const v = await ask(`Lift ${d.ban!.ref}?`, [{ name: 'reason', label: 'Why', placeholder: 'Appeal accepted…' }], { confirm: 'Lift the ban' });
+            const v = await ask(T('hist.liftTitle', { ref: d.ban!.ref }), [{ name: 'reason', label: T('why'), placeholder: T('hist.whyHint') }], { confirm: T('hist.lift') });
             if (v) await act('unban', { ref: d.ban!.ref, reason: v.reason });
           },
         }) : null,
-        can('admin.notes') && d.account ? btn('Note', { icon: 'note', onClick: async () => { const v = await ask(`Note on ${name}`, [{ name: 'text', label: 'Note (staff only)', type: 'textarea', required: true }], { confirm: 'Save note' }); if (v) await act('note', { target: d.account!.spellboxId, text: v.text }); } }) : null,
+        can('admin.notes') && d.account ? btn(T('a.note'), { icon: 'note', onClick: async () => { const v = await ask(T('a.noteTitle', { name }), [{ name: 'text', label: T('a.noteLabel'), type: 'textarea', required: true }], { confirm: T('save') }); if (v) await act('note', { target: d.account!.spellboxId, text: v.text }); } }) : null,
       ]]);
     }
     const actions = el('div', { class: 'sbx-actions' }, ...groups
@@ -375,25 +441,27 @@ export function playerScreen(ctx: Context, q: { source?: number; accountId?: str
       .map(([title, bs]) => el('div', { class: 'sbx-group' }, el('h4', {}, title), el('div', { class: 'sbx-btns' }, ...(bs as HTMLElement[])))));
 
     const banNote = d.ban ? el('div', { class: 'sbx-callout bad' }, icon('gavel'), el('div', {},
-      el('b', {}, `Banned ${d.ban.expiresAt ? `until ${when(d.ban.expiresAt)}` : 'permanently'}`), el('div', {}, d.ban.reason), el('small', {}, `${d.ban.ref} · by ${d.ban.authorName} · ${ago(d.ban.createdAt)}`))) : null;
+      el('b', {}, d.ban.expiresAt ? T('card.bannedUntil', { date: when(d.ban.expiresAt) }) : T('card.bannedPerm')), el('div', {}, d.ban.reason),
+      d.ban.appealNote ? el('div', { class: 'sbx-hist-appeal' }, icon('note'), el('span', {}, `${T('hist.appeal')}: ${d.ban.appealNote}`)) : null,
+      el('small', {}, `${d.ban.ref} · ${T('by', { name: d.ban.authorName })} · ${ago(d.ban.createdAt)}`))) : null;
 
     const counts = { ban: 0, warn: 0, kick: 0, note: 0, edit: 0 };
     for (const h of d.history) if (!h.revokedAt) counts[h.kind]++;
     const history = el('div', { class: 'sbx-block' },
-      el('div', { class: 'sbx-row-head' }, el('h3', {}, 'History'),
-        el('span', { class: 'sbx-counts' }, ...(['warn', 'kick', 'ban', 'note', 'edit'] as const).map((k) => el('i', { class: `c ${k}` }, `${counts[k]} ${KIND[k].label.toLowerCase()}${counts[k] === 1 ? '' : 's'}`)))),
-      ...(can('admin.history') || can('admin.notes') ? (d.history.length ? d.history.map((h) => historyItem(ctx, h, () => void load())) : [el('div', { class: 'sbx-empty' }, 'A clean record.')]) : [el('div', { class: 'sbx-empty' }, 'You need admin.history to see this.')]));
+      el('div', { class: 'sbx-row-head' }, el('h3', {}, T('history')),
+        el('span', { class: 'sbx-counts' }, ...(['warn', 'kick', 'ban', 'note', 'edit'] as const).map((k) => el('i', { class: `c ${k}`, title: kindName(k) }, icon(KIND[k].icon), String(counts[k]))))),
+      ...(can('admin.history') || can('admin.notes') ? (d.history.length ? d.history.map((h) => historyItem(ctx, h, () => void load())) : [el('div', { class: 'sbx-empty' }, T('card.clean'))]) : [el('div', { class: 'sbx-empty' }, T('card.noHistory'))]));
 
-    const chars = d.account?.characters.length ? el('div', { class: 'sbx-block' }, el('h3', {}, 'Characters'),
-      ...d.account.characters.map((c) => el('div', { class: `sbx-line${c.deleted ? ' gone' : ''}` }, el('b', {}, c.name), el('span', {}, `${c.stage}${c.job ? ` · ${c.job}` : ''}`), el('code', {}, c.citizenId), c.deleted ? el('i', { class: 'tag' }, 'deleted') : null))) : null;
-    const devices = d.account?.devices.length ? el('div', { class: 'sbx-block' }, el('h3', {}, 'Linked PCs'),
-      ...d.account.devices.map((dv) => el('div', { class: 'sbx-line' }, copyable(dv.arcaneId.slice(0, 12) + '…', () => o.copy(dv.arcaneId)), el('span', { class: 'sbx-dim' }, `linked ${ago(dv.linkedAt)}, seen ${ago(dv.lastSeen)}`)))) : null;
+    const chars = d.account?.characters.length ? el('div', { class: 'sbx-block' }, el('h3', {}, T('card.characters')),
+      ...d.account.characters.map((c) => el('div', { class: `sbx-line${c.deleted ? ' gone' : ''}` }, el('b', {}, c.name), el('span', {}, `${c.stage}${c.job ? ` · ${c.job}` : ''}`), el('code', {}, c.citizenId), c.deleted ? el('i', { class: 'tag' }, T('card.deleted')) : null))) : null;
+    const devices = d.account?.devices.length ? el('div', { class: 'sbx-block' }, el('h3', {}, T('card.devices')),
+      ...d.account.devices.map((dv) => el('div', { class: 'sbx-line' }, copyable(dv.arcaneId.slice(0, 12) + '…', () => o.copy(dv.arcaneId)), el('span', { class: 'sbx-dim' }, T('card.device', { linked: ago(dv.linkedAt), seen: ago(dv.lastSeen) }))))) : null;
 
     root.replaceChildren(head, el('div', { class: 'sbx-scroll' }, banNote, actions, grid, history, chars, devices));
   }
 
   void load();
-  return { root, reload: () => void load(), show(next: { source?: number; accountId?: string }) { current = next; root.replaceChildren(el('div', { class: 'sbx-empty' }, 'Loading…')); void load(); } };
+  return { root, reload: () => void load(), show(next: { source?: number; accountId?: string }) { current = next; root.replaceChildren(el('div', { class: 'sbx-empty' }, T('loading'))); void load(); } };
 }
 
 /* =====================================================================================
@@ -408,14 +476,14 @@ const ranked = (j: { label: string; gradeLabel: string }) => `${j.label}${j.grad
 /** The school record, level and spells, for the facts grid. */
 function characterFacts(ctx: Context, c: CharacterDetails): [string, Kid][] {
   const out: [string, Kid][] = [];
-  out.push(['Details', `${c.gender === 'female' ? 'Witch' : 'Wizard'} · born ${c.birthdate} · ${c.nationality}`]);
-  if (c.gang && c.gang.name !== ctx.defaultGang) out.push(['Group', ranked(c.gang)]);
+  out.push([T('f.details'), `${c.gender === 'female' ? T('witch') : T('wizard')} · ${c.birthdate} · ${c.nationality}`]);
+  if (c.gang && c.gang.name !== ctx.defaultGang) out.push([T('f.group'), ranked(c.gang)]);
   if (Object.keys(c.school.owls).length) out.push(['O.W.L.s', exams(ctx, c.school.owls)]);
   if (Object.keys(c.school.newts).length) out.push(['N.E.W.T.s', exams(ctx, c.school.newts)]);
-  if (c.stage === 'student' || c.school.housePoints) out.push(['House points', `${c.school.housePoints > 0 ? '+' : ''}${c.school.housePoints} earned`]);
-  if (c.school.roles.length) out.push(['School roles', c.school.roles.join(', ')]);
-  if (c.level) out.push(['Level', `${c.level.level} (${c.level.title}) · ${c.level.xp.toLocaleString()} XP`]);
-  if (c.spells) out.push(['Spells', c.spells.length ? `${c.spells.length}: ${c.spells.join(', ')}` : 'none yet']);
+  if (c.stage === 'student' || c.school.housePoints) out.push([T('f.housePoints'), `${c.school.housePoints > 0 ? '+' : ''}${c.school.housePoints}`]);
+  if (c.school.roles.length) out.push([T('f.schoolRoles'), c.school.roles.join(', ')]);
+  if (c.level) out.push([T('f.level'), `${c.level.level} (${c.level.title}) · ${c.level.xp.toLocaleString(language())} XP`]);
+  if (c.spells) out.push([T('f.spells'), c.spells.length ? `${c.spells.length}: ${c.spells.join(', ')}` : '–']);
   return out;
 }
 
@@ -426,79 +494,79 @@ function characterGroups(ctx: Context, c: CharacterDetails, target: number | str
   const can = (p: string) => ctx.perms.has(p);
   const groups: [string, (HTMLElement | null)[]][] = [];
   const student = c.stage === 'student';
+  const doOptions = (...ops: [string, string][]) => ops.map(([value, key]) => ({ value, label: T(key) }));
 
-  groups.push(['Character', [
-    can('admin.character') ? btn('Name & details', {
+  groups.push([T('g.character'), [
+    can('admin.character') ? btn(T('c.details'), {
       icon: 'user', onClick: async () => {
-        const v = await ask(`${name}'s details`, [
-          { name: 'firstName', label: 'First name', value: c.firstName, required: true },
-          { name: 'lastName', label: 'Last name', value: c.lastName, required: true },
-          { name: 'gender', label: 'Witch or wizard', type: 'chips', value: c.gender, options: [{ value: 'female', label: 'Witch' }, { value: 'male', label: 'Wizard' }] },
-          { name: 'birthdate', label: 'Birthdate', value: c.birthdate, placeholder: '1880-09-01' },
-          { name: 'nationality', label: 'Nationality', value: c.nationality },
-        ], { confirm: 'Save' });
+        const v = await ask(T('c.detailsTitle', { name }), [
+          { name: 'firstName', label: T('c.firstName'), value: c.firstName, required: true },
+          { name: 'lastName', label: T('c.lastName'), value: c.lastName, required: true },
+          { name: 'gender', label: T('c.gender'), type: 'chips', value: c.gender, options: [{ value: 'female', label: T('witch') }, { value: 'male', label: T('wizard') }] },
+          { name: 'birthdate', label: T('c.birthdate'), value: c.birthdate, placeholder: '1880-09-01' },
+          { name: 'nationality', label: T('c.nationality'), value: c.nationality },
+        ], { confirm: T('save') });
         if (v) await act('charinfo', { target, ...v });
       },
     }) : null,
-    can('admin.character') ? btn('Character select', {
-      icon: 'door', title: 'Save their character and send them back to character select', onClick: async () => {
-        if (await confirmIt(`Send ${name} to character select?`, 'Their character is saved first. They can pick it (or another) again straight away.', 'Send them')) await act('charselect', { target });
+    can('admin.character') ? btn(T('c.charselect'), {
+      icon: 'door', title: T('c.charselectHint'), onClick: async () => {
+        if (await confirmIt(T('c.charselectTitle', { name }), T('c.charselectText'), T('c.charselectGo'))) await act('charselect', { target });
       },
     }) : null,
   ]]);
 
   if (can('admin.school')) {
-    groups.push(['Hogwarts', [
-      btn(student ? `Year ${c.year ?? '?'}` : 'Year', {
-        icon: 'mortarboard', title: 'Change their school year', onClick: async () => {
-          const v = await ask(`School year for ${name}`, [
-            { name: 'year', label: student ? 'Year' : 'Last year reached', type: 'chips', value: String(c.year ?? 1), options: [1, 2, 3, 4, 5, 6, 7].map((y) => ({ value: String(y), label: String(y) })) },
-          ], { confirm: 'Set year', text: student ? 'Their classes follow the new year. The class count towards the next year starts again.' : 'They have left Hogwarts, so this only changes their record.' });
+    groups.push([T('g.hogwarts'), [
+      btn(student ? T('c.yearN', { year: c.year ?? '?' }) : T('c.year'), {
+        icon: 'mortarboard', title: T('c.yearHint'), onClick: async () => {
+          const v = await ask(T('c.yearTitle', { name }), [
+            { name: 'year', label: T('c.year'), type: 'chips', value: String(c.year ?? 1), options: [1, 2, 3, 4, 5, 6, 7].map((y) => ({ value: String(y), label: String(y) })) },
+          ], { confirm: T('save'), text: student ? T('c.yearStudent') : T('c.yearGraduate') });
           if (v) await act('year', { target, year: Number(v.year) });
         },
       }),
-      btn('House', {
+      btn(T('c.house'), {
         icon: 'sorting', onClick: async () => {
-          const v = await ask(`House for ${name}`, [
-            { name: 'house', label: 'House', type: 'chips', value: c.house, options: [...HOUSES.map((h) => ({ value: h, label: h })), { value: 'Unaffiliated', label: 'Unsorted' }] },
-          ], { confirm: 'Set house', text: 'Points they earned stay with their old house.' });
+          const v = await ask(T('c.houseTitle', { name }), [
+            { name: 'house', label: T('c.house'), type: 'chips', value: c.house, options: [...HOUSES.map((h) => ({ value: h, label: houseName(h) })), { value: 'Unaffiliated', label: T('c.unsorted') }] },
+          ], { confirm: T('save'), text: T('c.houseText') });
           if (v) await act('house', { target, house: v.house });
         },
       }),
-      btn(student ? 'Graduate' : 'Back to Hogwarts', {
+      btn(student ? T('c.graduate') : T('c.backToSchool'), {
         icon: student ? 'seal' : 'tower', onClick: async () => {
-          const text = student
-            ? 'They leave Hogwarts now, whatever their N.E.W.T.s say. Their classes and school roles end.'
-            : `They become a student again, in year ${Math.min(7, Math.max(1, c.year ?? 1))}. Their job and money stay as they are.`;
-          if (await confirmIt(student ? `Graduate ${name}?` : `Send ${name} back to Hogwarts?`, text, student ? 'Graduate them' : 'Send them back')) await act('stage', { target, stage: student ? 'graduate' : 'student' });
+          const text = student ? T('c.graduateText') : T('c.backText', { year: Math.min(7, Math.max(1, c.year ?? 1)) });
+          if (await confirmIt(student ? T('c.graduateTitle', { name }) : T('c.backTitle', { name }), text, student ? T('c.graduate') : T('c.backToSchool'))) await act('stage', { target, stage: student ? 'graduate' : 'student' });
         },
       }),
-      btn('Exams', {
-        icon: 'document', title: 'Set or clear an O.W.L. or N.E.W.T. result', onClick: async () => {
-          const v = await ask(`Exam results for ${name}`, [
-            { name: 'kind', label: 'Exam', type: 'chips', options: [{ value: 'owl', label: 'O.W.L.' }, { value: 'newt', label: 'N.E.W.T.' }] },
-            { name: 'subject', label: 'Subject', type: 'select', options: ctx.subjects.map((x) => ({ value: x.id, label: x.label })) },
-            { name: 'grade', label: 'Grade', type: 'chips', options: [...GRADES.map((g) => ({ value: g, label: g })), { value: 'none', label: 'Clear' }] },
-          ], { confirm: 'Save result', text: [c.school.owls, c.school.newts].some((r) => Object.keys(r).length) ? `Now: ${[exams(ctx, c.school.owls) && `O.W.L.s ${exams(ctx, c.school.owls)}`, exams(ctx, c.school.newts) && `N.E.W.T.s ${exams(ctx, c.school.newts)}`].filter(Boolean).join('. ')}` : 'No results yet.' });
+      btn(T('c.exams'), {
+        icon: 'document', title: T('c.examsHint'), onClick: async () => {
+          const now = [exams(ctx, c.school.owls) && `O.W.L. ${exams(ctx, c.school.owls)}`, exams(ctx, c.school.newts) && `N.E.W.T. ${exams(ctx, c.school.newts)}`].filter(Boolean).join('. ');
+          const v = await ask(T('c.examsTitle', { name }), [
+            { name: 'kind', label: T('c.exam'), type: 'chips', options: [{ value: 'owl', label: 'O.W.L.' }, { value: 'newt', label: 'N.E.W.T.' }] },
+            { name: 'subject', label: T('c.subject'), type: 'select', options: ctx.subjects.map((x) => ({ value: x.id, label: x.label })) },
+            { name: 'grade', label: T('c.grade'), type: 'chips', options: [...GRADES.map((g) => ({ value: g, label: g })), { value: 'none', label: T('c.clear') }] },
+          ], { confirm: T('save'), text: now ? T('now', { what: now }) : T('c.noResults') });
           if (v) await act('exam', { target, kind: v.kind, subject: v.subject, grade: v.grade });
         },
       }),
-      ctx.features.school && student ? btn('House points', {
+      ctx.features.school && student ? btn(T('f.housePoints'), {
         icon: 'goblet', onClick: async () => {
-          const v = await ask(`House points for ${name} (${c.house})`, [
-            { name: 'op', label: 'Do', type: 'chips', options: [{ value: 'give', label: 'Award' }, { value: 'take', label: 'Take' }] },
-            { name: 'points', label: 'Points', type: 'number', value: '10', required: true },
-            { name: 'reason', label: 'Reason (they see it)', placeholder: 'Helping a first year find the Great Hall' },
-          ], { confirm: 'Do it', text: 'Counts towards the House Cup.' });
+          const v = await ask(T('c.pointsTitle', { name, house: houseName(c.house) }), [
+            { name: 'op', label: T('do'), type: 'chips', options: doOptions(['give', 'c.award'], ['take', 'take']) },
+            { name: 'points', label: T('c.points'), type: 'number', value: '10', required: true },
+            { name: 'reason', label: T('c.pointsReason'), placeholder: T('c.pointsExample') },
+          ], { confirm: T('confirm'), text: T('c.pointsText') });
           if (v) await act('points', { target, points: Math.abs(Number(v.points)) * (v.op === 'take' ? -1 : 1), reason: v.reason });
         },
       }) : null,
-      student ? btn('School role', {
+      student ? btn(T('c.schoolRole'), {
         icon: 'crown', onClick: async () => {
-          const v = await ask(`School role for ${name}`, [
-            { name: 'op', label: 'Do', type: 'chips', options: [{ value: 'add', label: 'Give' }, { value: 'remove', label: 'Take away' }] },
-            { name: 'role', label: 'Role', type: 'chips', free: true, placeholder: 'or type one', options: [...new Set([...ctx.schoolRoles, ...c.school.roles])].map((r) => ({ value: r, label: r.replace(/_/g, ' ') })) },
-          ], { confirm: 'Save', text: c.school.roles.length ? `Now: ${c.school.roles.join(', ')}` : 'No school roles yet.' });
+          const v = await ask(T('c.schoolRoleTitle', { name }), [
+            { name: 'op', label: T('do'), type: 'chips', options: doOptions(['add', 'give'], ['remove', 'take']) },
+            { name: 'role', label: T('c.role'), type: 'chips', free: true, options: [...new Set([...ctx.schoolRoles, ...c.school.roles])].map((r) => ({ value: r, label: r.replace(/_/g, ' ') })) },
+          ], { confirm: T('save'), text: c.school.roles.length ? T('now', { what: c.school.roles.join(', ') }) : '' });
           if (v) await act('schoolRole', { target, role: v.role, remove: v.op === 'remove' });
         },
       }) : null,
@@ -507,79 +575,79 @@ function characterGroups(ctx: Context, c: CharacterDetails, target: number | str
 
   const magic: (HTMLElement | null)[] = [];
   if (can('admin.spells') && c.spells) {
-    magic.push(btn('Spells', {
+    magic.push(btn(T('f.spells'), {
       icon: 'wand', onClick: async () => {
         const known = c.spells ?? [];
-        const v = await ask(`Spells for ${name}`, [
-          { name: 'op', label: 'Do', type: 'chips', options: [{ value: 'learn', label: 'Teach' }, { value: 'forget', label: 'Take away' }] },
-          { name: 'spell', label: 'Spell', required: true, placeholder: 'Lumos', suggest: [...new Set([...ctx.spells, ...known])].sort() },
-          { name: 'lesson', label: 'When teaching', type: 'chips', value: 'no', options: [{ value: 'no', label: 'Just unlock it' }, { value: 'yes', label: 'Play the lesson' }] },
-        ], { confirm: 'Do it', text: known.length ? `Knows ${known.length}: ${known.join(', ')}` : "Doesn't know any spells yet." });
+        const v = await ask(T('c.spellsTitle', { name }), [
+          { name: 'op', label: T('do'), type: 'chips', options: doOptions(['learn', 'c.teach'], ['forget', 'take']) },
+          { name: 'spell', label: T('c.spell'), required: true, placeholder: 'Lumos', suggest: [...new Set([...ctx.spells, ...known])].sort() },
+          { name: 'lesson', label: T('c.whenTeaching'), type: 'chips', value: 'no', options: doOptions(['no', 'c.justUnlock'], ['yes', 'c.playLesson']) },
+        ], { confirm: T('confirm'), text: known.length ? T('now', { what: `${known.length}: ${known.join(', ')}` }) : '' });
         if (v) await act('spell', { target, spell: v.spell, remove: v.op === 'forget', lesson: v.lesson === 'yes' });
       },
     }));
   }
   if (can('admin.level') && c.level) {
-    magic.push(btn(`Level ${c.level.level}`, {
-      icon: 'star', title: 'Set their level, or give or take XP', onClick: async () => {
-        const v = await ask(`Level for ${name}`, [
-          { name: 'mode', label: 'Do', type: 'chips', options: [{ value: 'set', label: 'Set level' }, { value: 'add', label: 'Give XP' }, { value: 'take', label: 'Take XP' }] },
-          { name: 'value', label: 'Level or XP', type: 'number', required: true, value: String(c.level!.level) },
-        ], { confirm: 'Do it', text: `Level ${c.level!.level} of ${c.level!.maxLevel} (${c.level!.title}), ${c.level!.xp.toLocaleString()} XP. Setting a level skips level-up rewards.` });
+    magic.push(btn(`${T('f.level')} ${c.level.level}`, {
+      icon: 'star', title: T('c.levelHint'), onClick: async () => {
+        const v = await ask(T('c.levelTitle', { name }), [
+          { name: 'mode', label: T('do'), type: 'chips', options: doOptions(['set', 'c.setLevel'], ['add', 'c.giveXp'], ['take', 'c.takeXp']) },
+          { name: 'value', label: T('c.levelOrXp'), type: 'number', required: true, value: String(c.level!.level) },
+        ], { confirm: T('confirm'), text: `${T('now', { what: `${c.level!.level} / ${c.level!.maxLevel} (${c.level!.title}), ${c.level!.xp.toLocaleString(language())} XP` })} ${T('c.levelText')}` });
         if (v) await act('level', { target, mode: v.mode, value: Number(v.value) });
       },
     }));
   }
-  if (magic.length) groups.push(['Magic', magic]);
+  if (magic.length) groups.push([T('g.magic'), magic]);
 
   if (can('admin.jobs')) {
-    const jobOptions = ctx.jobs.flatMap((j) => (j.grades.length ? j.grades : [{ grade: 0, label: '' }]).map((g) => ({ value: `${j.name}:${g.grade}`, label: `${j.label}${g.label && g.label !== j.label ? ` · ${g.label}` : ''}${j.grades.length > 1 ? ` (grade ${g.grade})` : ''}` })));
+    const jobOptions = ctx.jobs.flatMap((j) => (j.grades.length ? j.grades : [{ grade: 0, label: '' }]).map((g) => ({ value: `${j.name}:${g.grade}`, label: `${j.label}${g.label && g.label !== j.label ? ` · ${g.label}` : ''}${j.grades.length > 1 ? ` (${g.grade})` : ''}` })));
     const gangOptions = ctx.gangs.flatMap((j) => (j.grades.length ? j.grades : [{ grade: 0, label: '' }]).map((g) => ({ value: `${j.name}:${g.grade}`, label: `${j.label}${g.label && g.label !== j.label ? ` · ${g.label}` : ''}` })));
     const hasJob = !!c.job && c.job.name !== ctx.defaultJob;
-    groups.push(['Work', [
-      btn('Job', {
+    groups.push([T('g.work'), [
+      btn(T('f.job'), {
         icon: 'case', onClick: async () => {
-          const v = await ask(`Job for ${name}`, [
-            { name: 'job', label: 'Job and grade', type: 'select', value: c.job ? `${c.job.name}:${c.job.grade}` : undefined, options: jobOptions },
-          ], { confirm: 'Set job', text: `Now: ${c.job ? ranked(c.job) : 'none'}. Staff can give any job, whatever its requirements.` });
+          const v = await ask(T('c.jobTitle', { name }), [
+            { name: 'job', label: T('c.jobAndGrade'), type: 'select', value: c.job ? `${c.job.name}:${c.job.grade}` : undefined, options: jobOptions },
+          ], { confirm: T('save'), text: `${c.job ? `${T('now', { what: ranked(c.job) })} ` : ''}${T('c.jobText')}` });
           if (v) { const [job, grade] = v.job!.split(':'); await act('job', { target, job, grade: Number(grade) }); }
         },
       }),
-      hasJob ? btn('Remove job', {
+      hasJob ? btn(T('c.removeJob'), {
         icon: 'close', onClick: async () => {
-          if (await confirmIt(`Take ${name}'s job away?`, `They stop being ${ranked(c.job!)} and go back to the default job.`, 'Remove job')) await act('job', { target, remove: true });
+          if (await confirmIt(T('c.removeJobTitle', { name }), T('c.removeJobText', { job: ranked(c.job!) }), T('c.removeJob'))) await act('job', { target, remove: true });
         },
       }) : null,
-      hasJob ? btn(c.job!.onDuty ? 'Off duty' : 'On duty', { icon: 'clock', onClick: () => void act('duty', { target, on: !c.job!.onDuty }) }) : null,
-      gangOptions.length > 1 ? btn('Group', {
-        icon: 'users', title: 'Their gang or group', onClick: async () => {
-          const v = await ask(`Group for ${name}`, [
-            { name: 'gang', label: 'Group and rank', type: 'select', value: c.gang ? `${c.gang.name}:${c.gang.grade}` : undefined, options: gangOptions },
-          ], { confirm: 'Set group' });
+      hasJob ? btn(c.job!.onDuty ? T('c.offDuty') : T('f.onDuty'), { icon: 'clock', onClick: () => void act('duty', { target, on: !c.job!.onDuty }) }) : null,
+      gangOptions.length > 1 ? btn(T('f.group'), {
+        icon: 'users', onClick: async () => {
+          const v = await ask(T('c.groupTitle', { name }), [
+            { name: 'gang', label: T('c.groupAndRank'), type: 'select', value: c.gang ? `${c.gang.name}:${c.gang.grade}` : undefined, options: gangOptions },
+          ], { confirm: T('save') });
           if (v) { const [gang, grade] = v.gang!.split(':'); await act('gang', gang === ctx.defaultGang ? { target, remove: true } : { target, gang, grade: Number(grade) }); }
         },
       }) : null,
     ]]);
   }
 
-  groups.push(['Money & items', [
-    can('admin.money') ? btn('Money', {
+  groups.push([T('g.money'), [
+    can('admin.money') ? btn(T('f.money'), {
       icon: 'coins', onClick: async () => {
-        const v = await ask(`Money for ${name}`, [
-          { name: 'op', label: 'Do', type: 'chips', options: [{ value: 'give', label: 'Give' }, { value: 'take', label: 'Take' }, { value: 'set', label: 'Set to' }] },
-          { name: 'account', label: 'Account', type: 'chips', options: Object.keys(c.money).map((k) => ({ value: k, label: k === 'gringotts' ? 'Gringotts' : k[0]!.toUpperCase() + k.slice(1) })) },
-          { name: 'amount', label: 'Amount', required: true, placeholder: '5g 3s 2k' },
-        ], { confirm: 'Do it', text: `Now: ${Object.entries(c.money).map(([k, m]) => `${k} ${m}`).join(' · ')}` });
+        const v = await ask(T('c.moneyTitle', { name }), [
+          { name: 'op', label: T('do'), type: 'chips', options: doOptions(['give', 'give'], ['take', 'take'], ['set', 'c.setTo']) },
+          { name: 'account', label: T('c.account'), type: 'chips', options: Object.keys(c.money).map((k) => ({ value: k, label: k === 'gringotts' ? 'Gringotts' : k[0]!.toUpperCase() + k.slice(1) })) },
+          { name: 'amount', label: T('c.amount'), required: true, placeholder: '5g 3s 2k' },
+        ], { confirm: T('confirm'), text: T('now', { what: Object.entries(c.money).map(([k, m]) => `${k} ${m}`).join(' · ') }) });
         if (v) await act('money', { target, account: v.account, amount: v.amount, op: v.op });
       },
     }) : null,
-    can('admin.items') ? btn('Item', {
+    can('admin.items') ? btn(T('c.item'), {
       icon: 'box', onClick: async () => {
-        const v = await ask(`Items for ${name}`, [
-          { name: 'op', label: 'Do', type: 'chips', options: [{ value: 'give', label: 'Give' }, { value: 'take', label: 'Take' }] },
-          { name: 'item', label: 'Item', type: 'select', options: ctx.items.map((i) => ({ value: i.name, label: `${i.label} (${i.name})` })) },
-          { name: 'count', label: 'How many', type: 'number', value: '1' },
-        ], { confirm: 'Do it' });
+        const v = await ask(T('c.itemTitle', { name }), [
+          { name: 'op', label: T('do'), type: 'chips', options: doOptions(['give', 'give'], ['take', 'take']) },
+          { name: 'item', label: T('c.item'), type: 'select', options: ctx.items.map((i) => ({ value: i.name, label: `${i.label} (${i.name})` })) },
+          { name: 'count', label: T('c.howMany'), type: 'number', value: '1' },
+        ], { confirm: T('confirm') });
         if (v) await act('item', { target, item: v.item, count: Number(v.count) || 1, take: v.op === 'take' });
       },
     }) : null,
@@ -588,8 +656,8 @@ function characterGroups(ctx: Context, c: CharacterDetails, target: number | str
 }
 
 function copyable(text: string, copy: (t: string) => void): HTMLElement {
-  const b = el('button', { type: 'button', class: 'sbx-copy', title: 'Copy' }, el('span', {}, text), icon('copy'));
-  b.addEventListener('click', () => { copy(text); toast('Copied.'); });
+  const b = el('button', { type: 'button', class: 'sbx-copy', title: T('copy') }, el('span', {}, text), icon('copy'));
+  b.addEventListener('click', () => { copy(text); toast(T('copied')); });
   return b;
 }
 
@@ -604,17 +672,18 @@ export function historyScreen(ctx: Context) {
   let rows: ActionRecord[] = [];
   let total = 0;
   const list = el('div', { class: 'sbx-list' });
-  const more = btn('Load more', { kind: 'quiet', onClick: () => { offset = rows.length; void load(true); } });
-  const search = el('input', { type: 'search', class: 'sbx-search', placeholder: 'Search names, reasons, ids, staff…' }) as HTMLInputElement;
+  const more = btn(T('more'), { kind: 'quiet', onClick: () => { offset = rows.length; void load(true); } });
+  const search = el('input', { type: 'search', class: 'sbx-search', placeholder: T('history.search') }) as HTMLInputElement;
+  const count = el('span', { class: 'sbx-count' });
   const chips = el('div', { class: 'sbx-chips' });
   const chip = (value: string, labelText: string) => {
-    const c = el('button', { type: 'button', class: `sbx-chip${value === kind && !active ? ' on' : ''}` }, labelText);
+    const c = el('button', { type: 'button', class: `sbx-chip sb-ribbon${value === kind && !active ? ' on' : ''}` }, labelText);
     c.addEventListener('click', () => { kind = value === 'active' ? 'ban' : value; active = value === 'active'; offset = 0; paintChips(); void load(); });
     c.dataset.v = value;
     return c;
   };
   const paintChips = () => chips.querySelectorAll<HTMLElement>('.sbx-chip').forEach((c) => c.classList.toggle('on', active ? c.dataset.v === 'active' : c.dataset.v === kind));
-  chips.append(chip('all', 'All'), chip('active', 'Bans in force'), chip('ban', 'Bans'), chip('warn', 'Warns'), chip('kick', 'Kicks'), chip('note', 'Notes'), chip('edit', 'Edits'));
+  chips.append(chip('all', T('all')), chip('active', T('history.active')), ...(['ban', 'warn', 'kick', 'note', 'edit'] as const).map((k) => chip(k, T(`kinds.${k}`))));
   let timer = 0;
   search.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(() => { offset = 0; void load(); }, 300); });
 
@@ -622,11 +691,12 @@ export function historyScreen(ctx: Context) {
     const r = await ctx.backend.history({ kind, search: search.value.trim(), active, offset }).catch(() => ({ rows: [], total: 0 }));
     rows = append ? [...rows, ...r.rows] : r.rows;
     total = r.total;
-    list.replaceChildren(...(rows.length ? rows.map((a) => historyItem(ctx, a, () => void load(), true)) : [el('div', { class: 'sbx-empty' }, 'Nothing here.')]));
+    count.textContent = total ? String(total) : '';
+    list.replaceChildren(...(rows.length ? rows.map((a) => historyItem(ctx, a, () => { offset = 0; void load(); }, true)) : [el('div', { class: 'sbx-empty' }, T('nothing'))]));
     more.hidden = rows.length >= total;
   }
 
-  const root = el('section', { class: 'sbx-screen' }, el('div', { class: 'sbx-row-head' }, el('h2', {}, 'History')), search, chips, list, more);
+  const root = el('section', { class: 'sbx-screen' }, el('div', { class: 'sbx-row-head' }, el('h2', {}, T('history')), count), search, chips, list, more);
   return { root, load: () => { offset = 0; void load(); } };
 }
 
@@ -637,30 +707,30 @@ export function historyScreen(ctx: Context) {
 export function reportsScreen(ctx: Context, onOpen: (q: { source?: number; accountId?: string }) => void) {
   let all = false;
   const list = el('div', { class: 'sbx-list' });
-  const toggle = el('label', { class: 'sbx-toggle' }, el('input', { type: 'checkbox' }), el('span', {}, 'Show closed'));
+  const toggle = el('label', { class: 'sbx-toggle' }, el('input', { type: 'checkbox' }), el('span', {}, T('reports.showClosed')));
   (toggle.firstChild as HTMLInputElement).addEventListener('change', (e) => { all = (e.target as HTMLInputElement).checked; void load(); });
 
   const item = (r: ReportRecord) => el('div', { class: `sbx-report ${r.status}` },
-    el('div', { class: 'sbx-report-top' }, el('code', {}, r.ref), el('i', { class: `tag ${r.status} sb-stamp ${STAMP[r.status] ?? 'dim'}` }, r.status === 'claimed' ? `taken by ${r.handlerName}` : r.status), el('span', { class: 'sbx-dim' }, ago(r.createdAt))),
+    el('div', { class: 'sbx-report-top' }, el('code', {}, r.ref), el('i', { class: `tag ${r.status} sb-stamp ${STAMP[r.status] ?? 'dim'}` }, r.status === 'claimed' ? t('admin.menu.reportTaken', { name: r.handlerName ?? '?' }) : T(`reports.${r.status}`)), el('span', { class: 'sbx-dim', title: when(r.createdAt) }, ago(r.createdAt))),
     el('div', { class: 'sbx-report-who' },
       linkTo(r.reporterName, () => onOpen({ accountId: r.reporterId })),
-      r.targetName ? el('span', { class: 'sbx-dim' }, ' about ') : null,
+      r.targetName ? el('span', { class: 'sbx-dim' }, ' → ') : null,
       r.targetName ? linkTo(r.targetName, () => (r.targetId ? onOpen({ accountId: r.targetId }) : undefined)) : null),
     el('p', {}, r.message),
     r.note ? el('div', { class: 'sbx-report-note' }, icon('note'), r.note) : null,
     el('div', { class: 'sbx-btns' },
-      r.status === 'open' ? btn('Take it', { icon: 'flag', onClick: async () => { if (told(await ctx.backend.act('report', { ref: r.ref, status: 'claimed' }))) void load(); } }) : null,
-      r.status !== 'closed' ? btn('Close', { icon: 'check', kind: 'gold', onClick: async () => {
-        const v = await ask(`Close ${r.ref}`, [{ name: 'note', label: 'What you did (the player sees this)', type: 'textarea', placeholder: 'Spoke to them, warned them…' }], { confirm: 'Close report' });
+      r.status === 'open' ? btn(t('admin.menu.reportTake'), { icon: 'flag', onClick: async () => { if (told(await ctx.backend.act('report', { ref: r.ref, status: 'claimed' }))) void load(); } }) : null,
+      r.status !== 'closed' ? btn(T('close'), { icon: 'check', kind: 'gold', onClick: async () => {
+        const v = await ask(T('reports.closeTitle', { ref: r.ref }), [{ name: 'note', label: T('reports.closeNote'), type: 'textarea', placeholder: T('reports.closeHint') }], { confirm: T('reports.closeGo') });
         if (v && told(await ctx.backend.act('report', { ref: r.ref, status: 'closed', note: v.note }))) void load();
-      } }) : btn('Reopen', { icon: 'undo', kind: 'quiet', onClick: async () => { if (told(await ctx.backend.act('report', { ref: r.ref, status: 'open' }))) void load(); } })));
+      } }) : btn(T('reports.reopen'), { icon: 'undo', kind: 'quiet', onClick: async () => { if (told(await ctx.backend.act('report', { ref: r.ref, status: 'open' }))) void load(); } })));
 
   async function load() {
     const rows = await ctx.backend.reports(all).catch(() => []);
-    list.replaceChildren(...(rows.length ? rows.map(item) : [el('div', { class: 'sbx-empty' }, all ? 'No reports yet.' : 'No open reports. All quiet.')]));
+    list.replaceChildren(...(rows.length ? rows.map(item) : [el('div', { class: 'sbx-empty' }, all ? T('nothing') : t('admin.menu.reportsNone'))]));
   }
-  const root = el('section', { class: 'sbx-screen' }, el('div', { class: 'sbx-row-head' }, el('h2', {}, 'Reports'), toggle),
-    el('p', { class: 'sbx-hint' }, 'Players send these with /report. Take one so other staff know you have it.'), list);
+  const root = el('section', { class: 'sbx-screen' }, el('div', { class: 'sbx-row-head' }, el('h2', {}, t('admin.menu.tab.reports')), toggle),
+    el('p', { class: 'sbx-hint' }, T('reports.hint')), list);
   return { root, load: () => void load() };
 }
 
@@ -679,68 +749,115 @@ export function serverScreen(ctx: Context, refresh: () => void) {
   const blocks: HTMLElement[] = [];
 
   if (can('admin.announce')) {
-    const t = el('textarea', { rows: '2', maxlength: '400', placeholder: 'Everyone sees this on screen and in chat.' }) as HTMLTextAreaElement;
-    blocks.push(el('div', { class: 'sbx-block' }, el('h3', {}, icon('megaphone'), 'Announce'), t,
-      el('div', { class: 'sbx-btns' }, btn('Announce', { kind: 'gold', icon: 'megaphone', onClick: async () => { if (t.value.trim() && told(await ctx.backend.act('announce', { text: t.value }))) t.value = ''; } }))));
+    const tx = el('textarea', { rows: '2', maxlength: '400', placeholder: t('admin.menu.announcePlaceholder') }) as HTMLTextAreaElement;
+    const left = el('small', { class: 'sbx-dim' });
+    tx.addEventListener('input', () => { left.textContent = tx.value.length > 300 ? String(400 - tx.value.length) : ''; });
+    blocks.push(el('div', { class: 'sbx-block' }, el('h3', {}, icon('megaphone'), t('admin.menu.announceTitle')), tx,
+      el('div', { class: 'sbx-btns' }, btn(t('admin.menu.announceSend'), { kind: 'gold', icon: 'megaphone', onClick: async () => { if (tx.value.trim() && told(await ctx.backend.act('announce', { text: tx.value }))) { tx.value = ''; left.textContent = ''; } } }), left)));
   }
   if (can('admin.server')) {
     const mins = [1, 5, 15, 30, 60];
-    blocks.push(el('div', { class: 'sbx-block' }, el('h3', {}, icon('power'), 'Restart'), restartInfo,
+    blocks.push(el('div', { class: 'sbx-block' }, el('h3', {}, icon('power'), T('server.restart')), restartInfo,
       el('div', { class: 'sbx-btns' }, ...mins.map((m) => btn(`${m} min`, { onClick: async () => {
-        const v = await ask(`Restart in ${m} minute${m === 1 ? '' : 's'}?`, [{ name: 'reason', label: 'Reason (for the log)', placeholder: 'Update, config change…' }], { confirm: 'Schedule it' });
+        const v = await ask(T('server.restartTitle', { minutes: m }), [{ name: 'reason', label: T('server.restartReason'), placeholder: T('server.restartHint') }], { confirm: T('confirm') });
         if (v && told(await ctx.backend.act('restart', { minutes: m, reason: v.reason }))) refresh();
-      } })), btn('Cancel', { kind: 'quiet', icon: 'undo', onClick: async () => { if (told(await ctx.backend.act('cancelRestart', {}))) refresh(); } })),
-      el('p', { class: 'sbx-hint' }, 'Players get warned on screen as it gets close. At zero everyone is saved and the server restarts.'),
-      el('div', { class: 'sbx-btns' }, btn('Kick everyone', { kind: 'danger', icon: 'boot', onClick: async () => {
-        const v = await ask('Kick everyone?', [{ name: 'reason', label: 'Reason', required: true, value: 'Server maintenance' }], { confirm: 'Kick everyone', danger: true });
+      } })), btn(T('cancel'), { kind: 'quiet', icon: 'undo', onClick: async () => { if (told(await ctx.backend.act('cancelRestart', {}))) refresh(); } })),
+      el('p', { class: 'sbx-hint' }, T('server.restartText')),
+      el('div', { class: 'sbx-btns' }, btn(T('server.kickAll'), { kind: 'danger', icon: 'boot', onClick: async () => {
+        const v = await ask(`${T('server.kickAll')}?`, [{ name: 'reason', label: T('reason'), placeholder: T('server.restartHint') }], { confirm: T('server.kickAll'), danger: true });
         if (v) told(await ctx.backend.act('kickall', { reason: v.reason }));
       } }))));
   }
   if (can('admin.world')) {
     const hour = el('input', { type: 'number', min: '0', max: '23', placeholder: 'hh' }) as HTMLInputElement;
     const minute = el('input', { type: 'number', min: '0', max: '59', placeholder: 'mm' }) as HTMLInputElement;
-    const weather = el('input', { type: 'text', placeholder: 'Weather name', list: 'sbx-weather' }) as HTMLInputElement;
+    const weather = el('input', { type: 'text', placeholder: T('server.weather'), list: 'sbx-weather' }) as HTMLInputElement;
     const dl = el('datalist', { id: 'sbx-weather' }, ...ctx.weather.map((w) => el('option', { value: w })));
-    const presets: [string, number][] = [['Dawn', 6], ['Noon', 12], ['Dusk', 19], ['Night', 23]];
-    blocks.push(el('div', { class: 'sbx-block' }, el('h3', {}, icon('sun'), 'World'), clockInfo,
-      el('div', { class: 'sbx-inline' }, hour, el('span', {}, ':'), minute, btn('Set time', { onClick: async () => { if (told(await ctx.backend.act('time', { hour: Number(hour.value), minute: Number(minute.value || 0) }))) refresh(); } })),
-      el('div', { class: 'sbx-btns' }, ...presets.map(([n, h]) => btn(n, { kind: 'quiet', onClick: async () => { if (told(await ctx.backend.act('time', { hour: h, minute: 0 }))) refresh(); } }))),
-      el('div', { class: 'sbx-inline' }, weather, dl, btn('Set weather', { onClick: async () => { if (weather.value.trim() && told(await ctx.backend.act('weather', { weather: weather.value }))) refresh(); } })),
-      el('p', { class: 'sbx-hint' }, 'If sb-school runs the school day, its clock takes the time back at its next tick.')));
+    const presets: [string, number][] = [['dawn', 6], ['noon', 12], ['dusk', 19], ['night', 23]];
+    blocks.push(el('div', { class: 'sbx-block' }, el('h3', {}, icon('sun'), T('server.world')), clockInfo,
+      el('div', { class: 'sbx-inline' }, hour, el('span', {}, ':'), minute, btn(T('server.setTime'), { onClick: async () => { if (told(await ctx.backend.act('time', { hour: Number(hour.value), minute: Number(minute.value || 0) }))) refresh(); } })),
+      el('div', { class: 'sbx-btns' }, ...presets.map(([n, h]) => btn(T(`server.${n}`), { kind: 'quiet', onClick: async () => { if (told(await ctx.backend.act('time', { hour: h, minute: 0 }))) refresh(); } }))),
+      el('div', { class: 'sbx-inline' }, weather, dl, btn(T('server.setWeather'), { onClick: async () => { if (weather.value.trim() && told(await ctx.backend.act('weather', { weather: weather.value }))) refresh(); } })),
+      el('p', { class: 'sbx-hint' }, T('server.schoolClock'))));
   }
-  if (!blocks.length) blocks.push(el('div', { class: 'sbx-empty' }, 'Nothing here for your role.'));
+  if (!blocks.length) blocks.push(el('div', { class: 'sbx-empty' }, T('server.nothing')));
 
-  const root = el('section', { class: 'sbx-screen' }, el('div', { class: 'sbx-row-head' }, el('h2', {}, 'Server')), ...blocks);
+  const root = el('section', { class: 'sbx-screen' }, el('div', { class: 'sbx-row-head' }, el('h2', {}, t('admin.menu.tab.server'))), ...blocks);
   return {
     root,
     set(s: ServerState) {
-      restartInfo.textContent = s.restart ? `Restart in ${Math.ceil(s.restart.in / 60)} min (${s.restart.reason}).` : 'No restart scheduled.';
+      restartInfo.textContent = s.restart ? t('admin.menu.restart', { minutes: Math.ceil(s.restart.in / 60), reason: s.restart.reason }) : T('server.noRestart');
       restartInfo.classList.toggle('warn', !!s.restart);
-      clockInfo.textContent = s.clock ? `Game time ${String(s.clock.hour).padStart(2, '0')}:${String(s.clock.minute).padStart(2, '0')}${s.clock.weather ? ` · weather ${s.clock.weather}` : ''}` : '';
+      clockInfo.textContent = s.clock ? `${T('server.gameTime')} ${String(s.clock.hour).padStart(2, '0')}:${String(s.clock.minute).padStart(2, '0')}${s.clock.weather ? ` · ${s.clock.weather}` : ''}` : '';
     },
   };
 }
 
 /* =====================================================================================
- * Activity
+ * The audit log
  * ===================================================================================== */
+
+/** What they did, in the reader's language when the line carries a code we know. */
+const verb = (a: Activity) => {
+  if (!a.code) return a.action;
+  const key = `admin.log.${a.code}`;
+  const s = t(key);
+  return s === key ? a.action : s;
+};
 
 export function activityLine(a: Activity): HTMLElement {
   return el('div', { class: 'sbx-act' },
-    el('span', { class: `via ${a.via}`, title: a.via }, a.via === 'web' ? 'web' : a.via === 'console' ? 'con' : 'game'),
-    el('span', { class: 'sbx-act-text' }, el('b', {}, a.by), ` ${a.action}`, a.target ? el('b', {}, ` ${a.target}`) : null, a.detail ? el('span', { class: 'sbx-dim' }, ` · ${a.detail}`) : null),
-    el('span', { class: 'sbx-dim' }, ago(a.at)));
+    el('span', { class: `via ${a.via}`, title: T(`via.${a.via}`) }, a.via === 'web' ? 'web' : a.via === 'console' ? 'con' : 'game'),
+    el('span', { class: 'sbx-act-text' }, el('b', {}, a.by), ` ${verb(a)}`, a.target ? el('b', {}, ` ${a.target}`) : null, a.detail ? el('span', { class: 'sbx-dim' }, ` · ${a.detail}`) : null),
+    el('span', { class: 'sbx-dim', title: when(a.at) }, ago(a.at)));
 }
 
+/** Everything staff did, from the database: searchable, a page at a time, new lines on top as they happen. */
 export function activityScreen(ctx: Context) {
+  let rows: Activity[] = [];
+  let total = 0;
+  let via = '';
+  let seq = 0;
   const list = el('div', { class: 'sbx-list' });
-  const root = el('section', { class: 'sbx-screen' }, el('div', { class: 'sbx-row-head' }, el('h2', {}, 'Staff activity'), el('small', { class: 'sbx-dim' }, 'since the last restart')), list);
+  const count = el('span', { class: 'sbx-count' });
+  const search = el('input', { type: 'search', class: 'sbx-search', placeholder: T('log.search') }) as HTMLInputElement;
+  const more = btn(T('more'), { kind: 'quiet', onClick: () => void load(true) });
+  const chips = el('div', { class: 'sbx-chips' }, ...(['', 'game', 'web', 'console'] as const).map((v) => {
+    const c = el('button', { type: 'button', class: `sbx-chip sb-ribbon${v === via ? ' on' : ''}` }, v ? T(`via.${v}`) : T('all'));
+    c.addEventListener('click', () => { via = v; chips.querySelectorAll('.sbx-chip').forEach((x) => x.classList.toggle('on', x === c)); void load(); });
+    return c;
+  }));
+  const filtered = () => !!search.value.trim() || !!via;
+
+  async function load(append = false) {
+    const mine = ++seq;
+    const r = await ctx.backend.activity({ search: search.value.trim(), via, offset: append ? rows.length : 0 }).catch(() => null);
+    if (mine !== seq) return;
+    const got = r && Array.isArray(r.rows) ? r : { rows: [] as Activity[], total: 0 };
+    rows = append ? [...rows, ...got.rows] : got.rows;
+    total = got.total;
+    count.textContent = total ? String(total) : '';
+    list.replaceChildren(...(rows.length ? rows.map(activityLine) : [el('div', { class: 'sbx-empty' }, filtered() ? T('nothing') : T('log.quiet'))]));
+    more.hidden = rows.length >= total;
+  }
+  let timer = 0;
+  search.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(() => void load(), 300); });
+
+  const root = el('section', { class: 'sbx-screen' },
+    el('div', { class: 'sbx-row-head' }, el('h2', {}, T('log.title')), count),
+    el('p', { class: 'sbx-hint' }, T('log.hint')),
+    search, chips, list, more);
   return {
     root,
-    async load() {
-      const rows = await ctx.backend.activity().catch(() => []);
-      list.replaceChildren(...(rows.length ? rows.map(activityLine) : [el('div', { class: 'sbx-empty' }, 'Quiet so far.')]));
+    load: () => load(),
+    /** A line that just happened: on top, unless a search is narrowing the list. */
+    prepend(a: Activity) {
+      if (filtered()) return;
+      list.querySelector('.sbx-empty')?.remove();
+      rows.unshift(a);
+      total++;
+      count.textContent = String(total);
+      list.prepend(activityLine(a));
     },
-    prepend(a: Activity) { list.querySelector('.sbx-empty')?.remove(); list.prepend(activityLine(a)); while (list.children.length > 200) list.lastElementChild!.remove(); },
   };
 }

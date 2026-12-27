@@ -1,6 +1,7 @@
 import type { BillboardInfo, SpellBoxBillboardsApi, SpellBoxServerApi } from '@spellbox/sdk';
 import { loadConfig } from '@spellbox/sdk/config';
-import { cleanContent, describeContent, TEMPLATES, TEMPLATE_NAMES, type BoardContent, type LiveData } from '../shared/content.js';
+import { locales } from '../locales/index.js';
+import { cleanContent, describeContent, TEMPLATES, TEMPLATE_NAMES, type BoardContent, type LiveData, type Refusal } from '../shared/content.js';
 import { centreOf, checkModel, norm, poseFor, type BoardModel, type Pose, type Vec3 } from '../shared/placement.js';
 import { billboardsSchema, DEFAULTS, MODEL_NAME, type BillboardsConfig } from './config.js';
 
@@ -87,6 +88,7 @@ const round = (n: number, places = 1) => Math.round(n * 10 ** places) / 10 ** pl
  * spawns for everyone, with a picture or a live page painted onto it by every player's game.
  */
 export async function register(sb: SpellBoxServerApi, options: BillboardsOptions): Promise<Billboards> {
+  sb.i18n.register('sb-billboards', locales);
   const log = sb.logger('sb-billboards');
   const config = options.config !== undefined
     ? (() => { const r = billboardsSchema.safeParse(options.config); if (!r.success) throw new Error(`${r.error.issues[0]!.path.join('.')}: ${r.error.issues[0]!.message}`); return r.data; })()
@@ -239,8 +241,11 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
 
   /* ---------------- changes (shared by staff and the export) ---------------- */
 
-  type Fail = { ok: false; reason: string };
-  const fail = (reason: string): Fail => ({ ok: false, reason });
+  /** A refusal: English in `reason` (for logs, the export, other resources) and the locale line staff are shown. */
+  type Fail = Refusal;
+  type Vars = Record<string, string | number>;
+  const fail = (key: string, reason: string, vars?: Vars): Fail => ({ ok: false, reason, key: `billboards.e.${key}`, ...(vars ? { vars } : {}) });
+  const say = (source: number, key: string, vars?: Vars) => sb.i18n.t(source, key, vars);
   type By = { source: number; name: string };
 
   /*
@@ -250,9 +255,11 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
    */
   interface Snapshot { id: string; model: string; label: string; area: string; pose: Pose; scale: number; content: BoardContent; createdBy: string }
   type UndoStep =
-    | { kind: 'created'; id: string; what: string }
-    | { kind: 'changed'; before: Snapshot; what: string }
-    | { kind: 'removed'; before: Snapshot; what: string };
+    | { kind: 'created'; id: string; what: string; did: Did; label: string }
+    | { kind: 'changed'; before: Snapshot; what: string; did: Did; label: string }
+    | { kind: 'removed'; before: Snapshot; what: string; did: Did; label: string };
+  /** What a step was, for the undo button in the reader's language (billboards.undo.<did>). */
+  type Did = 'put' | 'moved' | 'changed' | 'took';
   const undoLists = new Map<number, UndoStep[]>();
   const snap = (b: Board): Snapshot => ({
     id: b.id, model: b.model, label: b.label, area: b.area, pose: { ...b.pose }, scale: b.scale,
@@ -265,16 +272,17 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
     while (list.length > config.undoSteps) list.shift();
     undoLists.set(by.source, list);
   };
-  const lastUndo = (source: number) => undoLists.get(source)?.at(-1)?.what ?? null;
+  const whatOf = (source: number, step: UndoStep) => say(source, `billboards.undo.${step.did}`, { label: step.label });
+  const lastUndo = (source: number) => { const step = undoLists.get(source)?.at(-1); return step ? whatOf(source, step) : null; };
 
   const create = async (input: { model: string; centre: Vec3; facing: number; scale?: number; content: unknown; label?: string; area?: string }, by: By): Promise<{ ok: true; id: string } | Fail> => {
     const m = model(input.model);
-    if (!m) return fail(`There's no board model called "${input.model}".`);
-    if (boards.size >= config.maxBoards) return fail(`The server is at its limit of ${config.maxBoards} boards (maxBoards).`);
+    if (!m) return fail('noModel', `There's no board model called "${input.model}".`, { name: String(input.model) });
+    if (boards.size >= config.maxBoards) return fail('full', `The server is at its limit of ${config.maxBoards} boards (maxBoards).`, { max: config.maxBoards });
     const c = cleanContent(input.content, { allowUrls: config.allowUrls, allowImageLinks: config.allowImageLinks, images: world ? images() : undefined });
     if (!c.ok) return c;
     const scale = input.scale ?? 1;
-    if (!num(scale, 0.05, 50)) return fail('Size is 0.05 to 50.');
+    if (!num(scale, 0.05, 50)) return fail('size', 'Size is 0.05 to 50.');
     let id = newId();
     while (boards.has(id)) id = newId();
     const b: Board = {
@@ -286,7 +294,7 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
     boards.set(id, b);
     spawn(b);
     announce(b);
-    remember(by, { kind: 'created', id, what: `put up "${b.label}"` });
+    remember(by, { kind: 'created', id, what: `put up "${b.label}"`, did: 'put', label: b.label });
     log.info(`${by.name} put up board ${id} (${b.model}) "${b.label}"`);
     sb.emit('billboards:placed', info(b), by.source);
     return { ok: true, id };
@@ -294,9 +302,9 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
 
   const update = async (id: string, changes: { content?: unknown; label?: string; scale?: number; centre?: Vec3; facing?: number; area?: string }, by: By): Promise<{ ok: true } | Fail> => {
     const b = boards.get(id);
-    if (!b) return fail(`There's no board ${id}.`);
+    if (!b) return fail('noBoard', `There's no board ${id}.`, { id });
     const m = model(b.model);
-    if (!m) return fail(`Board ${id}'s model "${b.model}" is missing.`);
+    if (!m) return fail('modelMissing', `Board ${id}'s model "${b.model}" is missing.`, { id, name: b.model });
     let content = b.content;
     if (changes.content !== undefined) {
       const c = cleanContent(changes.content, { allowUrls: config.allowUrls, allowImageLinks: config.allowImageLinks, images: world ? images() : undefined });
@@ -304,7 +312,7 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
       content = c.content;
     }
     const scale = changes.scale ?? b.scale;
-    if (!num(scale, 0.05, 50)) return fail('Size is 0.05 to 50.');
+    if (!num(scale, 0.05, 50)) return fail('size', 'Size is 0.05 to 50.');
     const before = snap(b);
     // Resizing keeps the picture's middle where it was.
     const was = centreOf(m, b.scale, b.pose);
@@ -324,7 +332,7 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
     if (moved) reposition(b, sameArea);
     // A new name alone changes nothing anyone's game draws.
     if (moved || contentChanged) announce(b);
-    remember(by, { kind: 'changed', before, what: `${moved ? 'moved' : 'changed'} "${before.label}"` });
+    remember(by, { kind: 'changed', before, what: `${moved ? 'moved' : 'changed'} "${before.label}"`, did: moved ? 'moved' : 'changed', label: before.label });
     log.info(`${by.name} ${moved ? 'moved' : 'changed'} board ${id}`);
     sb.emit('billboards:placed', info(b), by.source);
     return { ok: true };
@@ -338,28 +346,28 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
     await db.deleteFrom('sb_billboards').where('id', '=', id).execute();
     try { world?.destroy(KEY(id)); } catch { /* already gone */ }
     everyone('sb-billboards:remove', { id });
-    if (record) remember(by, { kind: 'removed', before: snap(b), what: `took down "${b.label}"` });
+    if (record) remember(by, { kind: 'removed', before: snap(b), what: `took down "${b.label}"`, did: 'took', label: b.label });
     log.info(`${by.name} took down board ${id} "${b.label}"`);
     sb.emit('billboards:removed', id, by.source);
     return true;
   };
 
   /** Steps back the staff member's last change. Says what it undid, or why it couldn't. */
-  const undo = async (by: By): Promise<{ ok: true; message: string } | Fail> => {
+  const undo = async (by: By): Promise<{ ok: true; message: string; step: UndoStep; alreadyDown?: boolean } | Fail> => {
     const list = undoLists.get(by.source);
     const step = list?.pop();
-    if (!step) return fail('Nothing to undo.');
+    if (!step) return fail('noUndo', 'Nothing to undo.');
     if (step.kind === 'created') {
-      if (!boards.has(step.id)) return { ok: true, message: `Undid: ${step.what} (it was already down).` };
+      if (!boards.has(step.id)) return { ok: true, message: `Undid: ${step.what} (it was already down).`, step, alreadyDown: true };
       await remove(step.id, by, false);
-      return { ok: true, message: `Undid: ${step.what}.` };
+      return { ok: true, message: `Undid: ${step.what}.`, step };
     }
     const s = step.before;
     const m = model(s.model);
-    if (!m) { list!.push(step); return fail(`Can't undo that: the model "${s.model}" is gone.`); }
+    if (!m) { list!.push(step); return fail('undoModel', `Can't undo that: the model "${s.model}" is gone.`, { name: s.model }); }
     if (step.kind === 'changed') {
       const b = boards.get(s.id);
-      if (!b) return fail(`Can't undo that: board ${s.id} has been taken down since.`);
+      if (!b) return fail('undoGone', `Can't undo that: board ${s.id} has been taken down since.`, { id: s.id });
       const sameArea = b.area === s.area;
       const moved = !sameArea || b.scale !== s.scale || b.pose.x !== s.pose.x || b.pose.y !== s.pose.y || b.pose.z !== s.pose.z || b.pose.yaw !== s.pose.yaw;
       b.label = s.label; b.area = s.area; b.pose = { ...s.pose }; b.scale = s.scale; b.content = s.content;
@@ -369,11 +377,11 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
       announce(b);
       log.info(`${by.name} undid a change to board ${b.id}`);
       sb.emit('billboards:placed', info(b), by.source);
-      return { ok: true, message: `Undid: ${step.what}.` };
+      return { ok: true, message: `Undid: ${step.what}.`, step };
     }
     // Taken down: put it back exactly as it was, same id.
-    if (boards.has(s.id)) return fail(`Can't undo that: there's already a board ${s.id}.`);
-    if (boards.size >= config.maxBoards) { list!.push(step); return fail(`The server is at its limit of ${config.maxBoards} boards (maxBoards).`); }
+    if (boards.has(s.id)) return fail('undoExists', `Can't undo that: there's already a board ${s.id}.`, { id: s.id });
+    if (boards.size >= config.maxBoards) { list!.push(step); return fail('full', `The server is at its limit of ${config.maxBoards} boards (maxBoards).`, { max: config.maxBoards }); }
     const b: Board = { ...s, pose: { ...s.pose }, updatedAt: new Date().toISOString(), entity: 0 };
     await save(b);
     boards.set(b.id, b);
@@ -381,12 +389,12 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
     announce(b);
     log.info(`${by.name} put board ${b.id} back up`);
     sb.emit('billboards:placed', info(b), by.source);
-    return { ok: true, message: `Undid: ${step.what}.` };
+    return { ok: true, message: `Undid: ${step.what}.`, step };
   };
 
   const saveModel = async (name: string, raw: unknown): Promise<{ ok: true } | Fail> => {
-    if (!MODEL_NAME.test(name)) return fail('Model names are lower case letters, numbers, - and _ (40 at most).');
-    if (config.models[name]) return fail(`"${name}" comes from config/billboards.json. Change it there.`);
+    if (!MODEL_NAME.test(name)) return fail('modelName', 'Model names are lower case letters, numbers, - and _ (40 at most).');
+    if (config.models[name]) return fail('modelConfig', `"${name}" comes from config/billboards.json. Change it there.`, { name });
     const ok = checkModel(raw);
     if (!ok.ok) return ok;
     const data = JSON.stringify(ok.model);
@@ -411,10 +419,10 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
   };
 
   const removeModel = async (name: string): Promise<{ ok: true } | Fail> => {
-    if (config.models[name]) return fail(`"${name}" comes from config/billboards.json. Remove it there.`);
-    if (!saved.has(name)) return fail(`There's no model "${name}".`);
+    if (config.models[name]) return fail('modelConfig', `"${name}" comes from config/billboards.json. Change it there.`, { name });
+    if (!saved.has(name)) return fail('noModel', `There's no board model called "${name}".`, { name });
     const using = [...boards.values()].filter((b) => b.model === name).length;
-    if (using) return fail(`${using} board${using === 1 ? ' uses' : 's use'} "${name}". Take ${using === 1 ? 'it' : 'them'} down first.`);
+    if (using) return fail('modelInUse', `${using} board${using === 1 ? ' uses' : 's use'} "${name}". Take ${using === 1 ? 'it' : 'them'} down first.`, { count: using, name });
     saved.delete(name);
     await db.deleteFrom('sb_billboard_models').where('name', '=', name).execute();
     return { ok: true };
@@ -486,8 +494,14 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
   };
 
   const guard = <I, O>(fn: (source: number, input: I) => O | Promise<O>) => async (p: { source: number }, input: unknown): Promise<O | Fail> => {
-    if (!staff(p.source)) return fail('Billboards are a staff tool.');
-    return fn(p.source, (input ?? {}) as I);
+    const r = staff(p.source) ? await fn(p.source, (input ?? {}) as I) : fail('staffOnly', 'Billboards are a staff tool.');
+    // Staff read the refusal in their own language; the English stays for anything that logs it.
+    const no = r as Partial<Fail> | null;
+    if (no && no.ok === false && typeof no.key === 'string') {
+      const line = say(p.source, no.key, no.vars);
+      if (line !== no.key) return { ...no, reason: line } as Fail;
+    }
+    return r;
   };
 
   sb.callbacks.register('sb-billboards:open', guard((source, input: { lookingAt?: number }) => panel(source, typeof input.lookingAt === 'number' ? input.lookingAt : undefined)), { perSecond: 4 });
@@ -495,7 +509,7 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
   sb.callbacks.register('sb-billboards:place', guard(async (source, input: { id?: string; model?: string; centre?: unknown; facing?: unknown; scale?: unknown; content?: unknown; label?: string }) => {
     dropGhost(source);
     const centre = vec(input.centre);
-    if (!centre || !num(input.facing, -100000, 100000)) return fail("That spot didn't come through. Try again.");
+    if (!centre || !num(input.facing, -100000, 100000)) return fail('spot', "That spot didn't come through. Try again.");
     const area = world?.where(source)?.area ?? 'Overland';
     const scale = num(input.scale, 0.05, 50) ? input.scale as number : undefined;
     if (input.id) {
@@ -532,12 +546,14 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
 
   sb.callbacks.register('sb-billboards:undo', guard(async (source) => {
     const r = await undo(who(source));
-    return { ...r, undo: lastUndo(source) };
+    if (!r.ok) return { ...r, undo: lastUndo(source) };
+    const line = say(source, r.alreadyDown ? 'billboards.r.undidGone' : 'billboards.r.undid', { what: whatOf(source, r.step) });
+    return { ok: true as const, message: line.startsWith('billboards.') ? r.message : line, undo: lastUndo(source) };
   }), { perSecond: 8 });
 
   sb.callbacks.register('sb-billboards:remove', guard(async (source, input: { id?: string }) => {
     const ok = await remove(String(input.id ?? ''), who(source));
-    return ok ? { ok: true } : fail("That board's already gone.");
+    return ok ? { ok: true } : fail('gone', "That board's already gone.");
   }), { perSecond: 4 });
 
   sb.callbacks.register('sb-billboards:model', guard(async (source, input: { name?: string; model?: unknown }) => {
@@ -571,7 +587,7 @@ export async function register(sb: SpellBoxServerApi, options: BillboardsOptions
 
   const open = (_p: unknown, _args: string[], source: number) => { sb.push(source, 'sb-billboards:panel', {}); };
   for (const name of ['billboard', 'billboards', 'bb']) {
-    sb.commands.register(name, { help: 'Put up, move and change boards in the world (staff)', permission: PERMISSION }, open);
+    sb.commands.register(name, { help: 'billboards.cmd', permission: PERMISSION }, open);
   }
 
   sb.console.register('sbbillboards', async (args) => {
