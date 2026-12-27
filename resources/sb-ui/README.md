@@ -28,6 +28,12 @@ The progress bar sits above the meters and moves up with them while you ride, so
 
 The game is read ten times a second only while something is moving (sprinting, catching your breath, riding, just hit); otherwise five times a second, and less while the pause menu is up. Breath is worked out from the real time between reads, so it drains and refills at the same speed whatever the frame rate. Nothing is sent to the page unless it changed, and the page updates what's already drawn instead of rebuilding it: a purse change counts the coins up without touching the crest. Every animation moves only transform and opacity, and there's no background blur behind the card (the game behind it changes every frame, so a blur would be redrawn every frame). If the page ever has to be rebuilt, it gets the meters, settings and tracker straight back.
 
+## Voice chat
+
+When you speak, a gold sound wave appears below your character card. If the game reports your range, you also see Whisper, Normal or Shout. The list below shows up to four nearby speakers, closest first. You only see characters in your area and virtual world who are in range and audible to you. Muted speakers stay off the list.
+
+Both settings default to on, even with an older `config/hud.json`. Set `voice.nearby` to `false` to hide the names or `voice.show` to `false` to hide the whole indicator. These settings only affect the HUD.
+
 ## Config
 
 `config/hud.json` is written with the defaults on first start:
@@ -47,6 +53,7 @@ The game is read ten times a second only while something is moving (sprinting, c
   "crests": "crests/{house}.webp",
   "house": { "style": "text" },
   "spells": "auto",
+  "voice": { "show": true, "nearby": true },
   "hideGameHud": { "health": true, "spells": true, "groups": [], "useGameSettings": false },
   "fadeWhenIdle": 12
 }

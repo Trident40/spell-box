@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { hudSchema, DEFAULTS } from '../resources/sb-ui/server/config.js';
 import { FakeGame } from './fake-client.js';
+import { startVoice } from '../resources/sb-ui/server/voice.js';
 
 /* The HUD's client half: what it reads from the game and hands the page. */
 
-async function hudClient() {
+async function hudClient(Voice?: { isTalking(): boolean; getTier?(): number }) {
   const game = new FakeGame();
+  if (Voice) game.extra.Voice = Voice;
   const me = { hp: 150, sprinting: false, kneeling: false, reads: 0, map: 'hogwarts', mapReads: 0 };
   const sprint: boolean[] = [];
   Object.assign(game.extra, {
@@ -31,6 +33,105 @@ async function hudClient() {
   };
   return { game, me, sprint, got, card };
 }
+
+test('HUD: speech edges are immediate, tier changes and missed stops are polled', async () => {
+  let talking = false, tier = 0;
+  const { game, got } = await hudClient({ isTalking: () => talking, getTier: () => tier });
+  talking = true;
+  game.fromServer('voiceStart', {});
+  assert.deepEqual(got('hudVoice').at(-1), { talking: true, tier: 0, names: [] });
+  tier = 2;
+  await game.advance(200);
+  assert.equal(got('hudVoice').at(-1).tier, 2);
+  const count = got('hudVoice').length;
+  await game.advance(500);
+  assert.equal(got('hudVoice').length, count);
+  talking = false;
+  game.fromServer('voiceStop', {});
+  assert.deepEqual(got('hudVoice').at(-1), { talking: false, tier: null, names: [] });
+  talking = true;
+  await game.advance(550);
+  assert.equal(got('hudVoice').at(-1).talking, true);
+  talking = false;
+  await game.advance(200);
+  assert.equal(got('hudVoice').at(-1).talking, false);
+});
+
+test('HUD: speech without a tier, privacy switches and character selection', async () => {
+  const { game, got } = await hudClient({ isTalking: () => true });
+  const state = () => got('hudVoice').at(-1);
+  game.push('sb-ui:speakers', { names: ['Iris Reed'] });
+  assert.deepEqual(state(), { talking: true, tier: null, names: ['Iris Reed'] });
+  game.push('sb-ui:hud', { config: { voice: { nearby: false } } });
+  assert.deepEqual(state(), { talking: true, tier: null, names: [] });
+  game.push('sb-ui:hud', { config: { voice: { show: false } } });
+  game.fromServer('voiceStart', {});
+  game.push('sb-ui:speakers', { names: ['Iris Reed'] });
+  assert.deepEqual(state(), { talking: false, tier: null, names: [] });
+  game.push('sb-ui:hud', { config: {} });
+  assert.equal(state().talking, true);
+  game.push('characters');
+  await game.advance(600);
+  assert.deepEqual(state(), { talking: false, tier: null, names: [] });
+});
+
+test('HUD: older and partial settings inherit voice defaults', () => {
+  for (const raw of [{}, { voice: { nearby: false } }]) {
+    const result = hudSchema.safeParse(raw);
+    assert.ok(result.success);
+    assert.deepEqual(result.data.voice, { show: true, nearby: raw.voice?.nearby ?? true });
+  }
+  assert.equal(hudSchema.safeParse({ voice: { show: 'no' } }).success, false);
+});
+
+test('HUD: server sends only the closest audible names and clears them on changes', (t) => {
+  const sent: string[][] = [];
+  const players = Array.from({ length: 12 }, (_, source) => ({
+    source, data: { charinfo: { firstName: 'Student', lastName: String(source) } },
+    push: (event: string, payload: { names: string[] }) => {
+      if (source === 0 && event === 'sb-ui:speakers') sent.push(payload.names);
+    },
+  }));
+  const handles = players.map(({ source }) => ({
+    source, virtualWorld: source === 1 ? 2 : 1,
+    location: () => ({ areaId: source === 2 ? 'other' : 'castle', x: 0, y: 0, z: source === 6 ? 301 : source * 10 }),
+  }));
+  let deaf = false, range = 3;
+  const globals = globalThis as Record<string, unknown>;
+  const { PlayerManager, Voice } = globals;
+  t.after(() => {
+    if (PlayerManager === undefined) delete globals.PlayerManager; else globals.PlayerManager = PlayerManager;
+    if (Voice === undefined) delete globals.Voice; else globals.Voice = Voice;
+  });
+  type Handle = typeof handles[number];
+  globals.PlayerManager = { getById: (id: number) => handles[id] };
+  globals.Voice = {
+    isPlayerVoiceEnabled: (p: Handle) => p.source !== 3,
+    isPlayerTalking: () => true,
+    isPlayerMuted: (p: Handle) => p.source === 4,
+    isLocallyMuted: (listener: Handle, target: Handle) => listener.source === 0 && target.source === 5,
+    isPlayerDeaf: (p: Handle) => p.source === 0 && deaf,
+    getPlayerRange: () => range,
+  };
+  let tick!: () => void;
+  startVoice({
+    every: (_ms: number, fn: () => void) => { tick = fn; },
+    on: () => {}, getPlayers: () => players,
+  } as unknown as Parameters<typeof startVoice>[0]);
+  tick();
+  tick();
+  assert.deepEqual(sent, [['Student 7', 'Student 8', 'Student 9', 'Student 10']]);
+  deaf = true;
+  tick();
+  assert.deepEqual(sent.at(-1), []);
+  deaf = false;
+  range = 0.7;
+  tick();
+  assert.deepEqual(sent.at(-1), ['Student 7']);
+  handles[7]!.virtualWorld = 2;
+  tick();
+  assert.deepEqual(sent.at(-1), []);
+});
 
 test('HUD: health and where you are come from the game', async () => {
   const { game, me, got } = await hudClient();

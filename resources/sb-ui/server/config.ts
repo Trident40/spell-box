@@ -2,6 +2,7 @@ import type { ConfigSchema } from '@spellbox/sdk/config';
 
 /** sb-ui's config/hud.json: what the HUD shows, and the breath (stamina) rules. */
 export interface HudConfig {
+  voice: { show: boolean; nearby: boolean };
   health: {
     show: boolean;
     /** "184 / 220" next to the bar. */
@@ -100,6 +101,7 @@ function readHide(raw: unknown): HideGameHud | unknown {
 }
 
 export const DEFAULTS: HudConfig = {
+  voice: { show: true, nearby: true },
   health: { show: true, numbers: true, lowAt: 25 },
   stamina: { enabled: true, max: 100, sprintPerSecond: 12, jumpCost: 6, dodgeCost: 10, regenPerSecond: 18, regenDelay: 1.2, windedBelow: 30 },
   mounts: true,
@@ -124,6 +126,7 @@ export const hudSchema: ConfigSchema<HudConfig> = {
     const r = (raw ?? {}) as Partial<HudConfig>;
     const c: HudConfig = {
       ...DEFAULTS, ...r,
+      voice: { ...DEFAULTS.voice, ...r.voice },
       health: { ...DEFAULTS.health, ...(r.health ?? {}) },
       stamina: { ...DEFAULTS.stamina, ...(r.stamina ?? {}) },
       brand: { ...DEFAULTS.brand, ...(r.brand ?? {}) },
@@ -135,6 +138,11 @@ export const hudSchema: ConfigSchema<HudConfig> = {
       if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max) issues.push({ path, message: `should be a number from ${min} to ${max}` });
     };
     const bool = (path: string[], v: unknown) => { if (typeof v !== 'boolean') issues.push({ path, message: 'should be true or false' }); };
+    if (r.voice !== undefined && (!r.voice || typeof r.voice !== 'object' || Array.isArray(r.voice))) {
+      issues.push({ path: ['voice'], message: 'should be an object' });
+    }
+    bool(['voice', 'show'], c.voice.show);
+    bool(['voice', 'nearby'], c.voice.nearby);
     bool(['health', 'show'], c.health.show);
     bool(['health', 'numbers'], c.health.numbers);
     num(['health', 'lowAt'], c.health.lowAt, 0, 90);

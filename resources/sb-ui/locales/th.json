@@ -1,4 +1,8 @@
 {
+  "ui.voice.speaking": "กำลังพูด",
+  "ui.voice.whisper": "กระซิบ",
+  "ui.voice.normal": "เสียงปกติ",
+  "ui.voice.shout": "ตะโกน",
   "ui.menu.choose": "เลือก",
   "ui.menu.select": "เลือก",
   "ui.menu.close": "ปิด",
