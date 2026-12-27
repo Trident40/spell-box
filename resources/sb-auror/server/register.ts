@@ -1,6 +1,6 @@
 import {
   formatCoins, getAdmin, getBillboards, getJobs, getThirdEye,
-  type AurorCase, type AurorCustody, type BillboardContent, type AurorPower, type AurorWarrant, type EyeOption, type MenuItem, type Result,
+  type AurorCase, type AurorContraband, type AurorCustody, type AurorEvidence, type AurorReport, type AurorRestrainOptions, type AurorRestraint, type BillboardContent, type AurorPower, type AurorWarrant, type ContrabandSeverity, type EyeOption, type MenuItem, type Result,
   type SpellBoxAurorApi, type SpellBoxPlayer, type SpellBoxServerApi, type TranslationVars,
 } from '@spellbox/sdk';
 import { loadConfig } from '@spellbox/sdk/config';
@@ -64,9 +64,9 @@ const NO_WORLD: AurorWorld = {
   stopFollow: () => {}, teleport: () => {}, holster: () => {}, clip: () => {},
 };
 
-interface Bound { by: string | null; escortedBy: number | null }
+interface Bound { by: string | null; escortedBy: number | null; kind: AurorRestraint['kind']; since: number; until: number | null }
 type Held = AurorCustody & { lastSaved: number; tickedAt: number };
-interface Meta { restrained?: boolean; wand?: string | null }
+interface Meta { restrained?: boolean; wand?: string | null; /** A binding rope (not Incarcerous): when it falls away by itself, in ms. 0 for never. */ rope?: number | null }
 
 /**
  * sb-auror: Magical Law Enforcement. Officers (jobs listed in config `forces`) get powers by grade:
@@ -88,6 +88,12 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
     label: 'Cursed Artefact', weight: 300, stack: false, usable: false, consume: false, category: 'valuable',
     description: 'Something nasty wrapped in old cloth. The Ministry would very much like a word.',
   });
+  /** What officers can seize on sight: the owner's list, plus whatever other resources flag while they run. */
+  const contraband = new Map<string, AurorContraband>();
+  for (const item of config.search.contraband) contraband.set(item, { item, severity: item === 'dark_artefact' ? 3 : 2, charge: config.charges.dark_artefact && item === 'dark_artefact' ? 'dark_artefact' : config.charges.contraband ? 'contraband' : null, source: 'config' });
+  const severityOf = (item: string): ContrabandSeverity | null => contraband.get(item)?.severity ?? null;
+  const CLASS = ['', 'C', 'B', 'A'] as const;
+
   for (const job of Object.keys(config.forces)) if (!sb.jobs.get(job)) log.warn(`config forces.${job}: there's no "${job}" job in sb-core's jobs.json, so nobody gets those powers`);
 
   await AurorStore.migrate(sb);
@@ -163,10 +169,11 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
 
   const eyeOff = (p: SpellBoxPlayer, off: boolean) => { try { getThirdEye()?.setPlayerEnabled(p, !off); } catch { /* sb-3rdeye is optional */ } };
 
-  const tie = (target: SpellBoxPlayer, by: SpellBoxPlayer | undefined) => {
-    bound.set(target.citizenId, { by: by ? fullName(by) : null, escortedBy: null });
+  const tie = (target: SpellBoxPlayer, by: SpellBoxPlayer | undefined, how: { kind?: AurorRestraint['kind']; until?: number | null; label?: string } = {}) => {
+    const kind = how.kind === 'rope' ? 'rope' : 'incarcerous';
+    bound.set(target.citizenId, { by: by ? fullName(by) : how.label ?? null, escortedBy: null, kind, since: clock(), until: how.until ?? null });
     target.metadata.set('restrained', true);
-    setMeta(target, { ...meta(target), restrained: true });
+    setMeta(target, { ...meta(target), restrained: true, rope: kind === 'rope' ? how.until ?? 0 : null });
     const at = world.position(target.source);
     if (at) world.hold(target.source, ROPES, at, 40);
     if (config.restrain.clip) world.clip(target.source, config.restrain.clip);
@@ -179,7 +186,7 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
     if (b?.escortedBy) world.stopFollow(target.source);
     bound.delete(target.citizenId);
     target.metadata.set('restrained', false);
-    setMeta(target, { ...meta(target), restrained: false });
+    setMeta(target, { ...meta(target), restrained: false, rope: null });
     world.release(target.source, ROPES);
     if (config.restrain.clip) world.clip(target.source, null);
     if (!custody.has(target.citizenId)) eyeOff(target, false);
@@ -188,7 +195,9 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
 
   /* ================================================================== hands-on */
 
-  async function restrain(target: SpellBoxPlayer, by?: SpellBoxPlayer): Promise<Result> {
+  async function restrain(target: SpellBoxPlayer, by?: SpellBoxPlayer, options: AurorRestrainOptions = {}): Promise<Result> {
+    // Only a resource (no officer) can tie someone another way: an officer always casts Incarcerous.
+    const own = by ? {} : options;
     const refused = refuse(by, 'restrain', target);
     if (refused) return fail(refused);
     const who = by ?? target;
@@ -202,21 +211,24 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
       if (again) return fail(again);
       if (isRestrained(target)) return fail(tr(by, 'restrain.already', { name: first(target) }));
     }
-    tie(target, by);
-    target.notify(by ? tr(target, 'restrain.you', { name: fullName(by) }) : tr(target, 'restrain.youMinistry'), 'error');
+    const seconds = Number(own.maxSeconds);
+    const label = typeof own.label === 'string' ? own.label.slice(0, 80) : undefined;
+    tie(target, by, { kind: own.kind, until: Number.isFinite(seconds) && seconds > 0 ? clock() + seconds * 1000 : null, label });
+    if (!own.quiet) target.notify(by ? tr(target, 'restrain.you', { name: fullName(by) }) : tr(target, own.kind === 'rope' ? 'restrain.youRope' : 'restrain.youMinistry'), 'error');
     by?.notify(tr(by, 'restrain.done', { name: first(target) }), 'success');
     sb.emit('auror:restrained', target, by ?? null);
-    staffLog('incarcerous', fullName(target), '', by);
+    try { getAdmin()?.log(own.kind === 'rope' ? 'binding rope' : 'incarcerous', fullName(target), '', by ? fullName(by) : label ?? MINISTRY); } catch { /* sb-admin is optional */ }
     return OK;
   }
 
-  function release(target: SpellBoxPlayer, by?: SpellBoxPlayer, how: 'released' | 'escaped' | 'custody' | 'staff' = 'released'): Result {
+  function release(target: SpellBoxPlayer, by?: SpellBoxPlayer, how: 'released' | 'escaped' | 'custody' | 'staff' | 'expired' = 'released'): Result {
     const refused = refuse(by, 'restrain', target);
     if (refused) return fail(refused);
     if (!isRestrained(target)) return fail(tr(by ?? target, 'release.notBound', { name: first(target) }));
     untie(target);
+    if (how === 'expired') target.notify(tr(target, 'release.expired'), 'success');
     if (how === 'released') {
-      target.notify(tr(target, 'release.you'), 'success');
+      target.notify(tr(target, by ? 'release.you' : 'release.cut'), 'success');
       by?.notify(tr(by, 'release.done', { name: first(target) }), 'success');
       staffLog('relashio', fullName(target), '', by);
     }
@@ -283,32 +295,137 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
     return OK;
   }
 
+  /* ---- crime reports and the evidence locker ---- */
+
+  const clean = (v: unknown, max: number) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
+  const investigating = () => config.investigations.enabled;
+
+  async function report(input: { kind: string; summary: string; where?: string; position?: Spot | null; description?: string; source?: string; notify?: boolean; marker?: boolean }): Promise<AurorReport | null> {
+    if (!investigating()) return null;
+    const kind = clean(input?.kind, 24).toLowerCase().replace(/[^a-z0-9_]+/g, '_') || 'other';
+    const summary = clean(input?.summary, 300);
+    if (!summary) return null;
+    const pos = input.position && [input.position.x, input.position.y, input.position.z].every(Number.isFinite) ? { x: Number(input.position.x), y: Number(input.position.y), z: Number(input.position.z) } : null;
+    // Never more open at once than the Office can read: the oldest goes cold.
+    const open = await store.reports('open', config.investigations.maxOpen + 20);
+    for (const old of open.slice(config.investigations.maxOpen - 1)) {
+      const shut = await store.closeReport(old.ref, 'cold', MINISTRY);
+      if (shut) sb.emit('auror:reportClosed', shut);
+    }
+    const r = await store.addReport({ kind, summary, where: clean(input.where, 120), position: pos, description: clean(input.description, 300), source: clean(input.source, 80) || 'server' });
+    if (input.notify) {
+      for (const o of onDuty()) {
+        o.notify(tr(o, 'report.new', { ref: r.ref, summary: r.summary, where: r.where || tr(o, 'report.somewhere') }), 'warning');
+        if (input.marker && pos) o.push('sb-auror:backup', { key: `sb-auror:report:${r.ref}`, x: pos.x, y: pos.y, z: pos.z, label: tr(o, 'report.marker', { ref: r.ref }), seconds: config.backup.seconds });
+      }
+    }
+    sb.emit('auror:reported', r);
+    return r;
+  }
+
+  async function closeReport(ref: string, outcome: string, by?: SpellBoxPlayer, caseRef: string | null = null): Promise<Result> {
+    if (by && !can(by, 'records')) return fail(tr(by, 'noPower'));
+    const r = await store.closeReport(String(ref ?? ''), clean(outcome, 200) || 'closed', by ? fullName(by) : MINISTRY, caseRef);
+    if (!r) return fail(by ? tr(by, 'report.none') : 'No open report with that reference.');
+    sb.emit('auror:reportClosed', r);
+    staffLog('close report', r.suspectName, `${r.ref} ${r.outcome ?? ''}${caseRef ? ` ${caseRef}` : ''}`, by);
+    return OK;
+  }
+
+  /** Who last earned a bounty off whom, so two friends can't pass the same bottle back and forth for coin. */
+  const bountied = new Map<string, number>();
+  const payBounty = async (by: SpellBoxPlayer, target: SpellBoxPlayer, severity: ContrabandSeverity | null): Promise<number> => {
+    const b = config.search.bounty;
+    if (!b.enabled || !severity) return 0;
+    const amount = [0, b.classC, b.classB, b.classA][severity] ?? 0;
+    if (amount <= 0) return 0;
+    const key = `${by.citizenId}:${target.citizenId}`;
+    if ((bountied.get(key) ?? 0) > clock()) return 0;
+    bountied.set(key, clock() + b.cooldownMinutes * 60_000);
+    if (bountied.size > 2000) for (const [k, t] of bountied) if (t <= clock()) bountied.delete(k);
+    if (b.payTo === 'treasury') { await store.addTreasury(amount); return amount; }
+    return by.money.add('gringotts', amount, tr(by, 'search.bountyLedger')) ? amount : 0;
+  };
+
+  /** Takes one slot off them and into the locker. The goods are kept, never destroyed. */
+  const seize = async (target: SpellBoxPlayer, by: SpellBoxPlayer, slotNo: number): Promise<AurorEvidence | null> => {
+    const taken = target.items.take(slotNo);
+    if (!taken) return null;
+    const label = (who: SpellBoxPlayer) => sb.i18n.label(who.source, `core.item.${taken.name}`, sb.items.get(taken.name)?.label ?? taken.name);
+    const severity = severityOf(taken.name);
+    let e: AurorEvidence;
+    try {
+      e = await store.addEvidence({ reportRef: null, item: taken.name, count: taken.count, metadata: taken.metadata ?? {}, severity, fromCitizenId: target.citizenId, fromName: fullName(target), seizedBy: fullName(by) });
+    } catch (err) {
+      // The locker didn't take it: they get it back rather than losing it for nothing.
+      target.items.put({ name: taken.name, count: taken.count, metadata: taken.metadata });
+      log.error('writing to the evidence locker', err);
+      return null;
+    }
+    by.notify(tr(by, 'search.seized', { item: label(by), count: taken.count }), 'success');
+    target.notify(tr(target, 'search.seizedYou', { item: label(target), count: taken.count }), 'error');
+    const paid = await payBounty(by, target, severity);
+    if (paid > 0 && config.search.bounty.payTo === 'officer') by.notify(tr(by, 'search.bounty', { amount: coins(by, paid) }), 'success');
+    staffLog('seize', fullName(target), `${taken.count}x ${taken.name} ${e.ref}`, by);
+    sb.emit('auror:seized', e, by);
+    return e;
+  };
+
   async function search(target: SpellBoxPlayer, by: SpellBoxPlayer): Promise<Result> {
     const refused = refuse(by, 'search', target);
     if (refused) return fail(refused);
     if (!isRestrained(target)) return fail(tr(by, 'needsBound', { name: first(target) }));
     const anything = config.search.seizeAnythingFrom >= 0 && by.data.job.grade >= config.search.seizeAnythingFrom;
-    const seizable = (item: string) => anything || config.search.contraband.includes(item);
+    const seizable = (item: string) => anything || contraband.has(item);
     const label = (n: string) => sb.i18n.label(by.source, `core.item.${n}`, sb.items.get(n)?.label ?? n);
     const purse = target.money.get('purse');
-    const items = target.items.list().slice().sort((a, b) => a.slot - b.slot);
+    // Contraband first, worst first, so it can't hide at the bottom of a full satchel.
+    const items = target.items.list().slice().sort((a, b) => (severityOf(b.name) ?? 0) - (severityOf(a.name) ?? 0) || a.slot - b.slot);
+    const illegal = items.filter((i) => contraband.has(i.name));
     target.notify(tr(target, 'search.you', { name: fullName(by) }));
-    const rows: MenuItem[] = items.map((s) => ({
-      label: `${label(s.name)}${s.count > 1 ? ` ×${s.count}` : ''}`,
-      description: seizable(s.name) ? tr(by, config.search.contraband.includes(s.name) ? 'search.contraband' : 'search.seizable') : undefined,
-      value: String(s.slot),
-    }));
-    const pick = await by.ui.menu(tr(by, 'search.title', { name: first(target) }), rows.length ? rows : [{ label: tr(by, 'search.empty'), value: '' }], tr(by, 'search.purse', { amount: coins(by, purse) }));
+    const rows: MenuItem[] = items.map((s) => {
+      const sev = severityOf(s.name);
+      return {
+        label: `${sev ? '⚠ ' : ''}${label(s.name)}${s.count > 1 ? ` ×${s.count}` : ''}`,
+        description: sev ? tr(by, 'search.contrabandClass', { class: CLASS[sev]! }) : seizable(s.name) ? tr(by, 'search.seizable') : undefined,
+        value: String(s.slot),
+      };
+    });
+    if (illegal.length > 1) rows.unshift({ label: tr(by, 'search.seizeAll', { count: illegal.length }), description: tr(by, 'search.seizeAllHint'), value: 'all' });
+    const sub = `${tr(by, 'search.purse', { amount: coins(by, purse) })}${illegal.length ? ` · ${tr(by, 'search.found', { count: illegal.length })}` : ''}`;
+    const pick = await by.ui.menu(tr(by, 'search.title', { name: first(target) }), rows.length ? rows : [{ label: tr(by, 'search.empty'), value: '' }], sub);
     if (!pick) return OK;
-    const slot = target.items.at(Number(pick));
-    if (!slot) return fail(tr(by, 'search.gone'));
-    if (!seizable(slot.name)) return fail(tr(by, 'search.notSeizable', { item: label(slot.name) }));
     if (!still(target) || !near(by, target)) return fail(tr(by, 'tooFar', { name: first(target) }));
-    const taken = target.items.take(slot.slot);
-    if (!taken) return fail(tr(by, 'search.gone'));
-    by.notify(tr(by, 'search.seized', { item: label(taken.name), count: taken.count }), 'success');
-    target.notify(tr(target, 'search.seizedYou', { item: sb.i18n.label(target.source, `core.item.${taken.name}`, sb.items.get(taken.name)?.label ?? taken.name), count: taken.count }), 'error');
-    staffLog('seize', fullName(target), `${taken.count}x ${taken.name}`, by);
+    const again = refuse(by, 'search', target);
+    if (again) return fail(again);
+    const seized: AurorEvidence[] = [];
+    if (pick === 'all') {
+      for (const s of target.items.list().filter((i) => contraband.has(i.name))) { const e = await seize(target, by, s.slot); if (e) seized.push(e); }
+      if (!seized.length) return fail(tr(by, 'search.gone'));
+    } else {
+      const slot = target.items.at(Number(pick));
+      if (!slot) return fail(tr(by, 'search.gone'));
+      if (!seizable(slot.name)) return fail(tr(by, 'search.notSeizable', { item: label(slot.name) }));
+      const e = await seize(target, by, slot.slot);
+      if (!e) return fail(tr(by, 'search.gone'));
+      seized.push(e);
+    }
+    // Straight onto a report, if there's one it could belong to. Otherwise it waits in the locker.
+    if (investigating() && can(by, 'records')) {
+      const open = await store.reports('open', 12);
+      if (open.length) {
+        const to = await by.ui.menu(tr(by, 'search.attachTitle'), [
+          { label: tr(by, 'search.attachNone'), value: '-' },
+          ...open.map((r) => ({ label: `${r.ref} · ${r.summary}`.slice(0, 90), description: [r.where, r.description].filter(Boolean).join(' · ').slice(0, 120) || undefined, value: r.ref })),
+        ], tr(by, 'search.attachSub', { count: seized.length }));
+        if (to && to !== '-') {
+          for (const e of seized) await store.attachEvidence(e.ref, to);
+          const linked = await store.reportByRef(to);
+          if (linked && !linked.suspectCitizenId) await store.setReportSuspect(to, target.citizenId, fullName(target));
+          by.notify(tr(by, 'search.attached', { ref: to }), 'success');
+        }
+      }
+    }
     return OK;
   }
 
@@ -400,6 +517,12 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
         }
       }
       if (now - c.lastSaved > 30_000) { c.lastSaved = now; await store.setSecondsLeft(c.citizenId, c.secondsLeft); }
+    }
+    // A binding rope only holds so long.
+    for (const [cid, b] of [...bound]) {
+      if (b.until === null || b.until > now) continue;
+      const target = sb.getPlayerByCitizenId(cid);
+      if (target) release(target, undefined, 'expired'); else bound.delete(cid);
     }
     // An escort whose officer has gone (logged off, off duty) stops where it is.
     for (const [cid, b] of bound) {
@@ -671,7 +794,14 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
       }
       const m = meta(p);
       if (m.restrained && config.restrain.keepOnLogout && !custody.has(p.citizenId)) {
-        later(() => { if (still(p) && !isRestrained(p)) { tie(p, undefined); p.notify(tr(p, 'restrain.stillBound'), 'error'); } }, settle);
+        const rope = typeof m.rope === 'number' ? m.rope : null;
+        if (rope !== null && rope > 0 && rope <= clock()) {
+          // The rope's time ran out while they were away.
+          p.metadata.set('restrained', false);
+          setMeta(p, { ...m, restrained: false, rope: null });
+        } else {
+          later(() => { if (still(p) && !isRestrained(p)) { tie(p, undefined, rope === null ? {} : { kind: 'rope', until: rope || null }); p.notify(tr(p, 'restrain.stillBound'), 'error'); } }, settle);
+        }
       } else if (m.restrained || p.metadata.get('restrained') === true) {
         p.metadata.set('restrained', false);
         setMeta(p, { ...m, restrained: false });
@@ -773,11 +903,14 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
 
   const officeState = async (p: SpellBoxPlayer) => {
     const powers = powersOf(p);
-    const [wanted, prisoners, recent, treasury] = await Promise.all([
+    const files = investigating() && powers.includes('records');
+    const [wanted, prisoners, recent, treasury, reports, locker] = await Promise.all([
       store.openWarrants(),
       store.allCustody(),
       powers.includes('records') ? store.recentCases(25) : Promise.resolve([]),
       config.fines.mode === 'treasury' && p.data.job.isBoss ? store.treasury() : Promise.resolve(null),
+      files ? store.reports('open', config.investigations.maxOpen) : Promise.resolve([]),
+      files ? store.evidence(undefined, 120) : Promise.resolve([]),
     ]);
     const wantedIds = new Set(wanted.map((w) => w.citizenId));
     const here = world.position(p.source);
@@ -800,6 +933,10 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
       cells: places.filter((x) => x.kind === 'cell').map((x) => ({ name: x.name, label: x.label, held: heldIn.get(x.name) ?? 0 })),
       azkaban: places.some((x) => x.kind === 'azkaban'),
       people, wanted, prisoners: live, recent, treasury,
+      investigations: files ? {
+        reports,
+        evidence: locker.map((e) => ({ ...e, label: sb.i18n.label(p.source, `core.item.${e.item}`, sb.items.get(e.item)?.label ?? e.item) })),
+      } : null,
       personnel: personnel(p),
       language: p.language(),
     };
@@ -816,7 +953,85 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
   callback('hello', (p) => { pushState(p); return { ok: true }; });
   callback('charge', async (p, i) => {
     const r = await charge({ citizenId: String(i.citizenId ?? ''), charges: i.charges as string[], outcome: String(i.outcome ?? '') as AurorCase['outcome'], notes: String(i.notes ?? '').slice(0, 1000), minutes: i.minutes === undefined || i.minutes === null || i.minutes === '' ? undefined : Number(i.minutes), cell: i.cell ? String(i.cell) : undefined, by: p });
-    return r.ok ? { ok: true, ref: r.record.ref, state: await officeState(p) } : r;
+    if (!r.ok) return r;
+    // Filed from a report: that's the investigation closed.
+    const from = String(i.report ?? '').trim();
+    if (from && can(p, 'records')) {
+      const open = await store.reportByRef(from);
+      if (open?.status === 'open') {
+        if (!open.suspectCitizenId) await store.setReportSuspect(open.ref, r.record.citizenId, r.record.suspect);
+        await closeReport(open.ref, 'charged', p, r.record.ref);
+      }
+    }
+    return { ok: true, ref: r.record.ref, state: await officeState(p) };
+  }, 2);
+  /* ---- investigations: reports and the evidence locker ---- */
+  const filesOnly = (p: SpellBoxPlayer): Fail | null => (!investigating() ? fail(tr(p, 'report.off')) : !can(p, 'records') ? fail(tr(p, 'noPower')) : null);
+  callback('reportSuspect', async (p, i) => {
+    const no = filesOnly(p);
+    if (no) return no;
+    const id = String(i.citizenId ?? '').trim();
+    const who = id ? await lookup(id) : null;
+    if (id && !who) return fail(tr(p, 'nobody'));
+    const r = await store.setReportSuspect(String(i.ref ?? ''), who?.citizenId ?? null, who?.name ?? null);
+    if (!r) return fail(tr(p, 'report.none'));
+    staffLog('report suspect', who?.name ?? null, r.ref, p);
+    return { ok: true, state: await officeState(p) };
+  }, 2);
+  callback('reportClose', async (p, i) => {
+    const no = filesOnly(p);
+    if (no) return no;
+    const r = await closeReport(String(i.ref ?? ''), String(i.outcome ?? '').slice(0, 200), p);
+    return r.ok ? { ok: true, state: await officeState(p) } : r;
+  }, 2);
+  callback('reportOpen', async (p, i) => {
+    const no = filesOnly(p);
+    if (no) return no;
+    const summary = clean(i.summary, 300);
+    if (summary.length < 4) return fail(tr(p, 'report.needsSummary'));
+    const r = await report({ kind: 'report', summary, where: clean(i.where, 120), description: clean(i.description, 300), source: fullName(p) });
+    return r ? { ok: true, ref: r.ref, state: await officeState(p) } : fail(tr(p, 'report.off'));
+  }, 1);
+  callback('reportFile', async (p, i) => {
+    const no = filesOnly(p);
+    if (no) return no;
+    const r = await store.reportByRef(String(i.ref ?? ''));
+    if (!r) return fail(tr(p, 'report.none'));
+    const evidence = (await store.evidence(r.ref)).map((e) => ({ ...e, label: sb.i18n.label(p.source, `core.item.${e.item}`, sb.items.get(e.item)?.label ?? e.item) }));
+    return { ok: true, report: r, evidence };
+  }, 4);
+  callback('evidenceAttach', async (p, i) => {
+    const no = filesOnly(p);
+    if (no) return no;
+    const to = String(i.report ?? '').trim();
+    if (to) { const r = await store.reportByRef(to); if (!r || r.status !== 'open') return fail(tr(p, 'report.none')); }
+    const e = await store.attachEvidence(String(i.ref ?? ''), to ? to.toUpperCase() : null);
+    if (!e) return fail(tr(p, 'evidence.none'));
+    return { ok: true, state: await officeState(p) };
+  }, 3);
+  // Getting rid of evidence (or handing it back) is for whoever can issue warrants: not a trainee's call.
+  callback('evidenceSettle', async (p, i) => {
+    const no = filesOnly(p);
+    if (no) return no;
+    if (!can(p, 'warrant')) return fail(tr(p, 'noPower'));
+    const how = i.how === 'returned' ? 'returned' : 'disposed';
+    const before = await store.evidenceByRef(String(i.ref ?? ''));
+    if (!before || before.status !== 'held') return fail(tr(p, 'evidence.none'));
+    if (how === 'returned') {
+      const owner = sb.getPlayerByCitizenId(before.fromCitizenId);
+      if (!owner) return fail(tr(p, 'evidence.ownerAway', { name: before.fromName }));
+      if (contraband.has(before.item)) return fail(tr(p, 'evidence.contraband'));
+      // Marked first, so two clicks can never hand it back twice.
+      const e = await store.settleEvidence(before.ref, 'returned');
+      if (!e) return fail(tr(p, 'evidence.none'));
+      if (owner.items.put({ name: e.item, count: e.count, metadata: e.metadata }) === null) {
+        await store.reopenEvidence(e.ref);
+        return fail(tr(p, 'evidence.noRoom', { name: before.fromName }));
+      }
+      owner.notify(tr(owner, 'evidence.backYou', { item: sb.i18n.label(owner.source, `core.item.${e.item}`, sb.items.get(e.item)?.label ?? e.item), count: e.count }), 'success');
+    } else if (!(await store.settleEvidence(before.ref, 'disposed'))) return fail(tr(p, 'evidence.none'));
+    staffLog(how === 'returned' ? 'evidence returned' : 'evidence disposed', before.fromName, `${before.ref} ${before.count}x ${before.item}`, p);
+    return { ok: true, state: await officeState(p) };
   }, 2);
   callback('warrant', async (p, i) => {
     const r = await warrant({ citizenId: String(i.citizenId ?? ''), charges: i.charges as string[], reason: String(i.reason ?? '').slice(0, 500), reward: Number(i.reward ?? 0), by: p });
@@ -1001,8 +1216,12 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
     powers: (p) => powersOf(p),
     can: (p, power) => can(p, power),
     isRestrained: (p) => isRestrained(p),
-    restrain: (t, by) => restrain(t, by),
-    release: (t, by) => release(t, by, by ? 'released' : 'staff'),
+    restrain: (t, by, options) => restrain(t, by, options),
+    release: (t, by, how) => release(t, by, by || how === 'released' ? 'released' : 'staff'),
+    restraint: (p) => {
+      const b = bound.get(p.citizenId);
+      return b ? { kind: b.kind, by: b.by, since: new Date(b.since).toISOString(), escorted: !!b.escortedBy, secondsLeft: b.until === null ? null : Math.max(0, Math.round((b.until - clock()) / 1000)) } : null;
+    },
     escort: (t, by) => escort(t, by),
     stopEscort: (t) => stopEscort(t),
     hasWand: (p) => hasWand(p),
@@ -1017,6 +1236,35 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
     wanted: () => store.openWarrants(),
     record: async (cid) => { const [cases, warrants] = await Promise.all([store.cases(cid), store.warrantsFor(cid)]); return { cases, warrants }; },
     treasury: () => store.treasury(),
+    contraband: {
+      flag: (item, severity, options) => {
+        const name = String(item ?? '');
+        if (!sb.items.get(name)) return false;
+        const sev = (Math.min(3, Math.max(1, Math.round(Number(severity) || 1))) as ContrabandSeverity);
+        const charge = options?.charge && config.charges[options.charge] ? options.charge : contraband.get(name)?.charge ?? (config.charges.contraband ? 'contraband' : null);
+        contraband.set(name, { item: name, severity: sev, charge, source: clean(options?.source, 40) || 'resource' });
+        return true;
+      },
+      // What the owner listed in auror.json stays listed whatever a resource says.
+      unflag: (item) => (contraband.get(String(item))?.source === 'config' ? false : contraband.delete(String(item))),
+      get: (item) => { const c = contraband.get(String(item)); return c ? { ...c } : null; },
+      list: () => [...contraband.values()].map((c) => ({ ...c })),
+    },
+    addCharge: (id, c) => {
+      const key = String(id ?? '');
+      if (!/^[a-z0-9_]{1,40}$/.test(key) || config.charges[key]) return false;
+      const label = clean(c?.label, 80);
+      const fine = Math.round(Number(c?.fine));
+      const minutes = Math.round(Number(c?.minutes));
+      if (!label || !Number.isFinite(fine) || fine < 0 || !Number.isFinite(minutes) || minutes < 0) return false;
+      config.charges[key] = { label, fine, minutes };
+      sb.i18n.registerLabels({ [`auror.charge.${key}`]: label });
+      return true;
+    },
+    report: (input) => report(input),
+    reports: (status) => store.reports(status === 'closed' || status === 'all' ? status : 'open', 200),
+    closeReport: (ref, outcome, by) => closeReport(ref, outcome, by),
+    evidence: (ref) => store.evidence(ref ? String(ref) : undefined, 200),
   };
 
   later(() => { attachEye(); void paintBoards(); }, Math.min(settle, 1500));

@@ -2,7 +2,7 @@
    for the head of a force, personnel. The client script opens it with Web.emit('open'); every
    request goes back through send('call'). */
 
-import { formatCoins, parseCoins, type AurorCase, type AurorCustody, type AurorWarrant } from '@spellbox/sdk';
+import { formatCoins, parseCoins, type AurorCase, type AurorCustody, type AurorEvidence, type AurorReport, type AurorWarrant } from '@spellbox/sdk';
 import { $, el, glyph, language, on, onLanguage, send, t, translatePage, useLocales, type Kid } from '@spellbox/ui-kit';
 import { locales } from '../locales/index.js';
 
@@ -26,7 +26,9 @@ interface Office {
   recent: AurorCase[];
   treasury: number | null;
   personnel?: Personnel | null;
+  investigations?: { reports: AurorReport[]; evidence: Exhibit[] } | null;
 }
+type Exhibit = AurorEvidence & { label: string };
 interface Totals { cases: number; pardoned: number; azkaban: number; fined: number; paid: number; owed: number }
 interface RecordView {
   citizenId: string; name: string; online?: boolean; cases: AurorCase[]; warrants: AurorWarrant[];
@@ -34,7 +36,7 @@ interface RecordView {
 }
 interface Hit { citizenId: string; name: string; cases: number; warrants: number; lastAt: string; online: boolean }
 
-type Tab = 'case' | 'wanted' | 'records' | 'custody' | 'staff';
+type Tab = 'case' | 'wanted' | 'records' | 'custody' | 'files' | 'staff';
 type Who = { citizenId: string; name: string };
 
 const office = $('#office');
@@ -144,14 +146,15 @@ async function act(name: string, input: unknown, success: (r: any) => string) {
 
 /* ---------------- the rail ---------------- */
 
-const TABS: { id: Tab; icon: string; key: string; power?: string; boss?: boolean }[] = [
+const TABS: { id: Tab; icon: string; key: string; power?: string; boss?: boolean; files?: boolean }[] = [
   { id: 'case', icon: 'scroll', key: 'auror.ui.tab.case', power: 'fine' },
   { id: 'wanted', icon: 'megaphone', key: 'auror.ui.tab.wanted' },
   { id: 'records', icon: 'document', key: 'auror.ui.tab.records', power: 'records' },
   { id: 'custody', icon: 'lock', key: 'auror.ui.tab.custody' },
+  { id: 'files', icon: 'search', key: 'auror.ui.tab.files', files: true },
   { id: 'staff', icon: 'users', key: 'auror.ui.tab.staff', boss: true },
 ];
-const tabsFor = () => TABS.filter((x) => (!x.power || can(x.power)) && (!x.boss || !!data?.personnel));
+const tabsFor = () => TABS.filter((x) => (!x.power || can(x.power)) && (!x.boss || !!data?.personnel) && (!x.files || !!data?.investigations));
 
 function go(to: Tab) {
   if (to === tab) return;
@@ -170,7 +173,7 @@ function drawRail() {
   );
   const nav = office.querySelector('.tabs') as HTMLElement;
   nav.replaceChildren(...tabsFor().map((x, i) => {
-    const count = x.id === 'wanted' ? data!.wanted.length : x.id === 'custody' ? data!.prisoners.length : 0;
+    const count = x.id === 'wanted' ? data!.wanted.length : x.id === 'custody' ? data!.prisoners.length : x.id === 'files' ? data!.investigations?.reports.length ?? 0 : 0;
     const b = el('button', { class: `tab${tab === x.id ? ' on' : ''}`, type: 'button', title: `${t(x.key)} (${i + 1})` },
       glyph(x.icon), el('span', { class: 'label' }, t(x.key)), count ? el('span', { class: 'sb-seal' }, String(count)) : el('kbd', {}, String(i + 1)));
     if (tab === x.id) b.setAttribute('aria-current', 'page');
@@ -261,8 +264,8 @@ function chargeGrid(picked: Set<string>, onChange: () => void) {
 
 /* ---------------- case file ---------------- */
 
-const draft = { suspect: null as Who | null, charges: new Set<string>(), notes: '', minutes: '', cell: '' };
-const clearDraft = () => { draft.suspect = null; draft.charges.clear(); draft.notes = ''; draft.minutes = ''; draft.cell = ''; };
+const draft = { suspect: null as Who | null, charges: new Set<string>(), notes: '', minutes: '', cell: '', report: '' };
+const clearDraft = () => { draft.suspect = null; draft.charges.clear(); draft.notes = ''; draft.minutes = ''; draft.cell = ''; draft.report = ''; };
 
 /** What a case adds up to, worked out the way the Office will (the server has the last word). */
 function tally(d: Office) {
@@ -320,7 +323,7 @@ function drawCase() {
     if (!ok) return;
     const r = await act('charge', {
       citizenId: draft.suspect.citizenId, charges: [...draft.charges], outcome, notes: draft.notes,
-      minutes: outcome === 'cell' || outcome === 'azkaban' ? minutes : '', cell: outcome === 'cell' ? draft.cell : '',
+      minutes: outcome === 'cell' || outcome === 'azkaban' ? minutes : '', cell: outcome === 'cell' ? draft.cell : '', report: draft.report,
     }, (x) => t('auror.ui.filed', { ref: x.ref }));
     if (!r?.ok) return;
     clearDraft();
@@ -372,6 +375,7 @@ function drawCase() {
 
   fill(page,
     heading('scroll', t('auror.ui.tab.case'), t('auror.ui.caseSub'),
+      draft.report ? ribbon(t('auror.ui.fromReport', { ref: draft.report }), 'amber', 'search') : null,
       draft.suspect || draft.charges.size || draft.notes ? button(t('auror.ui.clear'), 'btn-ghost small', () => { clearDraft(); draw(); }, false, 'undo') : null),
     el('div', { class: 'cols' },
       el('section', { class: 'col' },
@@ -629,6 +633,130 @@ function drawCustody() {
   }, 1000);
 }
 
+/* ---------------- investigations: crime reports and the evidence locker ---------------- */
+
+let openReport = '';
+let linking = false;
+let writing = false;
+const CLASS = ['', 'C', 'B', 'A'];
+const kindName = (kind: string) => { const key = `auror.ui.kind.${kind}`; const text = t(key); return text === key ? kind.replace(/_/g, ' ') : text; };
+const classStamp = (severity: number | null) => (severity ? stamp(t('auror.ui.classOf', { class: CLASS[severity] ?? '?' }), severity >= 3 ? 'red' : severity === 2 ? 'amber' : 'dim') : null);
+
+function drawFiles() {
+  const inv = data?.investigations;
+  if (!data || !inv) return;
+  if (openReport && !inv.reports.some((r) => r.ref === openReport)) { openReport = ''; linking = false; }
+
+  const exhibit = (e: Exhibit, inFile = false) => {
+    const pick = el('select', { class: 'input attach', 'aria-label': t('auror.ui.attachTo') }) as HTMLSelectElement;
+    pick.append(el('option', { value: '' }, t('auror.ui.attachNone')), ...inv.reports.map((r) => el('option', { value: r.ref }, `${r.ref} · ${kindName(r.kind)}`)));
+    pick.value = e.reportRef && inv.reports.some((r) => r.ref === e.reportRef) ? e.reportRef : '';
+    pick.addEventListener('change', () => { void act('evidenceAttach', { ref: e.ref, report: pick.value }, () => (pick.value ? t('auror.ui.attached', { ref: pick.value }) : t('auror.ui.detached'))).then(() => draw()); });
+    return el('article', { class: `exhibit${e.severity ? ` sev${e.severity}` : ''}` },
+      glyph(e.severity ? 'alert' : 'box'),
+      el('div', { class: 'who' },
+        el('b', {}, `${e.label}${e.count > 1 ? ` ×${e.count}` : ''}`),
+        el('small', {}, [e.ref, t('auror.ui.seizedFrom', { name: e.fromName, officer: e.seizedBy }), when(e.seizedAt)].join(' · ')),
+      ),
+      classStamp(e.severity),
+      inFile ? null : pick,
+      can('warrant') ? el('div', { class: 'row tight' },
+        e.severity ? null : button(t('auror.ui.giveBack'), 'btn-ghost small', async () => {
+          if (!(await ask(t('auror.ui.giveBackSure', { item: e.label, name: e.fromName })))) return;
+          void act('evidenceSettle', { ref: e.ref, how: 'returned' }, () => t('auror.ui.givenBack', { name: e.fromName })).then(() => draw());
+        }, false, 'hand'),
+        button(t('auror.ui.dispose'), 'btn-ghost small danger', async () => {
+          if (!(await ask(t('auror.ui.disposeSure', { item: e.label }), false, true))) return;
+          void act('evidenceSettle', { ref: e.ref, how: 'disposed' }, () => t('auror.ui.disposed', { ref: e.ref })).then(() => draw());
+        }, false, 'flame'),
+      ) : null,
+    );
+  };
+
+  const reportCard = (r: AurorReport) => {
+    const on = r.ref === openReport;
+    const mine = inv.evidence.filter((e) => e.reportRef === r.ref);
+    const suspect = r.suspectCitizenId ? { citizenId: r.suspectCitizenId, name: r.suspectName ?? r.suspectCitizenId } : null;
+    const card = el('article', { class: `report${on ? ' on' : ''}` },
+      el('div', { class: 'top' }, el('b', {}, r.ref), stamp(kindName(r.kind), 'amber'), mine.length ? stamp(t('auror.ui.exhibits', { n: mine.length }), 'blue') : null,
+        suspect ? stamp(t('auror.ui.suspectNamed'), 'red') : null, el('span', { class: 'date' }, when(r.createdAt))),
+      el('div', { class: 'sum' }, r.summary),
+      el('div', { class: 'facts' },
+        r.where ? el('span', {}, glyph('pin'), r.where) : null,
+        r.description ? el('span', {}, glyph('eye'), r.description) : null,
+      ),
+    );
+    const head = card.querySelector('.top') as HTMLElement;
+    card.tabIndex = 0;
+    const toggle = () => { openReport = on ? '' : r.ref; linking = false; draw(); };
+    head.addEventListener('click', toggle);
+    card.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === card) toggle(); });
+    if (!on) { card.classList.add('link'); card.addEventListener('click', (e) => { if (!head.contains(e.target as Node)) toggle(); }); return card; }
+
+    card.append(...([
+      el('h3', {}, t('auror.ui.suspect')),
+      linking ? picker((who) => { linking = false; void act('reportSuspect', { ref: r.ref, citizenId: who.citizenId }, () => t('auror.ui.suspectLinked', { name: who.name, ref: r.ref })).then(() => draw()); })
+        : suspect ? el('div', { class: 'chosen' },
+          lamp(!!person(suspect.citizenId), person(suspect.citizenId) ? t('auror.ui.inTown') : t('auror.ui.away')),
+          el('div', { class: 'who' }, el('b', {}, suspect.name), el('span', { class: 'marks' }, ...statusMarks(person(suspect.citizenId)))),
+          can('records') ? button(t('auror.ui.record'), 'btn-ghost small', () => void openRecord(suspect.citizenId)) : null,
+          button(t('auror.ui.change'), 'btn-ghost small', () => { linking = true; draw(); }),
+        )
+        : el('div', { class: 'row' }, el('p', { class: 'hint' }, t('auror.ui.suspectNone')), button(t('auror.ui.linkSuspect'), 'btn-ghost small', () => { linking = true; draw(); }, false, 'user')),
+      mine.length ? el('h3', {}, t('auror.ui.evidenceHere')) : null,
+      mine.length ? el('div', { class: 'cells' }, ...mine.map((e) => exhibit(e, true))) : null,
+      el('div', { class: 'row end' },
+        button(t('auror.ui.closeNoCharge'), 'btn-ghost small', async () => {
+          const why = await ask(t('auror.ui.closeWhy'), true);
+          if (!why) return;
+          void act('reportClose', { ref: r.ref, outcome: why }, () => t('auror.ui.reportClosed', { ref: r.ref })).then(() => draw());
+        }, false, 'close'),
+        can('warrant') && suspect ? button(t('auror.ui.newWarrant'), 'btn-ghost small', () => { Object.assign(wdraft, { suspect: { ...suspect }, open: true, reason: r.summary.slice(0, 200) }); wdraft.charges.clear(); go('wanted'); }, false, 'megaphone') : null,
+        can('fine') ? button(t('auror.ui.toCase'), 'btn-gold small', () => {
+          clearDraft();
+          draft.suspect = suspect;
+          draft.report = r.ref;
+          draft.notes = `${r.ref}: ${r.summary}`;
+          go('case');
+        }, !suspect, 'scroll') : null,
+      ),
+    ].filter(Boolean) as Node[]));
+    return card;
+  };
+
+  const form = () => {
+    const summary = el('input', { class: 'input', maxlength: '300', placeholder: t('auror.ui.reportSummaryHint') }) as HTMLInputElement;
+    const where = el('input', { class: 'input', maxlength: '120', placeholder: t('auror.ui.reportWhereHint') }) as HTMLInputElement;
+    const desc = el('input', { class: 'input', maxlength: '300', placeholder: t('auror.ui.reportDescHint') }) as HTMLInputElement;
+    const save = () => {
+      if (summary.value.trim().length < 4) return toast(t('auror.ui.reportSummaryHint'), 'err');
+      void act('reportOpen', { summary: summary.value, where: where.value, description: desc.value }, (x) => t('auror.ui.reportOpened', { ref: x.ref })).then((x) => { if (x?.ok) { writing = false; openReport = x.ref; draw(); } });
+    };
+    for (const box of [summary, where, desc]) box.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+    setTimeout(() => summary.focus(), 0);
+    return el('div', { class: 'report writing' }, summary, el('div', { class: 'row' }, where, desc),
+      el('div', { class: 'row end' }, button(t('auror.ui.cancel'), 'btn-ghost small', () => { writing = false; draw(); }), button(t('auror.ui.reportSave'), 'btn-gold small', save, false, 'check')));
+  };
+
+  const loose = inv.evidence;
+  fill(page,
+    heading('search', t('auror.ui.tab.files'), t('auror.ui.filesSub'),
+      writing ? null : button(t('auror.ui.newReport'), 'btn-gold', () => { writing = true; draw(); }, false, 'plus')),
+    el('div', { class: 'cols files' },
+      el('section', { class: 'col wide' },
+        el('h3', {}, t('auror.ui.openReports')),
+        writing ? form() : null,
+        inv.reports.length ? el('div', { class: 'cases' }, ...inv.reports.map(reportCard)) : (writing ? null : empty(t('auror.ui.noReports'), 'check')),
+      ),
+      el('section', { class: 'col' },
+        el('h3', {}, t('auror.ui.locker')),
+        loose.length ? el('div', { class: 'cells' }, ...loose.map((e) => exhibit(e))) : empty(t('auror.ui.lockerEmpty'), 'box'),
+        el('p', { class: 'hint' }, t('auror.ui.lockerHint')),
+      ),
+    ),
+  );
+}
+
 /* ---------------- personnel (the head of the force) ---------------- */
 
 function drawStaff() {
@@ -685,10 +813,11 @@ function draw(top = false) {
   if (tab === 'case' && !can('fine')) tab = 'wanted';
   if (tab === 'records' && !can('records')) tab = 'wanted';
   if (tab === 'staff' && !data.personnel) tab = 'wanted';
+  if (tab === 'files' && !data.investigations) tab = 'wanted';
   if (tab !== 'custody') stopTicking();
   const scroll = page.scrollTop;
   drawRail();
-  ({ case: drawCase, wanted: drawWanted, records: drawRecords, custody: drawCustody, staff: drawStaff })[tab]();
+  ({ case: drawCase, wanted: drawWanted, records: drawRecords, custody: drawCustody, files: drawFiles, staff: drawStaff })[tab]();
   page.scrollTop = top ? 0 : scroll;
   page.classList.remove('turn');
   if (top) { void page.offsetWidth; page.classList.add('turn'); }
