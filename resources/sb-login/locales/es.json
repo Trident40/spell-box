@@ -17,7 +17,7 @@
   "login.field.password": "Contraseña",
   "login.field.confirmPassword": "Confirmar contraseña",
   "login.welcome.kicker": "Cuenta de Spell-Box",
-  "login.welcome.title": "Bienvenida, bruja o mago",
+  "login.welcome.title": "Te damos la bienvenida, bruja o mago",
   "login.welcome.lede": "Cada bruja y cada mago de aquí tiene una cuenta de Spell-Box. Guarda tus personajes y solo tú puedes abrirla.",
   "login.welcome.ledeClosed": "Este castillo solo admite a brujas y magos que ya están en sus registros. Inicia sesión para continuar.",
   "login.welcome.begin": "Empieza tu historia",

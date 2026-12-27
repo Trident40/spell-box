@@ -40,7 +40,7 @@
   "eye.item.youHave": "Você tem {count}",
   "eye.item.fromSatchel": "Da sua bolsa",
   "eye.item.gone": "Não está mais lá.",
-  "eye.item.howMany": "Quantos {item}?",
+  "eye.item.howMany": "{item}: quantas unidades você quer dar?",
   "eye.item.upTo": "Até {count}",
   "eye.item.pickNumber": "Escolha um número de 1 a {count}.",
   "eye.item.handed": "Você entrega {count} × {item} para {name}.",

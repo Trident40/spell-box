@@ -15,7 +15,7 @@
   "shops.bought": "Comprou {items} por {amount}.",
   "shops.notBuying": "Eles não estão comprando {item} no momento.",
   "shops.onlyWants": "Eles só querem mais {count} {item}.",
-  "shops.youHaveOnly": "Você só tem {count} {item}.",
+  "shops.youHaveOnly": "Você só tem {count} × {item}.",
   "shops.tillShort": "Não há o suficiente no caixa para pagar você. Tente mais tarde com o lojista.",
   "shops.shelvesFull": "As prateleiras estão cheias.",
   "shops.sold": "Vendeu {count} {item} por {amount}.",

@@ -195,7 +195,7 @@
   "inventory.ui.stowHint": "Põe na sua pilha tudo o que carregas e que já está aqui dentro",
   "inventory.ui.takeAll": "Pegar tudo",
   "inventory.ui.takeAllHint": "Tudo para a tua bolsa, tanto quanto consegues carregar",
-  "inventory.ui.youHave": "tens {n}",
+  "inventory.ui.youHave": "você tem {n}",
   "inventory.ui.took": "Para a tua bolsa: {n}",
   "inventory.ui.stowed": "Guardado: {n}"
 }

@@ -224,7 +224,7 @@
   "auror.ui.sheetFile": "Arkiver saken",
   "auror.ui.sheetOutcome": "Utfall",
   "auror.ui.sheetWhere": "Hvor",
-  "auror.ui.sheetPay": "Boten tas først fra pungen, så fra Gringotts-hvelvet. Det de ikke kan betale, noteres på saken.",
+  "auror.ui.sheetPay": "Boten tas først fra pungen, så fra hvelvet i Flirgots. Det de ikke kan betale, noteres på saken.",
   "auror.ui.timeHint": "Minutter ({n})",
   "auror.ui.awayHint": "{name} er ikke i byen. Du kan gi en advarsel eller bot nå, men de må hentes inn før de kan låses inne.",
   "auror.ui.alreadyHeld": "{name} er allerede i varetekt.",

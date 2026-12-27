@@ -45,7 +45,7 @@
   "login.credentials.matches": "Hasła są zgodne",
   "login.pin.title": "Twój PIN",
   "login.pin.newTitle": "Nowy PIN",
-  "login.pin.ledeExact": "{count} cyfr. Podasz go za każdym razem, gdy połączysz się z tego komputera. Nic w stylu 1234 czy 0000.",
+  "login.pin.ledeExact": "Liczba cyfr PIN-u: {count}. Podasz go za każdym razem, gdy połączysz się z tego komputera. Nic w stylu 1234 czy 0000.",
   "login.pin.ledeRange": "Od {min} do {max} cyfr. Podasz go za każdym razem, gdy połączysz się z tego komputera. Nic w stylu 1234 czy 0000.",
   "login.pin.choose": "Wybierz swój PIN",
   "login.pin.again": "Jeszcze raz, dla pewności",
