@@ -180,8 +180,8 @@ core.on('sb-leveling:state', (p: { info?: LevelInfo; settings?: Partial<Settings
   mirror();
 });
 
-core.on('sb-leveling:xp', (p: { amount?: number; reason?: string }) => {
-  if (typeof p?.amount === 'number') emit('xp', { amount: p.amount, reason: String(p.reason ?? '') });
+core.on('sb-leveling:xp', (p: { amount?: number; reason?: string; capped?: boolean }) => {
+  if (typeof p?.amount === 'number') emit('xp', { amount: p.amount, reason: String(p.reason ?? ''), capped: !!p.capped });
 });
 
 core.on('sb-leveling:levelup', (p: Record<string, unknown>) => {
@@ -191,14 +191,39 @@ core.on('sb-leveling:levelup', (p: Record<string, unknown>) => {
   mirror(true);
 });
 
-core.on('sb-leveling:panel', async () => {
+/* ---------------- the level screen and its key ---------------- */
+
+// A row under the server's name in the game's Controls, so players can move it.
+const LEVEL_KEY = 'f7';
+const keyOk = typeof Keybinds !== 'undefined' && safe('level key', () => { Keybinds.define('level', { label: 'Level and titles', category: 'Spell-Box', key: LEVEL_KEY }); return true; }, false);
+/** The key as a web page names it ("F7", "l"), so the screen can close on the same key that opened it. */
+const pageKey = (): string | null => {
+  const k = keyOk ? safe('read the level key', () => Keybinds.getKey('level'), null) : null;
+  return k && /^(f\d{1,2}|[a-z0-9])$/i.test(k) ? k : null;
+};
+
+let opening = false;
+async function openPanel() {
+  if (!inPlay || panelOpen || opening) return;
+  opening = true;
   try {
-    const data = await core.callbacks.trigger('sb-leveling:open');
-    emit('panel', data);
+    const data = await core.callbacks.trigger<Record<string, unknown>>('sb-leveling:open');
+    if (!inPlay) return;
+    emit('panel', { ...data, key: pageKey() });
     panelOpen = true;
     view.take('screen', 'level');
-  } catch { /* not loaded yet */ }
-});
+  } catch { /* not loaded yet */ } finally { opening = false; }
+}
+core.on('sb-leveling:panel', () => { void openPanel(); });
+if (has('Events')) {
+  Events.on('keybindPressed', (id: string) => {
+    if (id !== 'level') return;
+    // Another Spell-Box screen is up (the satchel, a shop): leave it be.
+    const owner = safe('focus owner', () => core.focus?.report().owner ?? null, null);
+    if (panelOpen) closePanel();
+    else if (!owner) void openPanel();
+  });
+}
 
 function closePanel() {
   if (!panelOpen) return;

@@ -62,5 +62,8 @@
   "leveling.ui.fameFailed": "A feljegyzések most nem érhetők el. Próbáld újra egy kicsit később.",
   "leveling.ui.justNow": "épp most",
   "leveling.ui.ago": "{time} ezelőtt",
-  "leveling.ui.toSwitch": "a fülek váltásához"
+  "leveling.ui.toSwitch": "a fülek váltásához",
+  "leveling.ui.capped": "ebből most ennyi jár",
+  "leveling.ui.cappedTitle": "Ezúttal nincs XP",
+  "leveling.ui.keyToggle": "megnyitás és bezárás"
 }

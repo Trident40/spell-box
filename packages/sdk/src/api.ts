@@ -663,6 +663,30 @@ export interface LevelInfo {
   away: boolean;
 }
 
+/** Options for `addXp`. */
+export interface XpOptions {
+  /** Skip the little "+XP" note on their screen. */
+  silent?: boolean;
+  /** Give exactly this much: no double-XP weekend, no house bonus. Staff tools. */
+  skipModifiers?: boolean;
+  /** Who is giving it, like "sb-jobs:rounds" or "my-quests:daily". Needed for a cap. */
+  source?: string;
+  /** Most XP an hour one character gets from `source`. 0 or left out: no cap (unless the server's config sets one). */
+  hourlyCap?: number;
+}
+
+/** What `addXp` did. */
+export interface XpResult {
+  /** XP that landed, after the cap and the modifiers. */
+  gained: number;
+  level: number;
+  levelsGained: number;
+  /** True when a cap held some or all of it back. */
+  capped?: boolean;
+  /** What's left under the source's cap this hour, after this. Left out when nothing caps it. */
+  capLeft?: number;
+}
+
 /** A multiplier or bonus: gets the XP about to land and returns what should land instead. */
 export type XpModifier = (player: SpellBoxPlayer, amount: number, reason: string) => number;
 
@@ -678,9 +702,28 @@ export interface SpellBoxLevelingApi {
   level(player: SpellBoxPlayer): number;
   /**
    * Gives XP (quests, events, a job well done). Goes through modifiers first. Plays the level-up
-   * for every level crossed. `silent` skips the little "+XP" note on their screen.
+   * for every level crossed. `reason` is what the player reads next to "+XP", so hand it over in
+   * their language (`player.t(...)`).
+   *
+   * Anything a player can repeat (a job round, a lesson, a mini-game) should name its `source` and an
+   * `hourlyCap`: the most XP one character gets from that source in any 60 minutes. What's over the
+   * cap isn't given (`capped` is true, `gained` is what did land, possibly 0). The cap counts the
+   * amount you asked for, before modifiers, so a double-XP weekend still doubles what gets through.
+   * It follows the character through a relog, and server owners can override it per source in
+   * config/leveling.json (`xpCaps.sources`).
    */
-  addXp(player: SpellBoxPlayer, amount: number, reason: string, options?: { silent?: boolean; skipModifiers?: boolean }): { gained: number; level: number; levelsGained: number };
+  addXp(player: SpellBoxPlayer, amount: number, reason: string, options?: XpOptions): XpResult;
+  /**
+   * How much XP this character can still get from a source this hour. `hourlyCap` is the cap you
+   * would pass to `addXp`. Infinity when nothing caps it. For "you've learned all you can for now".
+   */
+  xpLeft(player: SpellBoxPlayer, source: string, hourlyCap?: number): number;
+  /**
+   * Vouches for a player being at the keyboard right now: they're in your lesson, on your job round,
+   * in your mini-game. Counts like a chat line or a spell cast for time XP, and brings them back
+   * from away. Call it when they do something, not on a timer.
+   */
+  touch(player: SpellBoxPlayer): void;
   /** Takes XP away (never below 0). Can lower the level. */
   removeXp(player: SpellBoxPlayer, amount: number, reason: string): { level: number };
   /** Puts them at the start of a level. Staff tools; no level-up rewards run. */

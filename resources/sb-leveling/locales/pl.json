@@ -62,5 +62,8 @@
   "leveling.ui.fameFailed": "Kronik nie da się teraz przejrzeć. Spróbuj ponownie za chwilę.",
   "leveling.ui.justNow": "przed chwilą",
   "leveling.ui.ago": "{time} temu",
-  "leveling.ui.toSwitch": "aby przełączać karty"
+  "leveling.ui.toSwitch": "aby przełączać karty",
+  "leveling.ui.capped": "na razie to wszystko z tego źródła",
+  "leveling.ui.cappedTitle": "Tym razem bez PD",
+  "leveling.ui.keyToggle": "otwiera i zamyka ten ekran"
 }

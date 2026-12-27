@@ -10,8 +10,10 @@ import { locales } from '../locales/index.js';
 export interface LevelingWorld {
   /** Where the server sees this player, in cm. */
   where(source: number): Pos | null;
-  /** Real things players do that the game tells the server about (commands, casts, loot, doors...). */
+  /** Real things players do that the game tells the server about (chat, commands, casts, loot, doors...). */
   onAction(handler: (source: number, what: string) => void): void;
+  /** The server hearing a player's voice start and stop, when the game says. */
+  onVoice?(handler: (source: number, talking: boolean) => void): void;
   /** The game's magic effects, for "auto" and /levelfx. */
   effects(): { name: string; path: string }[];
   /** A burst on this player that everyone nearby sees. */
@@ -304,16 +306,76 @@ export async function register(sb: SpellBoxServerApi, options: LevelingOptions):
     });
   };
 
+  /* ---------------- caps on XP from one source ---------------- */
+
+  /*
+   * What each character got from each capped source in the last hour, as a short list of
+   * (when, how much). Kept by character, not by session, so logging out and back in doesn't
+   * hand out a fresh hour. A server restart does forget it, which is an hour's worth at most.
+   */
+  const HOUR = 3_600_000;
+  /** When each character was last told a source's cap is reached. */
+  const toldCapped = new Map<string, number>();
+  const spent = new Map<string, { at: number; amount: number }[]>();
+  const usedIn = (key: string) => {
+    const list = spent.get(key);
+    if (!list) return 0;
+    const since = now() - HOUR;
+    while (list.length && list[0]!.at <= since) list.shift();
+    if (!list.length) { spent.delete(key); return 0; }
+    return list.reduce((a, e) => a + e.amount, 0);
+  };
+  /** The cap for a source: the server owner's, else what the source asked for. 0 is none. */
+  const capFor = (source: string, asked?: number) => {
+    const own = config.xpCaps.sources[source];
+    if (typeof own === 'number') return own;
+    return typeof asked === 'number' && Number.isFinite(asked) && asked > 0 ? Math.floor(asked) : 0;
+  };
+  /** How much more this character can get from this source right now. Infinity when nothing caps it. */
+  const capRoom = (citizenId: string, source: string, asked?: number) => {
+    const cap = capFor(source, asked);
+    let room = cap > 0 ? Math.max(0, cap - usedIn(`${citizenId}|${source}`)) : Infinity;
+    if (config.xpCaps.total > 0) room = Math.min(room, Math.max(0, config.xpCaps.total - usedIn(`${citizenId}|*`)));
+    return room;
+  };
+  const spend = (citizenId: string, source: string, amount: number) => {
+    for (const key of [`${citizenId}|${source}`, `${citizenId}|*`]) {
+      const list = spent.get(key) ?? [];
+      const last = list.at(-1);
+      // Many small grants in the same minute are one entry, so the list stays short.
+      if (last && now() - last.at < 60_000) last.amount += amount;
+      else list.push({ at: now(), amount });
+      spent.set(key, list);
+    }
+    if (spent.size > 20_000) for (const key of [...spent.keys()]) usedIn(key);
+  };
+
   /* ---------------- the API ---------------- */
 
   /**
    * XP in. `minutes` is for the once-a-minute time XP, which also adds to their time played and
    * goes onto the character in batches.
    */
-  const give = (p: SpellBoxPlayer, amount: number, reason: string, opts: { silent?: boolean; skipModifiers?: boolean } = {}, minutes = 0) => {
+  const give = (p: SpellBoxPlayer, amount: number, reason: string, opts: { silent?: boolean; skipModifiers?: boolean; source?: string; hourlyCap?: number } = {}, minutes = 0): { gained: number; level: number; levelsGained: number; capped?: boolean; capLeft?: number } => {
     const s = read(p);
     s.minutes += minutes;
     let gained = Number.isFinite(amount) ? amount : 0;
+    // The cap looks at what was asked for, before modifiers: a double-XP weekend doubles what gets through.
+    const source = typeof opts.source === 'string' && opts.source ? opts.source.slice(0, 64) : null;
+    const room = source && gained > 0 ? capRoom(p.citizenId, source, opts.hourlyCap) : Infinity;
+    const capped = gained > room;
+    if (capped) gained = Math.max(0, Math.floor(room));
+    if (source && gained > 0 && (capFor(source, opts.hourlyCap) > 0 || config.xpCaps.total > 0)) spend(p.citizenId, source, gained);
+    const capInfo = source && Number.isFinite(room) ? { capped, capLeft: Math.max(0, Math.floor(room - gained)) } : {};
+    // Nothing got through: tell them once in a while, so a job round that pays no XP isn't a mystery.
+    if (capped && gained <= 0 && !opts.silent) {
+      const key = `${p.citizenId}|${source}`;
+      if (now() - (toldCapped.get(key) ?? -Infinity) >= 10 * 60_000) {
+        toldCapped.set(key, now());
+        if (toldCapped.size > 5000) toldCapped.clear();
+        p.push('sb-leveling:xp', { amount: 0, reason, capped: true });
+      }
+    }
     if (!opts.skipModifiers) {
       for (const m of modifiers) {
         try { const v = m(p, gained, reason); if (typeof v === 'number' && Number.isFinite(v)) gained = v; }
@@ -323,19 +385,19 @@ export async function register(sb: SpellBoxServerApi, options: LevelingOptions):
     gained = Math.max(0, Math.round(gained));
     if (!gained) {
       if (minutes) { write(p, s, true); mark(p, s); }
-      return { gained: 0, level: s.level, levelsGained: 0 };
+      return { gained: 0, level: s.level, levelsGained: 0, ...capInfo };
     }
     const from = s.level;
-    s.xp += gained;
+    s.xp = Math.min(Number.MAX_SAFE_INTEGER, s.xp + gained);
     s.level = curve.levelFor(s.xp);
     write(p, s, minutes > 0);
     mark(p, s);
     remember(p.citizenId, gained, reason);
     sb.emit('player:xpGained', p, gained, reason, s.xp);
-    if (!opts.silent) p.push('sb-leveling:xp', { amount: gained, reason });
+    if (!opts.silent) p.push('sb-leveling:xp', capped ? { amount: gained, reason, capped: true } : { amount: gained, reason });
     push(p);
     if (s.level > from) levelUp(p, from, s.level);
-    return { gained, level: s.level, levelsGained: s.level - from };
+    return { gained, level: s.level, levelsGained: s.level - from, ...capInfo };
   };
 
   /** The Hall of Fame from the table, reused for a few seconds (everyone opening /level at once is one read). */
@@ -356,14 +418,18 @@ export async function register(sb: SpellBoxServerApi, options: LevelingOptions):
     get: (p) => info(p),
     level: (p) => read(p).level,
     addXp: (p, amount, reason, opts = {}) => give(p, amount, reason, opts),
-    removeXp(p, amount, reason) {
+    xpLeft: (p, source, hourlyCap) => capRoom(p.citizenId, String(source).slice(0, 64), hourlyCap),
+    touch(p) { if (p && typeof p.source === 'number') acted(p.source); },
+    removeXp(p, rawAmount, reason) {
       const s = read(p);
       const from = s.level;
-      s.xp = Math.max(0, s.xp - Math.max(0, Math.round(amount)));
+      // Anything that isn't a number takes nothing: NaN here used to wipe the character's XP.
+      const amount = typeof rawAmount === 'number' && Number.isFinite(rawAmount) ? Math.max(0, Math.round(rawAmount)) : 0;
+      s.xp = Math.max(0, s.xp - amount);
       s.level = curve.levelFor(s.xp);
       write(p, s);
       mark(p, s);
-      remember(p.citizenId, -Math.round(amount), reason);
+      if (amount) remember(p.citizenId, -amount, reason);
       push(p);
       if (s.level !== from) sb.emit('player:levelChanged', p, s.level, from);
       return { level: s.level };
@@ -371,6 +437,8 @@ export async function register(sb: SpellBoxServerApi, options: LevelingOptions):
     setLevel(p, level, reason) {
       const s = read(p);
       const from = s.level;
+      // Not a number: nothing changes (it used to drop them to the start of their level).
+      if (typeof level !== 'number' || !Number.isFinite(level)) return { level: from };
       const to = Math.max(1, Math.min(config.maxLevel, Math.floor(level)));
       s.xp = curve.xpFor(to);
       s.level = to;
@@ -441,6 +509,7 @@ export async function register(sb: SpellBoxServerApi, options: LevelingOptions):
     if (p) setAway(p, false);
   };
   world?.onAction((source) => acted(source));
+  try { world?.onVoice?.((source, talking) => activity.voice(source, !!talking)); } catch { /* a game without voice events */ }
   for (const event of ['player:itemUsed', 'player:lessonPassed', 'player:appearanceChanged', 'player:dutyChanged', 'player:spellLearned', 'player:sorted'] as const) {
     sb.on(event, (p: SpellBoxPlayer) => { if (p?.source !== undefined) acted(p.source); });
   }
