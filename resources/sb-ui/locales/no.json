@@ -1,4 +1,8 @@
 {
+  "ui.voice.speaking": "Du snakker",
+  "ui.voice.whisper": "Hvisking",
+  "ui.voice.normal": "Vanlig stemme",
+  "ui.voice.shout": "Roping",
   "ui.menu.choose": "velg",
   "ui.menu.select": "marker",
   "ui.menu.close": "lukk",

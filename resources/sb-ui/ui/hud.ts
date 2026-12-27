@@ -144,6 +144,7 @@ on('covered', (c: { on?: boolean } | null) => { document.body.classList.toggle('
 // meters and the card fade back so the game has the screen. Anything that changes brings them back.
 let idleTimer = 0 as unknown as ReturnType<typeof setTimeout>;
 const calm = () => {
+  if (voice.talking || voice.names.length) return false;
   const v = lastVitals;
   if (!v) return true;
   if (v.downed || v.winded || v.boost !== null || v.mount) return false;
@@ -163,7 +164,30 @@ const hud = $('#hud');
 const strip = el('div', { class: 'strip' });
 const card = el('div', { class: 'idcard' });
 const tracks = el('div', { class: 'tracks' });
-hud.append(strip, card, tracks);
+const speakers = el('div', { class: 'speakers', hidden: '' });
+hud.append(strip, card, speakers, tracks);
+
+type VoiceState = { talking: boolean; tier: number | null; names: string[] };
+let voice: VoiceState = { talking: false, tier: null, names: [] };
+function renderVoice() {
+  speakers.replaceChildren();
+  speakers.hidden = !voice.talking && !voice.names.length;
+  const wave = () => el('span', { class: 'wave', 'aria-hidden': 'true' },
+    ...[5, 12, 18, 9, 6].map((h) => el('i', { style: 'height:' + h + 'px' })));
+  if (voice.talking) {
+    const tier = voice.tier === null ? undefined : ['whisper', 'normal', 'shout'][voice.tier];
+    speakers.append(el('div', { class: 'speaking' }, wave(), t('ui.voice.speaking'),
+      tier && el('span', {}, t('ui.voice.' + tier))));
+  }
+  for (const name of voice.names) {
+    speakers.append(el('div', { class: 'speaker' }, wave(), el('span', {}, name)));
+  }
+}
+on('hudVoice', (state: VoiceState) => {
+  voice = state;
+  renderVoice();
+  wake();
+});
 
 let lastHud: Hud | null = null;
 let shownPurse: number | null = null;
@@ -716,6 +740,7 @@ applyScale();
 
 // A new language: everything with words in it is drawn again.
 onLanguage(() => {
+  renderVoice();
   if (boost.label) boost.label.textContent = t('ui.hud.broom');
   if (mount.label && !lastVitals?.mount) mount.label.textContent = t('ui.hud.mount');
   if (lastHud) drawCard(lastHud, false, true);

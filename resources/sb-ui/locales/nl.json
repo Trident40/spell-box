@@ -1,4 +1,8 @@
 {
+  "ui.voice.speaking": "Je spreekt",
+  "ui.voice.whisper": "Fluisteren",
+  "ui.voice.normal": "Gewone stem",
+  "ui.voice.shout": "Roepen",
   "ui.menu.choose": "kiezen",
   "ui.menu.select": "selecteren",
   "ui.menu.close": "sluiten",
