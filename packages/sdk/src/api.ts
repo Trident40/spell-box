@@ -632,10 +632,16 @@ export interface SpellBoxGringottsApi {
   statement(player: SpellBoxPlayer, limit?: number): Promise<GringottsStatementLine[]>;
   /** Opens the counter on the player's screen ('counter', 'send' or 'statement'). */
   open(player: SpellBoxPlayer, tab?: string): Promise<void>;
+  /** How much of today's transfer allowance (`dailyLimit` in config) this character has used, in Knuts. */
+  sentToday(player: SpellBoxPlayer): number;
+  /** Puts the teller spots from config on the 3rd eye again. sb-gringotts does this itself; only needed after a restart of your own making. */
+  attachEye(): number;
 }
 
+/** What a statement line is. Wages (sb-jobs) and fines (sb-auror) are recognised in every shipped language. */
+export type GringottsLineKind = 'wage' | 'fine' | 'transferIn' | 'transferOut' | 'deposit' | 'withdrawal' | 'refund' | 'other';
 /** One line of a vault statement. Amounts in Knuts. */
-export interface GringottsStatementLine { at: string; delta: number; balance: number; reason: string }
+export interface GringottsStatementLine { at: string; delta: number; balance: number; reason: string; kind: GringottsLineKind }
 export type GringottsQuote = { ok: true; to: string; name: string; amount: number; fee: number; total: number; after: number } | { ok: false; reason: string };
 
 /* =====================================================================================

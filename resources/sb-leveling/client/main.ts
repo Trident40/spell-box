@@ -194,7 +194,7 @@ core.on('sb-leveling:levelup', (p: Record<string, unknown>) => {
 /* ---------------- the level screen and its key ---------------- */
 
 // A row under the server's name in the game's Controls, so players can move it.
-const LEVEL_KEY = 'f7';
+const LEVEL_KEY = 'l';
 const keyOk = typeof Keybinds !== 'undefined' && safe('level key', () => { Keybinds.define('level', { label: 'Level and titles', category: 'Spell-Box', key: LEVEL_KEY }); return true; }, false);
 /** The key as a web page names it ("F7", "l"), so the screen can close on the same key that opened it. */
 const pageKey = (): string | null => {
