@@ -365,6 +365,8 @@ describe('what comes next', () => {
     s.world.positions.set(1, spotOf(getSchool()!.nextClass(p)!.place));
     for (let m = 1; m <= 15; m++) s.at(T0 + m * MIN);
     await flush();
+    // Attendance schedules year progress on a zero-delay timer. flush() can finish before timers run.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
     assert.ok(c.pushed('notify').some((n) => n.message === '1 of 4 classes done in year 1.'));
     await w.host.command(1, '/school');
     assert.ok(c.chat.includes('1 of 4 classes done in year 1.'), '/school shows it too');
