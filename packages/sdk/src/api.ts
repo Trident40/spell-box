@@ -680,6 +680,23 @@ export interface SpellBoxJobsApi {
   nextPayday(): number;
 }
 
+/** sb-creatures: a snapshot of a pen. Both care meters run from 0 (needs care) to 100. */
+export interface CreaturePen {
+  id: string;
+  species: string;
+  x: number;
+  y: number;
+  z: number;
+  area: string;
+  world: number;
+  hunger: number;
+  grooming: number;
+}
+
+export interface SpellBoxCreaturesApi {
+  pens(): CreaturePen[];
+}
+
 /* =====================================================================================
  * sb-jobs: rounds of work (task routes)
  * ===================================================================================== */

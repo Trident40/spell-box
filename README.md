@@ -41,6 +41,7 @@ Spell-Box is split up into pieces. There's a core that holds the important stuff
 | [`sb-jobs`](resources/sb-jobs) | Duty and wages, the Ministry job board, and bosses running their workplace. |
 | [`sb-gringotts`](resources/sb-gringotts) | The bank: deposits, withdrawals, transfers between vaults, statements. |
 | [`sb-owlpost`](resources/sb-owlpost) | Send letters from anywhere and post parcels at Owl Post Offices. |
+| [`sb-creatures`](resources/sb-creatures) | Place creature pens, feed and groom animals, and add stops to keeper rounds. |
 | [`sb-shops`](resources/sb-shops) | Shops: Ministry-stocked counters, trade shops run by a job, and deed shops players buy, staff and keep the till of. Buying, selling to the shop, a ledger and the Ministry's levy. |
 | [`sb-inventory`](resources/sb-inventory) | The satchel (I): items, clothes you wear, a hotbar, trunks, chests and the ground. Item pictures by [hogwarts-icons](https://github.com/denizwp/hogwarts-icons) by denizwp. |
 | [`sb-leveling`](resources/sb-leveling) | One level per character, 1 to 100, earned by time actually spent playing (AFK doesn't count), with a proper level-up moment and `/level`. |
