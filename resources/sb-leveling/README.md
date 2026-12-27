@@ -6,7 +6,7 @@ Each minute Spell-Box checks whether you were really around for it, and if you w
 
 When you level up you get a proper moment for it: a gold sigil draws itself across the screen, the number lands with a burst of sparks and a little glass-bell chime, the camera glows gold for a second, and everyone standing near you sees a burst of magic go off around you. Every tenth level is a milestone and goes bigger (with your house colours in the light). Hitting a new title (Novice, Apprentice, Adept and so on) gets its own stamp.
 
-Type `/level` for your own page: your level, title, how far to the next one, how long you've played, what you've earned this visit, the title ladder and a Hall of Fame (with titles, and your own place even when you're not in the top ten). Keys `1` `2` `3` (or the arrow keys) switch tabs, `Esc` closes it. The page keeps itself up to date while it's open.
+Press **L** (players can move it in the game's Controls) or type `/level` for your own page: your level, title, how far to the next one, how long you've played, what you've earned this visit, the title ladder and a Hall of Fame (with titles, and your own place even when you're not in the top ten). Keys `1` `2` `3` (or the arrow keys) switch tabs, `Esc` or the key that opened it closes it. The page keeps itself up to date while it's open.
 
 ## How AFK farming is stopped
 
@@ -18,6 +18,18 @@ This was the important bit. Every minute is judged on two kinds of signal:
 A minute with a real signal always counts. A minute with only light signals counts as long as you've done something real in the last 15 minutes (`afk.proofMinutes`). So someone flying around exploring keeps earning, but auto-walk into a wall, running in circles, a weighted key or a jiggler stops paying after a few minutes. Three quiet minutes (`afk.awayAfterMinutes`) and you're marked **away**, which shows on your XP bar. Do anything real and you're back instantly.
 
 Voice has one exception: a mic left open next to a television or music talks for the whole minute, every minute, with nothing else going on. After `afk.proofMinutes` of that in a row the voice stops counting, until they do anything else. Ordinary conversation, with its pauses, is never affected.
+
+A client is only believed as the sole witness for so long. If for 30 minutes in a row (`afk.trustMinutes`) the only sign of life is the client itself saying "I clicked something", with no chat line, no command, no cast, not a step taken and no voice heard by the server, its word stops counting until the server sees something itself. That is what stops a modified client that just sends reports. (One that also walks its character about is not caught: wandering for half an hour without casting is ordinary play, and explorers shouldn't pay for it.)
+
+## XP from jobs, lessons and other things
+
+Other resources can give XP with a reason, and anything a player can repeat comes with an hourly cap per source, so one task can't be ground to the top. When a cap is reached the note above the bar says **No XP this time**. Server owners can set their own numbers:
+
+```json
+"xpCaps": { "sources": { "sb-jobs:rounds": 300 }, "total": 900 }
+```
+
+`sources` wins over what the resource asks for (`0` uncaps it); `total` is a ceiling over all capped sources together, per character per hour. Time XP is never capped.
 
 The client sends a small report once a minute (look, movement, voice, actions), but movement only counts when the server saw you move too, numbers are clamped, and reports are rate-limited. Commands, item use, lessons and the game's own events (doors, loot, casts, fights) are seen by the server directly.
 
@@ -40,6 +52,9 @@ The game has its own level and XP bar, and it shows up in places (the pause menu
 | `afk.proofMinutes` | `15` | How long walking and looking keep counting after your last real action. |
 | `afk.lookSeconds` | `4` | Seconds of camera movement in a minute that count as looking around. |
 | `afk.moveMetres` | `3` | How far you have to move in a minute for it to count. |
+| `afk.trustMinutes` | `30` | Minutes in a row a client is believed when it's the only one saying its player did something. |
+| `xpCaps.sources` | `{}` | Your own hourly cap for one XP source, by name. |
+| `xpCaps.total` | `0` | Hourly ceiling over all capped sources together. `0` for none. |
 | `native.mirror` | `true` | Show the level on the game's own level and XP bar too. |
 | `celebration.effect` | `"auto"` | The burst everyone nearby sees. `"auto"` picks a magic effect from the game's catalog, `""` turns it off, or put an effect path. Use `/levelfx list` and `/levelfx <number>` to try them. |
 | `celebration.effectScale` | `1` | Size of that burst (milestones are bigger anyway). |
@@ -95,6 +110,12 @@ const leveling = getLeveling();
 
 // Give XP for something your resource does. It goes through modifiers and plays the level-up if they cross one.
 leveling?.addXp(player, 250, 'Delivered the owl post');
+
+// Anything a player can repeat: name the source and cap it per hour.
+const r = leveling?.addXp(player, 40, player.t('jobs.round.done'), { source: 'sb-jobs:rounds', hourlyCap: 300 });
+// r.gained is what landed, r.capped says the cap held some back, r.capLeft what's left this hour.
+leveling?.xpLeft(player, 'sb-jobs:rounds', 300);   // ask before they start
+leveling?.touch(player);                           // they did something in your lesson or job: counts as active
 
 // Double XP weekend.
 const stop = leveling?.addModifier((player, amount) => amount * 2);

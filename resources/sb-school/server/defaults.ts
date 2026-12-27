@@ -5,6 +5,7 @@ import { HOGWARTS_LOCATIONS } from './hogwarts.js';
 export const defaultSchool = {
   sorting: 'random',
   sortingQuiz: { questions: 6, shuffle: true },
+  school: 'auto',
   allowMatureStudents: false,
   studentAllowance: '5s',
   allowanceMinutes: 15,
@@ -37,6 +38,7 @@ export const defaultSchool = {
   hourglasses: { enabled: true, gameAwards: 'refuse' },
   transcripts: { readers: ['auror', 'mlep', 'ministry'], notify: true },
   prefects: { roles: ['prefect', 'head_student'], maxPoints: 5 },
+  planner: { enabled: true, key: 'o' },
 };
 
 type Lesson = { id: string; label: string; year: number; grantsSpell?: string; theory?: string[] };

@@ -45,7 +45,7 @@ const hold = (why: string, on: boolean) => {
 
 /* ---------------- the menu ---------------- */
 
-const ALLOWED = new Set(['refresh', 'details', 'act', 'history', 'reports', 'activity', 'search', 'panel', 'waypoint']);
+const ALLOWED = new Set(['refresh', 'players', 'details', 'act', 'history', 'reports', 'activity', 'search', 'panel', 'waypoint']);
 
 core.on('sb-admin:menu', async () => {
   try {

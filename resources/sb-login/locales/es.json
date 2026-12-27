@@ -1,5 +1,6 @@
 {
   "login.opening": "Abriendo las puertas…",
+  "login.openingSlow": "El guardián de la puerta está tardando. Espera, no has perdido tu sitio.",
   "login.showPassword": "Mostrar contraseña",
   "login.hidePassword": "Ocultar contraseña",
   "login.capsLock": "Bloq Mayús está activado",
@@ -11,6 +12,7 @@
   "login.backToPin": "Volver al PIN",
   "login.didNotWork": "Eso no funcionó.",
   "login.retryIn": "Inténtalo de nuevo en {time}",
+  "login.stillChecking": "Seguimos comprobando. El castillo está muy concurrido esta noche.",
   "login.step1": "Paso I de II",
   "login.step2": "Paso II de II",
   "login.field.accountName": "Nombre de la cuenta",

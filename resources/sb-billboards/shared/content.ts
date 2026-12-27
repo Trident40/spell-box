@@ -74,27 +74,31 @@ export function directImageLink(url: string): string {
   return u;
 }
 
-export function cleanContent(raw: unknown, opts: { allowUrls: boolean; allowImageLinks?: boolean; images?: string[] }): { ok: true; content: BoardContent } | { ok: false; reason: string } {
+/** Why something was refused: English in `reason`, and the locale line (billboards.e.<key>) to show a player instead. */
+export interface Refusal { ok: false; reason: string; key: string; vars?: Record<string, string | number> }
+const refuse = (key: string, reason: string, vars?: Record<string, string | number>): Refusal => ({ ok: false, reason, key: `billboards.e.${key}`, ...(vars ? { vars } : {}) });
+
+export function cleanContent(raw: unknown, opts: { allowUrls: boolean; allowImageLinks?: boolean; images?: string[] }): { ok: true; content: BoardContent } | Refusal {
   const c = (raw ?? {}) as Record<string, unknown>;
   if (c.kind === 'image') {
     const file = typeof c.file === 'string' ? c.file.trim() : '';
-    if (!IMAGE_FILE.test(file) || file.includes('..')) return { ok: false, reason: 'Images are PNG, JPEG or BMP files in sb-billboards/images/.' };
-    if (opts.images && !opts.images.includes(file)) return { ok: false, reason: `There's no images/${file} on the server.` };
+    if (!IMAGE_FILE.test(file) || file.includes('..')) return refuse('imageType', 'Images are PNG, JPEG or BMP files in sb-billboards/images/.');
+    if (opts.images && !opts.images.includes(file)) return refuse('noImage', `There's no images/${file} on the server.`, { file });
     return { ok: true, content: { kind: 'image', file } };
   }
   if (c.kind === 'template') {
     const template = c.template as TemplateName;
-    if (!TEMPLATE_NAMES.includes(template)) return { ok: false, reason: `Pick a design: ${TEMPLATE_NAMES.join(', ')}.` };
+    if (!TEMPLATE_NAMES.includes(template)) return refuse('design', `Pick a design: ${TEMPLATE_NAMES.join(', ')}.`, { list: TEMPLATE_NAMES.join(', ') });
     const fields: Record<string, string> = {};
     const raw = (c.fields ?? {}) as Record<string, unknown>;
     for (const key of Object.keys(TEMPLATES[template].fields)) {
       const v = raw[key];
       if (v === undefined || v === null || v === '') continue;
-      if (typeof v !== 'string') return { ok: false, reason: `${key} should be text.` };
+      if (typeof v !== 'string') return refuse('fieldText', `${key} should be text.`, { field: key });
       fields[key] = v.slice(0, FIELD_MAX);
     }
     for (const key of ['picture']) {
-      if (fields[key] && !/^https:\/\//i.test(fields[key]!)) return { ok: false, reason: 'Picture links start with https://' };
+      if (fields[key] && !/^https:\/\//i.test(fields[key]!)) return refuse('pictureHttps', 'Picture links start with https:// (an Imgur link works).');
     }
     const size = TEMPLATES[template].size;
     return {
@@ -106,19 +110,19 @@ export function cleanContent(raw: unknown, opts: { allowUrls: boolean; allowImag
     };
   }
   if (c.kind === 'link') {
-    if (opts.allowImageLinks === false) return { ok: false, reason: 'Picture links are turned off on this server (allowImageLinks in config/billboards.json).' };
+    if (opts.allowImageLinks === false) return refuse('linksOff', 'Picture links are turned off on this server (allowImageLinks in config/billboards.json).');
     const url = directImageLink(typeof c.url === 'string' ? c.url : '');
-    if (!/^https:\/\/[^\s"'<>()]{3,1500}$/i.test(url)) return { ok: false, reason: 'Picture links start with https:// (an Imgur link works).' };
-    if (/^https:\/\/(?:www\.)?imgur\.com\/(a|gallery)\//i.test(url)) return { ok: false, reason: "That's an Imgur album. Open the picture itself and copy its link (it starts with i.imgur.com)." };
+    if (!/^https:\/\/[^\s"'<>()]{3,1500}$/i.test(url)) return refuse('pictureHttps', 'Picture links start with https:// (an Imgur link works).');
+    if (/^https:\/\/(?:www\.)?imgur\.com\/(a|gallery)\//i.test(url)) return refuse('album', "That's an Imgur album. Open the picture itself and copy its link (it starts with i.imgur.com).");
     return { ok: true, content: { kind: 'link', url, fit: c.fit === 'contain' ? 'contain' : 'cover', width: px(c.width, 1024), height: px(c.height, 1024) } };
   }
   if (c.kind === 'url') {
-    if (!opts.allowUrls) return { ok: false, reason: 'Outside web pages are turned off on this server (allowUrls in config/billboards.json).' };
+    if (!opts.allowUrls) return refuse('urlsOff', 'Outside web pages are turned off on this server (allowUrls in config/billboards.json).');
     const url = typeof c.url === 'string' ? c.url.trim() : '';
-    if (!/^(https:\/\/|fw:\/\/resources\/)[^\s"'<>]{3,1500}$/i.test(url)) return { ok: false, reason: 'Web pages start with https:// (or fw://resources/ for a page in another resource).' };
+    if (!/^(https:\/\/|fw:\/\/resources\/)[^\s"'<>]{3,1500}$/i.test(url)) return refuse('urlHttps', 'Web pages start with https:// (or fw://resources/ for a page in another resource).');
     return { ok: true, content: { kind: 'url', url, width: px(c.width, 1024), height: px(c.height, 512) } };
   }
-  return { ok: false, reason: 'Content is an image, a design or a web page.' };
+  return refuse('kind', 'Content is an image, a design or a web page.');
 }
 
 /** Where the built-in designs live once built. */
@@ -170,14 +174,16 @@ export const VIDEO_LINK = /\.(mp4|webm)(\?.*)?$/i;
 export interface LiveData { houses?: Record<string, number> }
 
 /** What Billboards.create gets for this content: an image path or a live page. */
-export function toTexture(content: BoardContent, live: LiveData = {}): { image: string } | { web: { url: string; width: number; height: number } } {
+export function toTexture(content: BoardContent, live: LiveData = {}, lang?: string): { image: string } | { web: { url: string; width: number; height: number } } {
   if (content.kind === 'image') return { image: `images/${content.file}` };
   if (content.kind === 'url') return { web: { url: content.url, width: content.width ?? 1024, height: content.height ?? 512 } };
   if (content.kind === 'link') {
-    return { web: { url: `${BOARDS_PAGE}#${encodeHash({ t: 'picture', u: directImageLink(content.url), fit: content.fit ?? 'cover' })}`, width: content.width ?? 1024, height: content.height ?? 1024 } };
+    return { web: { url: `${BOARDS_PAGE}#${encodeHash({ t: 'picture', u: directImageLink(content.url), fit: content.fit ?? 'cover', ...(lang && lang !== 'en' ? { l: lang } : {}) })}`, width: content.width ?? 1024, height: content.height ?? 1024 } };
   }
   const size = TEMPLATES[content.template].size;
   const data: Record<string, unknown> = { t: content.template, f: content.fields, a: content.animated !== false };
+  // The design's own words (Wanted, Reward, the Prophet's masthead) are drawn in the viewer's language.
+  if (lang && lang !== 'en') data.l = lang;
   if (content.template === 'housecup' && live.houses) data.h = live.houses;
   return { web: { url: `${BOARDS_PAGE}#${encodeHash(data)}`, width: content.width ?? size.width, height: content.height ?? size.height } };
 }
@@ -196,19 +202,31 @@ export function describeContent(content: BoardContent): string {
  * show: links that expire, links to a page around the picture rather than the picture itself.
  * Empty when it looks fine. The panel shows these under the link box; nothing is refused for them.
  */
-export function linkAdvice(raw: string): string[] {
+const ADVICE = {
+  discord: 'Discord links stop working after a day or so. Upload the picture somewhere that keeps it, like Imgur.',
+  google: "That's a Google search link, not the picture. Open the picture and copy its own address.",
+  page: "That's a page around the picture. Right-click the picture itself and copy its address.",
+  drive: 'Google Drive page links don\u2019t show as pictures. Share it publicly and use a direct link instead.',
+  dropbox: 'Dropbox links need ?raw=1 on the end to give the picture itself.',
+  type: "This link doesn't end in a picture type. If the preview stays empty, copy the picture's own address.",
+} as const;
+export type AdviceName = keyof typeof ADVICE;
+
+/** The same warnings by name, for a page that shows them in the reader's language (billboards.advice.<name>). */
+export function linkAdviceNames(raw: string): AdviceName[] {
   const url = directImageLink(raw);
-  const out: string[] = [];
+  const out: AdviceName[] = [];
   if (!/^https:\/\//i.test(url)) return out;
-  if (/^https:\/\/(?:cdn|media)\.discordapp\.(?:com|net)\/attachments\//i.test(url) && /[?&]ex=/i.test(url)) {
-    out.push('Discord links stop working after a day or so. Upload the picture somewhere that keeps it, like Imgur.');
-  }
-  if (/^https:\/\/(?:www\.)?google\.[a-z.]+\/(?:imgres|url)\?/i.test(url)) out.push("That's a Google search link, not the picture. Open the picture and copy its own address.");
-  if (/^https:\/\/(?:www\.)?(?:pinterest\.[a-z.]+\/pin|deviantart\.com\/[^/]+\/art)\//i.test(url)) out.push("That's a page around the picture. Right-click the picture itself and copy its address.");
-  if (/^https:\/\/drive\.google\.com\/file\//i.test(url)) out.push('Google Drive page links don\u2019t show as pictures. Share it publicly and use a direct link instead.');
-  if (/^https:\/\/(?:www\.)?dropbox\.com\//i.test(url) && !/[?&]raw=1/i.test(url)) out.push('Dropbox links need ?raw=1 on the end to give the picture itself.');
-  if (!/\.(png|jpe?g|gif|webp|svg|avif|bmp|mp4|webm)(\?.*)?$/i.test(url) && !out.length) out.push("This link doesn't end in a picture type. If the preview stays empty, copy the picture's own address.");
+  if (/^https:\/\/(?:cdn|media)\.discordapp\.(?:com|net)\/attachments\//i.test(url) && /[?&]ex=/i.test(url)) out.push('discord');
+  if (/^https:\/\/(?:www\.)?google\.[a-z.]+\/(?:imgres|url)\?/i.test(url)) out.push('google');
+  if (/^https:\/\/(?:www\.)?(?:pinterest\.[a-z.]+\/pin|deviantart\.com\/[^/]+\/art)\//i.test(url)) out.push('page');
+  if (/^https:\/\/drive\.google\.com\/file\//i.test(url)) out.push('drive');
+  if (/^https:\/\/(?:www\.)?dropbox\.com\//i.test(url) && !/[?&]raw=1/i.test(url)) out.push('dropbox');
+  if (!/\.(png|jpe?g|gif|webp|svg|avif|bmp|mp4|webm)(\?.*)?$/i.test(url) && !out.length) out.push('type');
   return out;
+}
+export function linkAdvice(raw: string): string[] {
+  return linkAdviceNames(raw).map((n) => ADVICE[n]);
 }
 
 /** Picture shapes a link board can take, by texture size. */

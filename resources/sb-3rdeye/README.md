@@ -27,12 +27,20 @@ Introductions and papers have a short cooldown per pair, so nobody can spam some
 
 | Action | Default |
 | --- | --- |
-| Open the eye | Hold **Left Alt** (players can change it in the game's Controls, under your server's name) |
+| Open the eye | Hold **Left Alt**. Players can move it in the game's Controls, under your server's name. **Tap it twice** and the eye stays open until you press it again, so nobody has to hold a key down. |
+| Pick straight away | **1 to 9** pick from the list beside the eye, no menu needed. With only one thing to do, a **left-click** does it. |
 | Open the menu | **Left-click** |
-| Pick | Click it, or **1 to 9**, or **↑/↓** (or W/S, Tab) then **Enter**. **Home**/**End** jump to the first or last. Greyed-out options are skipped. |
+| Pick from the menu | Click it, or **1 to 9**, or **↑/↓** (or W/S, Tab and Shift+Tab) then **Enter**. **Home** and **End** jump to the first or last. The arrows wrap round and skip greyed-out options. |
+| Sub-menus | An option with a **›** opens more options. **→** or Enter goes in, **Backspace**, **←** or a right-click comes back out. |
 | Close | Let go of Alt, **Esc**, **right-click**, or click anywhere else |
 
-Look at something that has options but is too far off and the eye half wakes, with **Draw nearer** and roughly how many metres. Walk away from someone with the menu open and the options you're now out of reach for grey out, then come back as you return.
+Look at something that has options but is too far off and the eye half wakes, with **Draw nearer** and roughly how many metres. Under the eye a short caption says what you're looking at. Walk away from someone with the menu open and the options you're now out of reach for grey out, then come back as you return.
+
+When several resources add options to the same thing, they sit under small headings (**School staff**, **Patrol**, **Gringotts**), so a long list still reads at a glance. The option you pick flashes gold for a moment before the eye shuts, so you can see it landed.
+
+Some options stay on the menu greyed out, with a reason underneath ("Ready again in 12 seconds", "Not enough coin"). They can't be picked until the reason goes away, and one that was only cooling down comes back by itself while you're looking.
+
+Some options ask something first: how much coin, how many, which one, who nearby, or just "are you sure?". Close the question and nothing happens.
 
 While the eye is open only casting is held off, so the click doesn't also throw a spell. You can still walk and look about. The eye stays shut while the satchel, a menu or the chat has your keyboard, and before a character is loaded.
 
@@ -49,6 +57,9 @@ While the eye is open only casting is held off, so the click doesn't also throw 
 | `defaultDistance` | `300` | How close you have to be for an option that doesn't say, in cm. |
 | `traceIntervalMs` | `50` | How often the eye looks again. |
 | `idleTraceMs` | `250` | With the camera still, the eye only traces this often (a moving camera traces every `traceIntervalMs`). |
+| `quickPick` | `true` | With exactly one option under the eye, the click runs it instead of opening a one-row menu. |
+| `numberKeys` | `true` | 1 to 9 pick from the list beside the eye without opening the menu. |
+| `doubleTapLatch` | `true` | In hold mode, two quick taps keep the eye open until the next press. |
 | `traceCharacters` | `true` | Also trace character bodies. Leave it on, or you can only see players you're duelling. |
 | `freezeMovement` | `false` | Stop the player walking while the eye is open. |
 | `zoneGridCm` | `25` | How far your aim has to move before zones are checked again. |
@@ -102,22 +113,36 @@ Every call returns an id. `remove(id)`, `removeOption(id, name)` and `removeReso
 
 ```ts
 {
-  name: 'search',              // unique within this call
-  label: 'Search the crate',   // what the menu says
+  name: 'search',              // unique within this call, no "/"
+  label: 'Search the crate',   // what the menu says (text or a locale key)
   icon: 'search',              // a built-in glyph, an emoji, or an image URL
   distance: 200,               // cm, default config.defaultDistance
-  order: 0,                    // lower first, then alphabetical
+  order: 0,                    // lower first, then alphabetical: your priority among other resources
+  group: 'Patrol',             // a heading it sits under, shared with any resource that uses the same one
   args: { loot: 'common' },    // anything, handed back to you
   canInteract: (ctx) => true,  // hide it unless this says yes (can be async, keep it quick)
   disabled: (ctx) => ctx.player.money.get('purse') < 5 ? 'Not enough coin' : false,
                                // show it greyed out with this reason (a locale key or text), or true
-  onSelect: (ctx) => { ... },  // runs on the server
+  prompt: { type: 'coins', label: 'How much?' },
+                               // ask first: text, number, coins, choice, player (someone nearby) or confirm
+  cooldown: { seconds: 300, per: 'target' },
+                               // seconds, or { seconds, per: 'player' | 'pair' | 'target', reason }
+  children: [ ... ],           // a sub-menu instead of an action (three levels deep at most)
+  onSelect: (ctx) => { ... },  // runs on the server; ctx.input is the prompt's answer; return false to skip the cooldown
   serverEvent: 'my:event',     // sb.on('my:event', (ctx) => ...)
-  clientEvent: 'my:open',      // pushed to their client: getSpellBoxClient().on('my:open', ({ option, args, hit }) => ...)
+  clientEvent: 'my:open',      // pushed to their client: getSpellBoxClient().on('my:open', ({ option, args, hit, input }) => ...)
 }
 ```
 
 `icon` can be any of Spell-Box's hand-inked glyphs by name (`wave`, `coins`, `satchel`, `potion`, `key`, `paw` and the rest: the full list is in `packages/ui-kit/src/glyphs.data.ts` and on the docs site under Glyphs & badges).
+
+`meta` (the third argument) takes `group` and `order` too: a heading and an order offset for every option in the call that doesn't set its own.
+
+**Prompts.** `text` (trimmed, `maxLength`, `optional`), `number` (`min`, `max`), `coins` (typed like `2g 5s`, handed to you in Knuts, `min`/`max`), `choice` (`choices` or a function that builds them), `player` (someone within `radius` cm, never yourself; `includeTarget`, `filter`), `confirm` (`text`, `yes`, `no`). A list of prompts asks them in a row and `ctx.input` is the list of answers. Closing a question cancels the pick. After the last answer the server checks the target, the distance, `canInteract` and `disabled` again before `onSelect`.
+
+**Cooldowns.** `'player'` (the default) holds this player off on anything the option is on, `'pair'` on this one target, `'target'` holds everybody off on this target. The row stays, greyed out, with the time left. `eye.cooldownLeft(player, registrationId, option, targetKey?)` and `eye.clearCooldown(registrationId, option, player?)` are on the export.
+
+**Sub-menus.** The parent's `canInteract` and `disabled` cover all its children; a parent with nothing to show is hidden; a child without a `distance` takes the parent's. In `ctx.option` and `removeOption` a child is `parent/child`.
 
 ### What `ctx` holds
 
@@ -183,7 +208,8 @@ They're checked on that client only, so never put anything that changes the game
 - When you pick, the server starts over: the target still exists and still matches, the distance from the server's own positions, and `canInteract` again. Only then does `onSelect` run. A client can only pick something the server offered it on its last look, once.
 - Looks are rate limited per player, and need a character in play.
 - The client only asks the server about things something is registered for (the server sends it a short summary of the kinds: player, NPC, level objects, zones...). Sweeping the eye across bare floor with no zones registered sends nothing.
-- Your own handlers still own their rules (can they afford it, is there room in their satchel). The built-in ones check everything again after every question they ask, because people walk off.
+- Your own handlers still own their rules (can they afford it, is there room in their satchel). The built-in ones check everything again after every question they ask, because people walk off. An option's `prompt` gets the same check for free.
+- Line of sight is the client's ray, which stops at walls. The game's server has no collision to trace against, so it can't repeat that check: it checks that the thing exists and that the player is within the option's `distance` of it, by its own positions. Keep `distance` short on anything that matters.
 
 ## Console and staff
 
@@ -195,6 +221,6 @@ They're checked on that client only, so never put anything that changes the game
 ## If the eye doesn't show
 
 - The server console should say `[sb-3rdeye] ready`.
-- Check nothing else on the player's machine uses Left Alt, or set `key` to something else (`"g"`, `"mouse4"`), or `mode` to `"toggle"`.
+- Check nothing else on the player's machine uses Left Alt, or set `key` to something else (`"g"`, `"mouse4"`), or `mode` to `"toggle"`. Tapping the key twice also keeps the eye open.
 - The eye stays shut while chat, the satchel or any Spell-Box menu has the keyboard.
 - Nothing on someone? Turn on `/3rdeye debug`, look at them, and watch the console. `0 option(s)` means nothing matched (too far, or every `canInteract` said no).

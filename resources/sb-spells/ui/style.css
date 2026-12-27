@@ -1,0 +1,145 @@
+/* sb-spells: the spellbook. A midnight binding with the chapters down the side, and the open page
+   in parchment: spells you know are inked and sealed in wax, the rest are still faint pencil. */
+
+#book { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; animation: fade-in .2s var(--ease); }
+#book.leaving { animation: fade-out .2s var(--ease) forwards; }
+#book.entering .grimoire { animation: rise .32s var(--ease) both; }
+
+.veil { position: absolute; inset: 0; background: radial-gradient(ellipse 70% 70% at 50% 50%, rgba(5,6,14,.55), rgba(5,6,14,.86)); }
+
+.grimoire {
+  position: relative; display: flex; flex-direction: column; gap: 12px;
+  width: min(1160px, 94vw); height: min(760px, 91vh); padding: 22px 26px 10px; --corner: 22px;
+  background:
+    radial-gradient(120% 50% at 50% 0%, rgba(212,175,55,.08), transparent 60%),
+    linear-gradient(180deg, rgba(20,22,44,.97), rgba(8,9,20,.98));
+  border: 1px solid rgba(212,175,55,.26);
+  box-shadow: 0 30px 90px rgba(0,0,0,.7), var(--sheen);
+}
+.grimoire::before { content: ''; position: absolute; inset: 5px; border: 1px solid rgba(212,175,55,.08); pointer-events: none; }
+
+/* ---------- header ---------- */
+.grimoire header { display: flex; align-items: center; gap: 16px; }
+.crest {
+  width: 54px; height: 54px; flex: none; display: grid; place-items: center; border-radius: 50%; color: var(--gold-hi); font-size: 26px;
+  background: radial-gradient(circle at 35% 30%, rgba(212,175,55,.3), rgba(10,11,24,.9) 70%);
+  box-shadow: inset 0 0 0 1px rgba(244,220,138,.45), 0 0 0 4px rgba(212,175,55,.06), 0 6px 18px rgba(0,0,0,.5);
+}
+.titles { flex: 1; min-width: 0; }
+.titles h2 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 23px; letter-spacing: .13em; text-transform: uppercase; color: var(--gold-hi); text-shadow: 0 0 18px rgba(212,175,55,.25); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.titles .sub { display: flex; align-items: center; gap: 12px; color: var(--text-dim); font-size: 17px; margin-top: 2px; white-space: nowrap; }
+.find { display: flex; align-items: center; gap: 8px; width: 250px; color: var(--text-dim); }
+.find .sb-glyph { font-size: 17px; color: var(--gold); }
+.find .input { flex: 1; min-width: 0; font-size: 18px; padding: 7px 2px; }
+.x { width: 38px; height: 38px; flex: none; display: grid; place-items: center; cursor: pointer; border-radius: 50%; background: transparent; border: 1px solid var(--hairline); color: var(--text-dim); font-size: 16px; transition: color .2s, border-color .2s; }
+.x:hover { color: var(--gold-hi); border-color: var(--gold); }
+.grimoire > .ornament { margin: -4px 0 0; }
+
+/* ---------- chapters ---------- */
+.body { flex: 1; min-height: 0; display: grid; grid-template-columns: 268px 1fr; gap: 20px; }
+.body aside { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.chapters { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 4px; }
+.chapter {
+  position: relative; display: grid; grid-template-columns: 22px 1fr auto; align-items: center; column-gap: 10px; row-gap: 5px;
+  padding: 9px 12px 8px; cursor: pointer; text-align: left; border-radius: 3px;
+  background: rgba(10,11,24,.5); border: 1px solid rgba(212,175,55,.12); color: var(--text-dim);
+  transition: color .15s, border-color .15s, background .15s;
+}
+.chapter .sb-glyph { font-size: 18px; color: var(--gold); opacity: .8; }
+.chapter .cname { font-size: 17px; line-height: 1.15; overflow-wrap: anywhere; }
+.chapter .ccount { font-family: var(--display); font-size: 11px; letter-spacing: .08em; font-variant-numeric: lining-nums tabular-nums; }
+.chapter .bar { grid-column: 1 / -1; height: 2px; background: rgba(212,175,55,.12); border-radius: 1px; overflow: hidden; }
+.chapter .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--gold-lo), var(--gold-hi)); transition: width .3s var(--ease); }
+.chapter:hover { color: var(--text); border-color: rgba(212,175,55,.4); }
+.chapter.on { color: var(--gold-hi); border-color: rgba(244,220,138,.6); background: linear-gradient(90deg, rgba(212,175,55,.18), rgba(212,175,55,.04)); box-shadow: inset 2px 0 0 var(--gold-hi); }
+.chapter.on .sb-glyph { opacity: 1; color: var(--gold-hi); }
+.chapter:focus-visible, .chip:focus-visible { outline: 1px solid var(--gold-hi); outline-offset: 2px; }
+
+.chips { display: flex; gap: 6px; flex: none; }
+.chip {
+  flex: 1; padding: 7px 4px 6px; cursor: pointer; border-radius: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: rgba(10,11,24,.6); border: 1px solid rgba(212,175,55,.18); color: var(--text-dim);
+  font-family: var(--display); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; transition: color .15s, border-color .15s, background .15s;
+}
+.chip:hover { color: var(--gold-hi); border-color: rgba(212,175,55,.45); }
+.chip.on { color: #1a1206; background: linear-gradient(180deg, var(--gold-hi), var(--gold)); border-color: var(--gold-hi); }
+
+/* ---------- the open page ---------- */
+.leaf {
+  position: relative; min-height: 0; display: flex; flex-direction: column; color: var(--parchment-ink); border-radius: 2px;
+  background:
+    radial-gradient(ellipse at 15% 0%, rgba(255,255,255,.4), transparent 45%),
+    radial-gradient(ellipse at 90% 100%, rgba(120,80,30,.28), transparent 55%),
+    linear-gradient(180deg, #f2e6c6, #e4d2a4);
+  box-shadow: 0 14px 30px rgba(0,0,0,.5), inset 0 0 44px rgba(120,80,30,.24), inset 14px 0 22px -14px rgba(60,35,10,.55);
+}
+.leaf::before { content: ''; position: absolute; inset: 9px; border: 1px solid rgba(91,61,23,.2); pointer-events: none; }
+.leafhead { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 18px 30px 10px; border-bottom: 1px solid rgba(91,61,23,.22); margin: 0 4px; }
+.leafhead h3 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 20px; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.leafhead .tally { font-family: var(--display); font-size: 13px; letter-spacing: .12em; color: #7a5a22; font-variant-numeric: lining-nums tabular-nums; white-space: nowrap; }
+.scroll { flex: 1; min-height: 0; overflow: auto; padding: 12px 30px 20px; display: flex; flex-direction: column; gap: 10px; }
+.scroll::-webkit-scrollbar-thumb { background: rgba(91,61,23,.4); }
+.scroll > * { animation: fade-in .16s var(--ease); }
+
+.rule { display: flex; align-items: center; gap: 12px; margin-top: 6px; font-family: var(--display); font-size: 11px; letter-spacing: .22em; text-transform: uppercase; color: #7a5a22; }
+.rule::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(91,61,23,.4), transparent); order: 2; }
+.rule i { order: 3; font-style: normal; letter-spacing: .1em; font-variant-numeric: lining-nums tabular-nums; }
+
+.spells { display: grid; grid-template-columns: repeat(auto-fill, minmax(238px, 1fr)); gap: 8px 14px; }
+.spell { display: flex; align-items: center; gap: 12px; padding: 8px 10px; min-width: 0; border-radius: 3px; border: 1px solid transparent; transition: background .15s, border-color .15s; }
+.spell:hover { background: rgba(255,255,255,.28); border-color: rgba(91,61,23,.2); }
+.spell .what { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.spell h4 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 15px; letter-spacing: .05em; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spell .lesson { margin: 0; font-style: italic; font-size: 15px; line-height: 1.15; color: #5a4424; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st { display: inline-flex; align-items: center; gap: 5px; font-family: var(--display); font-size: 9.5px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: #7d6a48; white-space: nowrap; }
+.st .sb-glyph { font-size: 11px; }
+.st.known { color: #2f6b34; }
+.st.open { color: #8a4a12; }
+
+/* A blob of sealing wax with the spell's initial pressed in. */
+.sigil {
+  flex: none; width: 40px; height: 40px; display: grid; place-items: center;
+  font: 700 18px/1 var(--display); color: #ffe6d2; text-shadow: 0 -1px 0 rgba(60,0,0,.6), 0 1px 0 rgba(255,200,170,.25);
+  background: radial-gradient(circle at 34% 30%, #d8634f 0, #a52b22 45%, #74170f 100%);
+  border-radius: 47% 53% 44% 56% / 55% 44% 56% 45%;
+  box-shadow: inset 0 0 0 3px rgba(255,190,160,.16), inset 0 -3px 5px rgba(0,0,0,.4), 0 2px 4px rgba(60,35,10,.55);
+}
+.spell:nth-child(3n+1) .sigil { border-radius: 53% 47% 56% 44% / 45% 56% 44% 55%; transform: rotate(-4deg); }
+.spell:nth-child(3n+2) .sigil { transform: rotate(3deg); }
+.sigil.faint { color: rgba(91,61,23,.5); text-shadow: none; font-size: 15px; background: none; border: 1.5px dashed rgba(91,61,23,.38); border-radius: 50%; box-shadow: none; transform: none !important; }
+.spell:not(.known) h4 { color: rgba(42,28,12,.62); }
+.spell.open .sigil.faint { border-color: rgba(138,74,18,.7); color: #8a4a12; }
+.spell.open h4 { color: var(--parchment-ink); }
+
+.empty { margin: auto; display: grid; justify-items: center; gap: 8px; text-align: center; color: #7a5a22; padding: 30px; }
+.empty .sb-glyph { font-size: 54px; opacity: .7; }
+.empty p { margin: 0; font-style: italic; font-size: 19px; max-width: 420px; }
+
+/* ---------- footer ---------- */
+.grimoire footer { display: flex; justify-content: center; gap: 26px; min-height: 22px; color: var(--text-dim); font-style: italic; font-size: 14px; }
+.grimoire footer span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.grimoire footer kbd { margin-right: 2px; }
+
+/* 720p and narrower: tighter, and the chapter column gives the page more room. */
+@media (max-height: 760px), (max-width: 1300px) {
+  .grimoire { padding: 16px 20px 8px; gap: 9px; }
+  .crest { width: 46px; height: 46px; font-size: 22px; }
+  .titles h2 { font-size: 20px; }
+  .body { grid-template-columns: 236px 1fr; gap: 16px; }
+  .chapter { padding: 7px 10px 6px; }
+  .chapter .cname { font-size: 16px; }
+  .leafhead { padding: 13px 24px 8px; }
+  .scroll { padding: 8px 24px 16px; gap: 8px; }
+  .spells { grid-template-columns: repeat(auto-fill, minmax(224px, 1fr)); gap: 4px 12px; }
+  .spell { padding: 6px 8px; }
+  .sigil { width: 36px; height: 36px; font-size: 16px; }
+}
+
+/* 1080p and up: room for a bigger book, so long names fit on one line. */
+@media (min-width: 1600px) and (min-height: 900px) {
+  .grimoire { width: min(1360px, 94vw); height: min(860px, 91vh); }
+  .body { grid-template-columns: 300px 1fr; }
+  .spells { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+  .spell h4 { font-size: 16px; }
+  .spell .lesson { font-size: 16px; }
+}

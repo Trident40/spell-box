@@ -10,11 +10,23 @@ import { getSpells } from '@spellbox/sdk';
 getSpells()?.grant(player, 'Accio');
 ```
 
+## The spellbook
+
+Press **B** (or type `/spells`) and the spellbook opens. One chapter per subject that teaches spells, plus "Learned elsewhere" for anything a book, a quest or a tutor taught. Spells you know are sealed in wax; the rest are still faint, with the lesson that teaches them and where you stand: ready to learn in class, taught in a later year, not one of your subjects, or (once you've left) taught at Hogwarts.
+
+Inside: ↑ ↓ change chapter, ← → switch between all / learned / to learn, any letter starts a search, Esc closes.
+
+The key is a normal keybind, so players can move it in the game's Controls. `key` in `spells.json` picks the default. It isn't F8 because that's the staff noclip key.
+
+The seals carry the spell's first letter, drawn by the page. No game artwork is used.
+
+Other resources can open it with `getSpells()?.open(player)`.
+
 ## Commands
 
 | Command | Who |
 | --- | --- |
-| `/spells` | Anyone: the spells you know |
+| `/spells` | Anyone: opens the spellbook (and still lists what you know in chat) |
 | `/teachspell <id> <spell>`, `/forgetspell <id> <spell>` | `school.teach` |
 
 ## Spell locking
@@ -31,5 +43,6 @@ Spell names are matched without caring about capitals, so `/teachspell 3 accio` 
 | --- | --- | --- |
 | `lockSpells` | `true` | Turn it off to let everyone cast everything. |
 | `starterSpells` | `[]` | Spells every new character already knows, like `["Lumos"]`. |
+| `key` | `"b"` | The default spellbook key. Players can move it in Controls. F9, F12 and Escape can't be used. |
 
-Heads up: this one hasn't been tried in game yet, so if the locks behave oddly, set `lockSpells` to `false` and let me know.
+If the locks ever behave oddly on your server, set `lockSpells` to `false` and open an issue.

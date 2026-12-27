@@ -45,13 +45,58 @@ export interface HudConfig {
    * that doesn't load draws Spell-Box's own shield.
    */
   crests: string;
-  /** The game's own HUD groups to hide while playing (names from Hud.groups(), logged in the client console). */
-  hideGameHud: string[];
+  /**
+   * How the house shows on the name card. "text": one quiet line, "Ravenclaw · Year 3". "crest": a small
+   * crest beside that line. "off": the year only. Adults always read as their job, never their house.
+   */
+  house: { style: HouseStyle };
+  /**
+   * Our own strip of the four slotted spells, next to the health bar. "auto" shows it whenever the
+   * game's own spell display is hidden (see hideGameHud), so there is always exactly one of them.
+   */
+  spells: boolean | 'auto';
+  /**
+   * The game's own HUD pieces to hide while playing: our meters and spell strip replace them.
+   * `health` and `spells` find the right pieces by name; `groups` takes exact names from Hud.groups()
+   * (the client console lists them when a character loads) for anything else.
+   */
+  hideGameHud: HideGameHud;
   /**
    * Seconds of nothing happening (full health, full breath, purse untouched) before the meters and
    * the name card fade back to let the game breathe. Anything that changes brings them straight back. 0: never.
    */
   fadeWhenIdle: number;
+}
+
+export type HouseStyle = 'text' | 'crest' | 'off';
+
+export interface HideGameHud {
+  /** The game's health bar (and the meters drawn with it). */
+  health: boolean;
+  /** The game's spell diamond. */
+  spells: boolean;
+  /** More of the game's HUD groups, by their exact names. */
+  groups: string[];
+  /**
+   * Only if this build of the game has no HUD group for the health bar or the spells: switch them off
+   * through the player's own HUD options instead, and put those back when they leave. Off by default,
+   * because the game may save its options while they are changed.
+   */
+  useGameSettings: boolean;
+}
+
+const HIDE_DEFAULTS: HideGameHud = { health: true, spells: true, groups: [], useGameSettings: false };
+
+/**
+ * hideGameHud used to be a plain list of group names, and every hud.json was written with an empty
+ * one. An empty list is that old default, so it becomes the new one; a list with names in it was the
+ * owner's own choice and stays exactly that (those groups and nothing else).
+ */
+function readHide(raw: unknown): HideGameHud | unknown {
+  if (raw === undefined || raw === null) return { ...HIDE_DEFAULTS };
+  if (Array.isArray(raw)) return raw.length ? { health: false, spells: false, groups: raw, useGameSettings: false } : { ...HIDE_DEFAULTS };
+  if (typeof raw === 'object') return { ...HIDE_DEFAULTS, ...(raw as Partial<HideGameHud>) };
+  return raw;
 }
 
 export const DEFAULTS: HudConfig = {
@@ -66,7 +111,9 @@ export const DEFAULTS: HudConfig = {
   scale: 1,
   vitals: 'bottom-centre',
   crests: 'crests/{house}.webp',
-  hideGameHud: [],
+  house: { style: 'text' },
+  spells: 'auto',
+  hideGameHud: { ...HIDE_DEFAULTS },
   fadeWhenIdle: 12,
 };
 
@@ -80,6 +127,8 @@ export const hudSchema: ConfigSchema<HudConfig> = {
       health: { ...DEFAULTS.health, ...(r.health ?? {}) },
       stamina: { ...DEFAULTS.stamina, ...(r.stamina ?? {}) },
       brand: { ...DEFAULTS.brand, ...(r.brand ?? {}) },
+      house: { ...DEFAULTS.house, ...(r.house && typeof r.house === 'object' ? r.house : {}) },
+      hideGameHud: readHide(r.hideGameHud) as HideGameHud,
     };
     const issues: Issue[] = [];
     const num = (path: string[], v: unknown, min: number, max: number) => {
@@ -101,7 +150,14 @@ export const hudSchema: ConfigSchema<HudConfig> = {
     if (typeof c.crests !== 'string' || (c.crests !== '' && !c.crests.includes('{house'))) issues.push({ path: ['crests'], message: 'should be "" or an address with {house} in it' });
     if (c.vitals !== 'bottom-left' && c.vitals !== 'bottom-centre') issues.push({ path: ['vitals'], message: 'should be "bottom-left" or "bottom-centre"' });
     num(['fadeWhenIdle'], c.fadeWhenIdle, 0, 600);
-    if (!Array.isArray(c.hideGameHud) || c.hideGameHud.some((g) => typeof g !== 'string')) issues.push({ path: ['hideGameHud'], message: 'should be a list of HUD group names' });
+    if (c.house.style !== 'text' && c.house.style !== 'crest' && c.house.style !== 'off') issues.push({ path: ['house', 'style'], message: 'should be "text", "crest" or "off"' });
+    if (typeof c.spells !== 'boolean' && c.spells !== 'auto') issues.push({ path: ['spells'], message: 'should be true, false or "auto"' });
+    const h = c.hideGameHud;
+    if (!h || typeof h !== 'object' || Array.isArray(h)) issues.push({ path: ['hideGameHud'], message: 'should be { "health": true, "spells": true, "groups": [] }' });
+    else {
+      for (const k of ['health', 'spells', 'useGameSettings'] as const) bool(['hideGameHud', k], h[k]);
+      if (!Array.isArray(h.groups) || h.groups.some((g) => typeof g !== 'string')) issues.push({ path: ['hideGameHud', 'groups'], message: 'should be a list of HUD group names' });
+    }
     if (issues.length) return { success: false, error: { issues } };
     return { success: true, data: c };
   },

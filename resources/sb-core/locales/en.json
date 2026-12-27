@@ -69,6 +69,7 @@
   "core.accounts.kickTimeout": "You took too long to sign in.",
   "core.accounts.kickWrong": "Too many wrong passwords.",
   "core.accounts.kickUnlinked": "Your Spell-Box account was unlinked by staff. Rejoin and sign in with your password.",
+  "core.accounts.kickDatabase": "The server couldn't look up your account just now. Join again in a minute.",
 
   "core.characters.nameRules": "Names need {min} to {max} letters (spaces, hyphens and apostrophes are fine).",
   "core.characters.badDetails": "That birthdate, nationality or pronoun doesn't look right. Birthdates look like 1880-09-01.",
@@ -77,6 +78,7 @@
   "core.characters.inPlay": "That character is already in play.",
   "core.characters.left": "You left the server.",
   "core.characters.busy": "Hang on, still working on your last request.",
+  "core.characters.savePending": "This character's last save is still on its way to the vault. Try again in a minute.",
 
   "core.player.badLook": "That look is not valid.",
   "core.player.noJob": "There is no job called \"{name}\".",

@@ -10,7 +10,10 @@ import { loadConfig } from './kernel/config.js';
 import { ConsoleCommands } from './kernel/console.js';
 import { LogFeed } from './kernel/log-feed.js';
 import { registerFocusReports } from './core/focus-reports.js';
-import { coreMigrations, createSqlBridge, migrate, openDatabase, type DB } from './kernel/db.js';
+import path from 'node:path';
+import { coreMigrations, createSqlBridge, databaseHealth, migrate, openDatabase, type DB } from './kernel/db.js';
+import { Hints, need, showValue } from './kernel/guard.js';
+import { Modules, startupSummary } from './core/summary.js';
 import { createLogger, type Logger } from './kernel/log.js';
 import { Permissions } from './kernel/permissions.js';
 import { RateLimiter } from './kernel/ratelimit.js';
@@ -57,6 +60,8 @@ export interface StartOptions {
   schedule?: (fn: () => void, ms: number) => void;
   /** Clock for lockouts (tests). */
   now?: () => number;
+  /** The pause between tries of a save that failed (tests make it instant). */
+  wait?: (ms: number) => Promise<void>;
   /** Used by the server counter instead of the global fetch (tests). */
   fetch?: typeof globalThis.fetch;
 }
@@ -105,7 +110,8 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
 
   const db = await openDatabase(config.database, gameHost.resourceDir, log.child('db'));
   await migrate(db, 'core', coreMigrations(config.database.driver), log.child('db'));
-  const bridge = createSqlBridge(db);
+  const bridge = createSqlBridge(db, { log: log.child('db') });
+  const hints = new Hints(log.child('api'));
 
   const bus = new Bus(log.child('bus'));
   const i18n = new I18n(gameHost, config.language, log.child('i18n'));
@@ -114,15 +120,29 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
   i18n.onChange((source, lang) => bus.emit('player:languageChanged', source, lang));
   const perms = new Permissions(db, config.permissions.roles, config.permissions.owners);
   const limiter = new RateLimiter();
+  // A page asks for a language with every click on the picker: a few a second is plenty.
+  i18n.allow = (source) => limiter.take(`${source}:lang`, 1, 4);
   // Everything below sees signed-in players only, by their Spell-Box id (see core/accounts.ts).
   const accounts = new Accounts(gameHost, db, config, perms, limiter, log.child('accounts'), i18n, options.now);
   const host = accounts.host;
-  const repo = new CharacterRepository(db, config.database.driver);
+  const repo = new CharacterRepository(db, config.database.driver, {
+    log: log.child('save'),
+    journalFile: path.join(gameHost.resourceDir, 'unsaved-characters.json'),
+    ...(options.wait ? { retryWaitMs: 0 } : {}),
+  });
+  // Changes the last run couldn't get into the database (it was down when characters left) go in before anyone plays.
+  const recovered = await repo.recover();
+  if (recovered.found) {
+    if (recovered.left) log.warn(`${recovered.left} of ${recovered.found} character save(s) from the last run still can't be written; those characters can't be played until the database takes them (tried again every minute)`);
+    else log.info(`wrote ${recovered.found} character save(s) the last run couldn't get into the database`);
+  }
   const uiBridge = new UiBridge(host);
   const schedule = options.schedule ?? ((fn, ms) => { setTimeout(fn, ms); });
   const players = new Players(repo, config, defs, bus, perms, log.child('players'), {
     logMoney: (c, a, d, b, r) => { repo.logMoney(c, a, d, b, r).catch((e) => log.error(`money log row for ${c} (${a} ${d > 0 ? '+' : ''}${d}, "${r}") could not be written`, e)); },
     schedule,
+    ...(options.wait ? { wait: options.wait } : {}),
+    hint: (m) => hints.once(m),
     ask: (s, k, p, t) => uiBridge.ask(s, k, p, t),
     t: (s, key, vars) => i18n.t(s, key, vars),
     label: (s, key, configured) => i18n.label(s, key, configured),
@@ -141,17 +161,25 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
   tap.onError = (scope, msg, rest) => errors.logged(scope, msg, rest);
   bus.reportError = reportError;
 
+  const modules = new Modules(gameHost.resourceDir);
   const callbacks = new Callbacks(host, (s) => players.get(s), limiter, log.child('callbacks'), reportError);
-  const commands = new Commands(host, (s) => players.get(s), perms, log.child('commands'), reportError, (s, key) => i18n.maybe(s, key));
+  const commands = new Commands(host, (s) => players.get(s), perms, log.child('commands'), reportError, (s, key) => i18n.maybe(s, key),
+    // Nobody types four commands a second; a script on a tampered client does.
+    (s) => limiter.take(`${s}:chat-command`, 4, 12));
   const consoleCmds = new ConsoleCommands(host, log.child('console'));
   const stats = (): string[] => {
     const q = repo.stats();
     const mem = process.memoryUsage();
+    const dbh = databaseHealth(db);
+    const pool = dbh.pool();
+    const heldNow = bridge.stats();
     return [
       `${players.all().length} character(s) in play, ${host.getPlayers().length} signed in, ${gameHost.getPlayers().length} connected`,
-      `saves: ${q.saves.items} written in ${q.saves.batches} batch(es), ${q.saves.failed} failed, ${q.saves.pending} waiting, slowest batch ${q.saves.slowestMs} ms`,
-      `money log: ${q.moneyLog.items} row(s) in ${q.moneyLog.batches} insert(s), ${q.moneyLog.failed} failed, ${q.moneyLog.pending} waiting`,
-      `rate limits: ${limiter.size} bucket(s) held`,
+      `database: ${dbh.describe}${pool ? `, ${pool.open - pool.idle} of ${pool.limit} connection(s) busy, ${pool.waiting} quer${pool.waiting === 1 ? 'y' : 'ies'} waiting for one` : ''}`
+        + `, ${dbh.slowQueries} slow quer${dbh.slowQueries === 1 ? 'y' : 'ies'}, waited for a free connection ${dbh.waited} time(s), ${heldNow.held} held by resources (${heldNow.reclaimed} taken back)`,
+      `saves: ${q.saves.items} written in ${q.saves.batches} batch(es), ${q.saves.failed} failed, ${q.saves.pending} waiting, slowest batch ${q.saves.slowestMs} ms, ${q.retries} retried write(s), ${q.stranded} character(s) with changes waiting for the database`,
+      `money log: ${q.moneyLog.items} row(s) in ${q.moneyLog.batches} insert(s), ${q.moneyLog.failed} failed, ${q.moneyLog.pending} waiting, ${q.moneyLog.pruned} old row(s) pruned`,
+      `rate limits: ${limiter.size} bucket(s) held, ${bus.size} event listener(s), ${timers.size} timer(s)`,
       `memory: ${Math.round(mem.heapUsed / 1048576)} MB heap of ${Math.round(mem.heapTotal / 1048576)} MB`,
     ];
   };
@@ -193,24 +221,54 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
 
   /* ---- timers that die with the core ---- */
   const timers = new Set<Unsubscribe>();
+  /** Counts other resources stopping, so a timer one of them left behind can be told from one with a bug. */
+  let stopEpoch = 0;
   const every = (ms: number, fn: () => void): Unsubscribe => {
+    const born = stopEpoch;
+    let failures = 0;
     const stop = host.setInterval(() => {
-      try { fn(); } catch (e) { log.error('timer failed', e); }
+      try { fn(); failures = 0; } catch (e) {
+        failures++;
+        // Failing every time since a resource stopped: it was that resource's, and nobody is left to stop it.
+        if (born < stopEpoch && failures >= 5) {
+          cancel();
+          log.warn(`stopped a timer that failed ${failures} times in a row since a resource stopped (${(e as Error)?.message ?? e}); it belonged to a resource that was stopped or restarted without sb-core`);
+          return;
+        }
+        log.error('timer failed', e);
+      }
     }, ms);
+    const cancel = () => { stop(); timers.delete(stop); };
     timers.add(stop);
-    return () => { stop(); timers.delete(stop); };
+    return cancel;
   };
   const saveLog = log.child('save');
   every(60_000, () => {
-    players.saveAll().then(({ saved, ms }) => {
+    // First whatever a character left behind unsaved, then everyone in play.
+    repo.settleAll().catch((e) => saveLog.error('writing changes left behind failed', e));
+    players.saveAll().then(({ saved, failed, ms }) => {
       if (!saved) return;
+      if (failed) saveLog.warn(`${failed} of ${saved} character save(s) didn't go through; they stay in memory and are tried again (see the error above for why)`);
       // A full server should save in well under a second. Much slower means the database is struggling.
       if (ms > 5_000) saveLog.warn(`saving ${saved} character(s) took ${(ms / 1000).toFixed(1)} s; the database is slow to answer (check its load and connectionLimit)`);
       else saveLog.debug(`saved ${saved} character(s) in ${ms} ms`);
     }).catch((e) => saveLog.error('the minute save failed', e));
   });
   // Rate limit buckets that have filled up again are the same as none at all.
-  every(60_000, () => { limiter.sweep(); });
+  every(60_000, () => { limiter.sweep(); accounts.sweep(); });
+  // Connections other resources hold: one that was forgotten is reported, then taken back.
+  every(15_000, () => { bridge.sweep(); });
+
+  /* ---- the money log doesn't have to grow forever ---- */
+  if (config.economy.moneyLogDays > 0) {
+    const prune = () => {
+      repo.pruneMoneyLog(config.economy.moneyLogDays)
+        .then((n) => { if (n) saveLog.info(`money log: removed ${n} row(s) older than ${config.economy.moneyLogDays} day(s)`); })
+        .catch((e) => saveLog.warn(`could not prune the money log: ${(e as Error).message}`));
+    };
+    schedule(prune, 60_000); // not during start-up, when everything else wants the database
+    every(60 * 60_000, prune);
+  }
 
   /* ---- the public server count (opt out in core.json) ---- */
   const counter = new ServerCounter({
@@ -245,7 +303,10 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
 
   const api: SpellBoxServerApi = {
     version: VERSION,
-    getPlayer: (s) => players.get(s),
+    getPlayer: (s) => {
+      if (typeof s !== 'number') hints.once(`sb.getPlayer(${showValue(s)}): expects the game's connection number (a number). For an id someone typed (session number, SB-id, citizen id) use sb.findPlayer(), for a citizen id sb.getPlayerByCitizenId().`);
+      return players.get(s);
+    },
     getPlayerByCitizenId: (id) => players.getByCitizenId(id),
     findPlayer: (target) => {
       const t = String(target ?? '').trim();
@@ -266,41 +327,82 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
       profile: (id) => accounts.profile(id),
       search: (query, limit) => accounts.search(query, limit),
     },
-    on: (event: string, handler: (...args: any[]) => void) => bus.on(event, handler),
-    emit: (event: string, ...args: unknown[]) => bus.emit(event, ...args),
+    on: (event: string, handler: (...args: any[]) => void) => {
+      need.text('sb.on(event, handler)', 'event', event);
+      need.fn(`sb.on("${event}", handler)`, 'handler', handler);
+      return bus.on(event, handler);
+    },
+    emit: (event: string, ...args: unknown[]) => {
+      need.text('sb.emit(event, ...args)', 'event', event);
+      bus.emit(event, ...args);
+    },
     push: (source, event, payload) => host.getPlayer(source)?.emit('spellbox:push', { event, payload: payload ?? null }),
     sendChat: (source, message) => host.getPlayer(source)?.sendChat(message),
     callbacks: {
-      register: (name, handler, opts) => callbacks.register(name, handler, opts),
-      registerPreLogin: (name, handler, opts) => callbacks.registerPreLogin(name, handler, opts?.perSecond),
+      register: (name, handler, opts) => {
+        const call = `sb.callbacks.register(${showValue(name)}, handler, options)`;
+        need.text(call, 'name', name);
+        need.fn(call, 'handler', handler);
+        if (opts?.validate !== undefined) need.fn(call, 'options.validate', opts.validate);
+        if (opts?.perSecond !== undefined) need.positive(call, 'options.perSecond', opts.perSecond);
+        callbacks.register(name, handler, opts);
+      },
+      registerPreLogin: (name, handler, opts) => {
+        const call = `sb.callbacks.registerPreLogin(${showValue(name)}, handler, options)`;
+        need.text(call, 'name', name);
+        need.fn(call, 'handler', handler);
+        if (opts?.perSecond !== undefined) need.positive(call, 'options.perSecond', opts.perSecond);
+        callbacks.registerPreLogin(name, handler, opts?.perSecond);
+      },
     },
     characters: {
       list: (source) => players.list(hostPlayer(source)),
-      create: (source, input) => players.create(hostPlayer(source), newCharacter.parse(input) as NewCharacterInput),
+      create: async (source, input) => {
+        const hp = hostPlayer(source);
+        // What a client typed is theirs to get wrong: a refusal they can read, not a server error.
+        const parsed = newCharacter.safeParse(input);
+        if (!parsed.success) {
+          const field = String(parsed.error.issues[0]?.path[0] ?? '');
+          const cfg = config.characters;
+          return { ok: false as const, reason: field === 'firstName' || field === 'lastName'
+            ? i18n.t(source, 'core.characters.nameRules', { min: cfg.nameMinLength, max: cfg.nameMaxLength })
+            : i18n.t(source, 'core.characters.badDetails') };
+        }
+        return players.create(hp, parsed.data as NewCharacterInput);
+      },
       select: async (source, citizenId) => {
+        need.text('sb.characters.select(source, citizenId)', 'citizenId', citizenId, 16);
         const r = await players.select(hostPlayer(source), citizenId);
         return r.ok ? { ok: true } : r;
       },
       remove: (source, citizenId) => players.delete(hostPlayer(source), citizenId),
       logout: (source) => players.unload(source),
       max: config.characters.maxCharacters,
-      onCreate: (hook) => players.onCreate(hook),
+      onCreate: (hook) => { need.fn('sb.characters.onCreate(hook)', 'hook', hook); players.onCreate(hook); },
       setOption: (key, value) => { characterOptions[key] = value; },
       options: () => ({ ...characterOptions }),
       lookup: (citizenId) => repo.lookup(citizenId),
+      findByName: async (name) => (typeof name === 'string' ? repo.findByName(name) : []),
     },
     money: {
-      history: (citizenId, limit = 10) => repo.moneyHistory(citizenId, Math.min(Math.max(1, limit), 100)),
+      history: (citizenId, limit = 10, account) => repo.moneyHistory(citizenId, Math.min(Math.max(1, limit), 100), typeof account === 'string' && account ? account : undefined),
       async addOffline(citizenId, account, amount, reason) {
         if (typeof citizenId !== 'string' || !citizenId) return false;
         // Under the character's lock: never while they're being loaded or their last save is on its way.
         return players.withCharacter(citizenId, async () => {
           const live = players.getByCitizenId(citizenId);
           if (live) return amount >= 0 ? live.money.add(account, amount, reason) : live.money.remove(account, -amount, reason);
-          if (!config.economy.accounts.includes(account) || !Number.isFinite(amount) || Math.round(amount) === 0) return false;
+          if (!config.economy.accounts.includes(account)) { hints.once(`sb.money.addOffline(..., ${showValue(account)}, ...): there is no such account. The accounts are: ${config.economy.accounts.join(', ')}.`); return false; }
+          if (typeof amount !== 'number' || !Number.isFinite(amount)) { hints.once(`sb.money.addOffline(...): amount must be a number of Knuts, got ${showValue(amount)}. Use coins(galleons, sickles, knuts) to build one.`); return false; }
+          if (Math.round(amount) === 0) return false;
+          // Changes from their last visit that are still waiting for the database go in first.
+          if (!(await repo.settle(citizenId))) return false;
           const r = await repo.adjustOfflineMoney(citizenId, account, Math.round(amount));
           if (!r) return false;
-          await repo.logMoney(citizenId, r.account, Math.round(amount), r.balance, reason);
+          // The coin has moved. A log line that won't write must not read as a failed payment,
+          // or the caller refunds the sender while the other vault keeps it.
+          try { await repo.logMoney(citizenId, r.account, Math.round(amount), r.balance, reason); }
+          catch (e) { log.error(`money moved for ${citizenId} (${r.account} ${Math.round(amount)} Knuts, "${reason}") but the log line failed: ${(e as Error).message}`); }
           return true;
         });
       },
@@ -317,21 +419,53 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
         i18n.registerLabels(definitionLabels({ items: { [n]: defs.items[n]! }, jobs: {}, gangs: {} }));
         return true;
       },
-      use: (player, slot) => useItem(player as Player, slot),
+      use: (player, slot) => {
+        // From another resource a player arrives as a copy: find the real one it stands for.
+        const live = players.get((player as { source?: number })?.source as number);
+        if (!live) { hints.once('sb.items.use(player, slot): that player has no character in play (pass the player you got from sb.getPlayer)'); return Promise.resolve(false); }
+        return useItem(live, slot);
+      },
       useable: (n, h) => {
+        need.text('sb.items.useable(name, handler)', 'name', n);
+        need.fn(`sb.items.useable("${n}", handler)`, 'handler', h);
         if (!defs.items[n]?.usable) log.warn(`useable("${n}"): the item is missing or not marked usable in items.json`);
         usable.set(n, h as (p: Player, slot: ItemSlot) => boolean | void);
       },
     },
-    jobs: { get: (n) => defs.jobs[n], all: () => ({ ...defs.jobs }), default: config.jobs.default },
+    jobs: {
+      get: (n) => defs.jobs[n],
+      all: () => ({ ...defs.jobs }),
+      define: (n, job) => {
+        if (typeof n !== 'string' || !/^[a-z0-9_]{1,48}$/.test(n)) { log.warn(`jobs.define("${n}"): use lowercase letters, numbers and _`); return false; }
+        if (defs.jobs[n]) return false;
+        const parsed = jobsSchema.safeParse({ [n]: job });
+        if (!parsed.success) { log.warn(`jobs.define("${n}"): ${parsed.error.issues[0]?.message}`); return false; }
+        defs.jobs[n] = parsed.data[n]!;
+        ensureBosses({ items: {}, jobs: { [n]: defs.jobs[n]! }, gangs: {}, subjects: {} }, config.jobs.default, config.jobs.defaultGang);
+        i18n.registerLabels(definitionLabels({ items: {}, jobs: { [n]: defs.jobs[n]! }, gangs: {} }));
+        return true;
+      },
+      default: config.jobs.default,
+    },
     gangs: { get: (n) => defs.gangs[n], all: () => ({ ...defs.gangs }), default: config.jobs.defaultGang },
     subjects: {
       get: (n) => defs.subjects[n],
       all: () => ({ ...defs.subjects }),
-      register: (id, subject) => { defs.subjects[id] = subject; i18n.registerLabels({ [`school.subject.${id}`]: subject.label }); },
+      register: (id, subject) => {
+        const call = `sb.subjects.register(${showValue(id)}, subject)`;
+        need.text(call, 'id', id, 48);
+        need.object(call, 'subject', subject);
+        need.text(call, 'subject.label', subject.label);
+        defs.subjects[id] = subject;
+        i18n.registerLabels({ [`school.subject.${id}`]: subject.label });
+      },
     },
     i18n: {
-      register: (resource, locales) => i18n.register(resource, locales),
+      register: (resource, locales) => {
+        need.text('sb.i18n.register(resource, locales)', 'resource', resource);
+        need.object(`sb.i18n.register("${resource}", locales)`, 'locales', locales);
+        i18n.register(resource, locales);
+      },
       registerLabels: (labels) => i18n.registerLabels(labels),
       t: (target, key, vars) => i18n.t(target, key, vars),
       label: (target, key, configured) => i18n.label(target, key, configured),
@@ -350,11 +484,23 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
       revoke: (accountId, role) => perms.revoke(accountId, role),
     },
     commands: {
-      register: (name, opts, handler) => commands.register(name, opts, handler as never),
+      register: (name, opts, handler) => {
+        const call = `sb.commands.register(${showValue(name)}, options, handler)`;
+        need.text(call, 'name', name, 32);
+        if (!/^[a-z0-9_-]+$/i.test(name)) throw new TypeError(`${call}: a command name is letters, numbers, - and _ only${name.startsWith('/') ? ' (leave out the slash)' : ''}`);
+        need.object(call, 'options', opts);
+        if (typeof opts.help !== 'string') throw new TypeError(`${call}: options.help must be a string (what /help shows, or a locale key), got ${showValue(opts.help)}`);
+        need.fn(call, 'handler', handler);
+        commands.register(name, opts, handler as never);
+      },
       list: (source) => commands.list(source),
     },
     console: {
-      register: (command, handler) => consoleCmds.register(command, handler),
+      register: (command, handler) => {
+        need.text('sb.console.register(command, handler)', 'command', command, 32);
+        need.fn(`sb.console.register("${command}", handler)`, 'handler', handler);
+        consoleCmds.register(command, handler);
+      },
       run: (line) => consoleCmds.run(line),
       list: () => consoleCmds.list(),
     },
@@ -373,16 +519,66 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
       release: (connection) => bridge.release(connection),
     },
     logger: (name) => {
+      need.text('sb.logger(name)', 'name', name, 64);
       const l = createLogger(name, config.logLevel, sink, tap);
       return { debug: (m) => l.debug(m), info: (m) => l.info(m), warn: (m) => l.warn(m), error: (m, e) => (e === undefined ? l.error(m) : l.error(m, e)) };
     },
-    every,
+    every: (ms, fn) => {
+      need.positive('sb.every(ms, fn)', 'ms', ms);
+      need.fn(`sb.every(${ms}, fn)`, 'fn', fn);
+      if (ms < 50) hints.once(`sb.every(${ms}, fn): that runs ${Math.round(1000 / ms)} times a second on the server for every resource that does it. Timers under 50 ms are run every 50 ms.`);
+      return every(Math.max(50, ms), fn);
+    },
     errors: {
-      report: (error, opts = {}) => errors.report(error, opts),
+      report: (error, opts = {}) => {
+        // A resource that couldn't finish starting says so through reportServerError: it belongs in the start-up summary.
+        if (opts.resource && opts.context === 'starting up') modules.fail(opts.resource, (error as Error)?.message ?? String(error));
+        return errors.report(error, opts);
+      },
       recent: (limit) => errors.recent(limit),
     },
   };
   host.registerExport('core', api);
+
+  /* ---- which modules are running: one summary once they've had a moment to start ---- */
+  let summaryTimer: ReturnType<typeof setTimeout> | undefined;
+  let summarised = false;
+  const summarise = () => {
+    summarised = true;
+    for (const line of startupSummary({
+      version: VERSION, hostVersion: gameHost.hostVersion, database: databaseHealth(db).describe, login: config.accounts.login,
+      language: `${i18n.fallback}${config.language.choose ? ` (players can pick from ${i18n.available.length})` : ''}`,
+      counts: { items: Object.keys(defs.items).length, jobs: Object.keys(defs.jobs).length, gangs: Object.keys(defs.gangs).length },
+      modules: modules.report(), recovered,
+    })) log[line.level](line.text);
+  };
+  const summariseSoon = (ms: number) => {
+    if (summarised) return;
+    clearTimeout(summaryTimer);
+    summaryTimer = setTimeout(summarise, ms);
+    summaryTimer.unref?.();
+  };
+  if (gameHost.onResourceStarted) {
+    modules.tracked = true;
+    const startedAt = Date.now();
+    gameHost.onResourceStarted((name) => {
+      modules.start(name);
+      // Resources start one after another: wait for a quiet moment, but not for ever.
+      if (!summarised) summariseSoon(Date.now() - startedAt > 30_000 ? 0 : 3_000);
+      else if (name.startsWith('sb-')) log.info(`${name} started`);
+    });
+    gameHost.onResourceStopped?.((name) => {
+      if (name === 'sb-core') return;
+      // Whatever it added to the bus or the timers is dead weight from here on (see kernel/bus.ts).
+      bus.resourceStopped();
+      stopEpoch++;
+      if (!name.startsWith('sb-')) return;
+      modules.stop(name);
+      log.info(`${name} stopped`);
+    });
+    summariseSoon(5_000);
+  }
+  consoleCmds.register('sbmodules', () => { summarise(); });
 
   // Players already online when the resource restarts sign in again (or go straight in with the
   // login screen off). Other resources pick them up with getConnected() or account:connected.
@@ -393,10 +589,15 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
     api, players, accounts, commands, callbacks, config, db, errors, counter, i18n,
     async stop() {
       for (const t of [...timers]) t();
+      clearTimeout(summaryTimer);
       await players.settle();
-      const { saved, ms } = await players.saveAll();
+      const { saved, stranded, ms } = await players.saveForShutdown();
       await repo.flush();
+      const waiting = await repo.settleAll();
       if (saved) log.info(`saved ${saved} character(s) on the way down (${ms} ms)`);
+      if (stranded || waiting) {
+        log.error(`${waiting} character(s) have changes the database didn't take on the way down. They are in unsaved-characters.json (in sb-core's folder) and are written at the next start: don't delete that file.`);
+      }
       bridge.releaseAll();
       await db.destroy();
     },

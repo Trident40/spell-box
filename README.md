@@ -47,6 +47,8 @@ Spell-Box is split up into pieces. There's a core that holds the important stuff
 | [`sb-billboards`](resources/sb-billboards) | Signs, posters, notices and live boards anywhere in the world, put up by staff with a ghost outline you aim like building. Designs, your own pictures by link (GIFs too), images and web pages. |
 | [`sb-3rdeye`](resources/sb-3rdeye) | Hold Left Alt and look at someone or something to see what you can do: introduce yourself, show your papers, hand over coin or items, offer a job, give house points. Other resources add their own options. |
 | [`sb-auror`](resources/sb-auror) | Aurors and the Magical Law Enforcement Patrol: Incarcerous, escorting, searches, wands, holding cells, Azkaban, fines, warrants, criminal records and wanted posters, all from the Auror Office (F5). |
+| [`sb-crime`](resources/sb-crime) | Life on the wrong side of the Ministry: contraband, back-alley fences, illicit brewing, binding ropes, robbery and smuggling runs, with the Aurors investigating. Adults only. |
+| [`sb-menu`](resources/sb-menu) | The quick menu: one key lists everything your character can open right now, plus every Spell-Box key. Other resources add their own entries. |
 | [`sb-admin`](resources/sb-admin) | Staff menu (F7) and web panel: bans, warns, reports, spectate, noclip, live console, staff roles. |
 
 None of them reach into each other's code. They only talk to `sb-core` through its public API and events, which is exactly the same API your own resources get.

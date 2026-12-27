@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { waitForSpellBox, reportServerError } from '@spellbox/sdk';
+import { RESOURCES, waitForSpellBox, reportServerError } from '@spellbox/sdk';
 import { register, type SchoolWorld } from './register.js';
 
 // dist/server.js -> resource root, where config/ lives
@@ -39,5 +39,10 @@ const world: SchoolWorld = {
 
 waitForSpellBox()
   .then((sb) => register(sb, { resourceDir, world }))
-  .then((school) => Exports.register('school', school.api))
+  .then((school) => {
+    Exports.register('school', school.api);
+    // sb-3rdeye is optional and may start after us (or restart and forget everyone's options).
+    setTimeout(() => school.attachEye(), 1500);
+    Events.on('resourceStart', (name: unknown) => { if (name === RESOURCES.thirdEye) setTimeout(() => school.attachEye(), 1000); });
+  })
   .catch((e: Error) => { console.error(`[sb-school] failed to start: ${e.message}`); reportServerError('sb-school', e, { context: 'starting up' }); });

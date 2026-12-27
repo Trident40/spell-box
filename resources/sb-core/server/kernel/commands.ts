@@ -9,6 +9,8 @@ type Handler = (player: Player | undefined, args: string[], source: number) => v
 /** Slash commands from chat, with permission and life-stage checks in one place. */
 export class Commands {
   private readonly commands = new Map<string, { options: CommandOptions; handler: Handler }>();
+  /** When each player was last told to slow down. */
+  private readonly told = new Map<number, number>();
 
   constructor(
     private readonly host: Host,
@@ -19,8 +21,22 @@ export class Commands {
     private readonly reportError: (e: unknown, source: number, context: string) => void = () => {},
     /** Text in a player's language; undefined when the key doesn't exist (a help line written as plain text). */
     private readonly text: (source: number, key: string) => string | undefined = () => undefined,
+    /** Whether this player may run another command right now (a rate limit). Only asked for commands typed in chat. */
+    private readonly allow: (source: number) => boolean = () => true,
   ) {
-    host.onChatCommand((hp, command, args) => { void this.run(hp.id, command, args); });
+    host.onChatCommand((hp, command, args) => {
+      // Commands of other frameworks' resources aren't ours to count or to answer.
+      if (!this.commands.has(String(command).toLowerCase())) return;
+      if (!this.allow(hp.id)) {
+        // Said once per burst, so the refusal itself can't be used to flood their chat.
+        const t = Date.now();
+        if ((this.told.get(hp.id) ?? 0) + 3000 < t) { this.told.set(hp.id, t); hp.sendChat(this.text(hp.id, 'core.accounts.slowDown') ?? 'Slow down a moment.'); }
+        return;
+      }
+      this.run(hp.id, command, Array.isArray(args) ? args.slice(0, 32).map((a) => String(a).slice(0, 512)) : [])
+        .catch((e) => this.log.error(`/${command} failed`, e));
+    });
+    host.onPlayerDisconnected((hp) => { this.told.delete(hp.id); });
   }
 
   register(name: string, options: CommandOptions, handler: Handler): void {

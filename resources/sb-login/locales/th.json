@@ -1,5 +1,6 @@
 {
   "login.opening": "กำลังเปิดประตู…",
+  "login.openingSlow": "ผู้เฝ้าประตูใช้เวลาสักหน่อย รอก่อนนะ คุณยังไม่เสียคิว",
   "login.showPassword": "แสดงรหัสผ่าน",
   "login.hidePassword": "ซ่อนรหัสผ่าน",
   "login.capsLock": "Caps Lock เปิดอยู่",
@@ -11,6 +12,7 @@
   "login.backToPin": "กลับไปที่ PIN",
   "login.didNotWork": "ไม่สำเร็จ",
   "login.retryIn": "ลองอีกครั้งใน {time}",
+  "login.stillChecking": "ยังตรวจสอบอยู่ คืนนี้ปราสาทคนเยอะ",
   "login.step1": "ขั้นที่ I จาก II",
   "login.step2": "ขั้นที่ II จาก II",
   "login.field.accountName": "ชื่อบัญชี",

@@ -1,5 +1,6 @@
 {
   "login.opening": "De poorten gaan open…",
+  "login.openingSlow": "De poortwachter heeft even nodig. Blijf erbij, je plek is niet kwijt.",
   "login.showPassword": "Wachtwoord tonen",
   "login.hidePassword": "Wachtwoord verbergen",
   "login.capsLock": "Caps Lock staat aan",
@@ -11,6 +12,7 @@
   "login.backToPin": "Terug naar pincode",
   "login.didNotWork": "Dat werkte niet.",
   "login.retryIn": "Probeer het opnieuw over {time}",
+  "login.stillChecking": "Nog bezig met controleren. Het is druk in het kasteel vanavond.",
   "login.step1": "Stap I van II",
   "login.step2": "Stap II van II",
   "login.field.accountName": "Accountnaam",

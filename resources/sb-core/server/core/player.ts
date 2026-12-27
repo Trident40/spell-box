@@ -25,6 +25,10 @@ export interface PlayerContext {
   columns(data: PlayerData): CharacterColumns;
   logMoney(citizenId: string, account: string, delta: number, balance: number, reason: string): void;
   schedule(fn: () => void, ms: number): void;
+  /** Tells a resource author, once, why a call did nothing. */
+  hint?(message: string): void;
+  /** Resolves after `ms`: the pause between tries of a save that failed. */
+  wait(ms: number): Promise<void>;
   ask(source: number, kind: 'menu' | 'input' | 'progress', payload: Record<string, unknown>, timeoutMs: number): Promise<unknown>;
   /** Text in a player's language, and which language that is. */
   t(source: number, key: string, vars?: TranslationVars): string;
@@ -63,6 +67,9 @@ export class Player implements SpellBoxPlayer {
   #syncQueued = false;
   #saveQueued = false;
   #unloaded = false;
+  #retryQueued = false;
+  /** Saves that failed in a row. */
+  #failures = 0;
   /** Saves run one after another, so an older snapshot can never land after a newer one. */
   #saving: Promise<void> = Promise.resolve();
   readonly #host: HostPlayer;
@@ -111,24 +118,39 @@ export class Player implements SpellBoxPlayer {
     if (!this.#unloaded) this.#host.emit('spellbox:push', { event, payload: payload ?? null });
   }
 
+  /** The columns that differ from what the database has. */
+  #changes(): Partial<CharacterColumns> | null {
+    const now = this.#ctx.columns(this.#d);
+    const changed: Partial<CharacterColumns> = {};
+    let any = false;
+    for (const key of COLUMN_NAMES) {
+      if (now[key] !== this.#stored[key]) { (changed as Record<string, unknown>)[key] = now[key]; any = true; }
+    }
+    return any ? changed : null;
+  }
+
   save(): Promise<void> {
     this.#saving = this.#saving.then(async () => {
       if (!this.#dirty) return;
       this.#dirty = false;
       // The snapshot is taken here, when the write actually starts, so it is always the newest data.
-      const now = this.#ctx.columns(this.#d);
-      const changed: Partial<CharacterColumns> = {};
-      let any = false;
-      for (const key of COLUMN_NAMES) {
-        if (now[key] !== this.#stored[key]) { (changed as Record<string, unknown>)[key] = now[key]; any = true; }
-      }
-      if (!any) return;
+      const changed = this.#changes();
+      if (!changed) return;
       try {
         await this.#ctx.persist(this.#d.citizenId, changed);
         Object.assign(this.#stored, changed);
+        this.#failures = 0;
       } catch (e) {
         this.#dirty = true;
-        this.#ctx.log.error(`saving character ${this.#d.citizenId} failed (kept in memory, tried again on the next save)`, e);
+        this.#failures++;
+        // The first failure says why; after that one line per try is enough until it works again.
+        if (this.#failures === 1) this.#ctx.log.error(`saving character ${this.#d.citizenId} failed (kept in memory, tried again shortly)`, e);
+        else this.#ctx.log.warn(`saving character ${this.#d.citizenId} failed again (${this.#failures} times now): ${(e as Error)?.message ?? e}`);
+        // Sooner than the minute save, but not hammering a database that is struggling.
+        if (!this.#unloaded && !this.#retryQueued) {
+          this.#retryQueued = true;
+          this.#ctx.schedule(() => { this.#retryQueued = false; if (this.#dirty && !this.#unloaded) void this.save(); }, Math.min(30_000, 5_000 * this.#failures));
+        }
       }
     });
     return this.#saving;
@@ -137,12 +159,20 @@ export class Player implements SpellBoxPlayer {
   /** Whether there are changes the database doesn't have yet. */
   get unsaved(): boolean { return this.#dirty; }
 
-  async unload(): Promise<void> {
+  /**
+   * Saves and puts the character away. Returns the columns the database still wouldn't take after
+   * a few tries (null when everything is in), so the caller can keep them safe.
+   */
+  async unload(): Promise<Partial<CharacterColumns> | null> {
     await this.save();
-    // Something may have changed the character while a save was in flight; give it a few goes.
-    for (let i = 0; i < 3 && this.#dirty; i++) await this.save();
+    // Something may have changed the character while a save was in flight, or the database hiccuped: a few more goes, spaced out.
+    for (let i = 0; i < 3 && this.#dirty; i++) {
+      if (this.#failures) await this.#ctx.wait(250 * 3 ** i);
+      await this.save();
+    }
     this.#unloaded = true;
-    if (this.#dirty) this.#ctx.log.warn(`character ${this.#d.citizenId} left with changes the database didn't take; see the errors above`);
+    if (!this.#dirty) return null;
+    return this.#changes();
   }
 
   /* ---------------- appearance ---------------- */
@@ -238,9 +268,16 @@ export class Player implements SpellBoxPlayer {
   };
 
   private moveMoney(account: string, delta: number, reason: string, allowZero = false): boolean {
-    if (!this.#ctx.config.economy.accounts.includes(account)) return false;
+    if (!this.#ctx.config.economy.accounts.includes(account)) {
+      this.#ctx.hint?.(`player.money: there is no account ${typeof account === 'string' ? `"${account}"` : String(account)}. The accounts are: ${this.#ctx.config.economy.accounts.join(', ')}.`);
+      return false;
+    }
+    if (typeof delta !== 'number' || !Number.isFinite(delta)) {
+      this.#ctx.hint?.(`player.money (${account}, "${String(reason).slice(0, 40)}"): the amount must be a number of Knuts, got ${typeof delta === 'number' ? String(delta) : typeof delta}. Use coins(galleons, sickles, knuts) or parseCoins("5g 3s") to build one.`);
+      return false;
+    }
     delta = Math.round(delta);
-    if (!Number.isFinite(delta) || (!allowZero && delta === 0)) return false;
+    if (!allowZero && delta === 0) return false;
     if (account === 'gringotts' && this.#d.stage === 'student' && delta > 0) {
       // Students only have a purse; their Gringotts vault opens when they leave Hogwarts.
       account = 'purse';
@@ -267,7 +304,14 @@ export class Player implements SpellBoxPlayer {
     list: (): ItemSlot[] => this.#d.items.map((s) => ({ ...s, metadata: { ...s.metadata } })),
     add: (name: string, count: number, metadata: Record<string, unknown> = {}): boolean => {
       const def = this.#ctx.defs.items[name];
-      if (!def || !Number.isInteger(count) || count < 1) return false;
+      if (!def) {
+        this.#ctx.hint?.(`player.items.add("${String(name).slice(0, 48)}"): there is no such item. Add it to sb-core's config/items.json, or define it from your resource with sb.items.define().`);
+        return false;
+      }
+      if (!Number.isInteger(count) || count < 1) {
+        this.#ctx.hint?.(`player.items.add("${name}", ${String(count)}): count must be a whole number of 1 or more.`);
+        return false;
+      }
       if (def.stack && Object.keys(metadata).length === 0) {
         const slot = this.#d.items.find((s) => s.name === name && Object.keys(s.metadata).length === 0);
         if (slot) { slot.count += count; this.changed(); return true; }

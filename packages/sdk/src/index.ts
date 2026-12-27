@@ -149,6 +149,11 @@ export function getAuror(): SpellBoxAurorApi | undefined {
   return optional(RESOURCES.auror, 'auror');
 }
 
+/** sb-crime on the server, or undefined when the server doesn't run it. */
+export function getCrime(): import('./api.js').SpellBoxCrimeApi | undefined {
+  return optional('sb-crime', 'crime');
+}
+
 /** sb-shops on the server, or undefined when the server doesn't run it. */
 export function getShops(): SpellBoxShopsApi | undefined {
   return optional(RESOURCES.shops, 'shops');
@@ -165,4 +170,23 @@ export function reportServerError(resource: string, error: unknown, options: { s
     const api = optional<SpellBoxServerApi>(RESOURCES.core, 'core');
     return api?.errors?.report(error, { resource, ...options }) ?? '';
   } catch { return ''; }
+}
+
+/* ---------------- sb-menu ---------------- */
+
+/** sb-menu (the quick menu) on the server, or undefined when the server doesn't run it. */
+export function getMenu(): import('./api.js').SpellBoxMenuApi | undefined {
+  return optional('sb-menu', 'menu');
+}
+
+/**
+ * Runs `add` with the quick menu's API now if sb-menu is up, and again whenever it (re)starts, so
+ * it doesn't matter which of you starts first. Does nothing on a server without sb-menu.
+ *
+ *   onMenu(sb, (menu) => menu.registerEntry({ id: 'honeydukes:orders', label: 'Sweet orders', glyph: 'food', section: 'work', command: 'orders' }));
+ */
+export function onMenu(sb: SpellBoxServerApi, add: (menu: import('./api.js').SpellBoxMenuApi) => void): void {
+  const run = () => { const menu = getMenu(); if (menu) add(menu); };
+  try { run(); } catch { /* sb-menu isn't up yet: menu:ready brings us back */ }
+  sb.on('menu:ready', run);
 }

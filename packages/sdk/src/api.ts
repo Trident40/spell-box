@@ -6,6 +6,7 @@ import type {
 import type { SpellBoxFocusApi } from './focus.js';
 import type { ErrorEntry, SpellBoxErrorsApi } from './errors.js';
 import type { LanguageState, Locales, TranslationVars } from './i18n.js';
+import type { Kysely } from 'kysely';
 
 /* =====================================================================================
  * sb-core (server)
@@ -19,10 +20,10 @@ export interface SpellBoxPlayer {
 
   /** Amounts are in Knuts. Use `coins(galleons, sickles, knuts)` to build them. */
   money: {
-    get(account: string): number;
-    add(account: string, amount: number, reason: string): boolean;
-    remove(account: string, amount: number, reason: string): boolean;
-    set(account: string, amount: number, reason: string): boolean;
+    get(account: MoneyAccount): number;
+    add(account: MoneyAccount, amount: number, reason: string): boolean;
+    remove(account: MoneyAccount, amount: number, reason: string): boolean;
+    set(account: MoneyAccount, amount: number, reason: string): boolean;
   };
 
   items: {
@@ -169,8 +170,8 @@ export interface SpellBoxEvents {
   'admin:report': [report: AdminReport];
   /** sb-auror: Incarcerous landed. `by` is the officer, or null when a resource did it. */
   'auror:restrained': [target: SpellBoxPlayer, by: SpellBoxPlayer | null];
-  /** sb-auror: the ropes came off. `how` says why: an officer, a struggle, custody or staff. */
-  'auror:released': [target: SpellBoxPlayer, by: SpellBoxPlayer | null, how: 'released' | 'escaped' | 'custody' | 'staff'];
+  /** sb-auror: the ropes came off. `how` says why: an officer, a struggle, custody, staff, or the time on a rope ran out. */
+  'auror:released': [target: SpellBoxPlayer, by: SpellBoxPlayer | null, how: 'released' | 'escaped' | 'custody' | 'staff' | 'expired'];
   /** sb-auror: a case file was written. */
   'auror:charged': [record: AurorCase];
   /** sb-auror: someone went into a holding cell or Azkaban. */
@@ -185,9 +186,29 @@ export interface SpellBoxEvents {
   'owlpost:sent': [from: string | null, to: string, id: number];
   /** sb-owlpost: the recipient was notified in play or when loading their character. */
   'owlpost:delivered': [to: string, unread: number];
+  /** sb-auror: a crime report was opened (a robbery, a tip-off, anything a resource reported). */
+  'auror:reported': [report: AurorReport];
+  /** sb-auror: a crime report was closed. `caseRef` is set when it ended in a case file. */
+  'auror:reportClosed': [report: AurorReport];
+  /** sb-auror: something was seized in a search and went into the evidence locker. */
+  'auror:seized': [evidence: AurorEvidence, officer: SpellBoxPlayer | null];
+  /** sb-crime: a character was robbed while tied up. `coin` in Knuts. */
+  'crime:robbed': [robber: SpellBoxPlayer, victim: SpellBoxPlayer, taken: { coin: number; items: { name: string; count: number }[] }];
+  /** sb-crime: a batch came out of the cauldron (or didn't: `ok` false is a ruined brew). */
+  'crime:brewed': [player: SpellBoxPlayer, recipe: string, ok: boolean];
+  /** sb-crime: a fence bought from, or sold to, a character. `total` in Knuts. */
+  'crime:fenced': [player: SpellBoxPlayer, fence: string, side: 'bought' | 'sold', item: string, count: number, total: number];
+  /** sb-crime: a smuggling run ended. */
+  'crime:smuggled': [player: SpellBoxPlayer, outcome: 'delivered' | 'late' | 'lost', pay: number];
   /** A connected player's language changed (they picked one, or their browser's was detected). Redo any text you keep on their screen. */
   'player:languageChanged': [source: number, language: string];
 }
+
+/**
+ * A money account on a character: the purse they carry and their Gringotts vault, plus any extra
+ * ones the server lists under economy.accounts in sb-core's config/core.json.
+ */
+export type MoneyAccount = 'purse' | 'gringotts' | (string & {});
 
 export type CallbackHandler<I = unknown, O = unknown> = (player: SpellBoxPlayer, input: I) => O | Promise<O>;
 
@@ -215,9 +236,10 @@ export type CommandHandler = (player: SpellBoxPlayer | undefined, args: string[]
  */
 export type CharacterHook = (draft: PlayerData, input: NewCharacterInput, source: number) => string | PlayerData | void | Promise<string | PlayerData | void>;
 
+/** One step of your resource's database schema. `db` is a Kysely instance (inside a transaction on MySQL-safe statements). */
 export interface Migration {
-  up(db: any): Promise<void>;
-  down?(db: any): Promise<void>;
+  up(db: Kysely<any>): Promise<void>;
+  down?(db: Kysely<any>): Promise<void>;
 }
 
 export interface SpellBoxLogger {
@@ -300,17 +322,23 @@ export interface SpellBoxServerApi {
     options(): Record<string, unknown>;
     /** Who a citizen id belongs to, in play or not. */
     lookup(citizenId: string): Promise<{ citizenId: string; name: string; stage: LifeStage } | undefined>;
+    /**
+     * Characters by name, in play or not: "Ada Lovegood", or just a first or last name. Case doesn't
+     * matter. Exact full-name matches come first; at most 20 come back. Names aren't unique, so
+     * show the list and let the player pick when there is more than one.
+     */
+    findByName(name: string): Promise<{ citizenId: string; name: string; stage: LifeStage }[]>;
   };
 
   money: {
-    /** Recent entries from the money log, newest first. Amounts in Knuts. */
-    history(citizenId: string, limit?: number): Promise<{ account: string; delta: number; balance: number; reason: string; at: string }[]>;
+    /** Recent entries from the money log, in Knuts. Newest first, at most 100. Name an `account` ("gringotts", "purse") to get only its lines. */
+    history(citizenId: string, limit?: number, account?: string): Promise<{ account: string; delta: number; balance: number; reason: string; at: string }[]>;
     /**
      * Adds (or with a negative amount, takes) money whether or not the character is in play.
      * Use it for things like bank transfers and owl-post payments. False if it can't (unknown
      * character or account, or not enough money).
      */
-    addOffline(citizenId: string, account: string, amount: number, reason: string): Promise<boolean>;
+    addOffline(citizenId: string, account: MoneyAccount, amount: number, reason: string): Promise<boolean>;
   };
 
   items: {
@@ -329,6 +357,12 @@ export interface SpellBoxServerApi {
   jobs: {
     get(name: string): JobDefinition | undefined;
     all(): Record<string, JobDefinition>;
+    /**
+     * Adds a job that isn't in jobs.json (a resource shipping its own workplace). False when the
+     * name is taken or the definition is wrong: what the owner wrote in jobs.json always wins.
+     * The top grade becomes the boss if none is marked.
+     */
+    define(name: string, job: JobDefinition): boolean;
     /** The job everyone starts with (and goes back to when they quit or get fired). */
     readonly default: string;
   };
@@ -416,6 +450,7 @@ export interface SpellBoxServerApi {
    * `execute`, `reserve` and `release` are the raw calls underneath, you shouldn't need them.
    */
   database: {
+    /** Typed `any` so your own row types can be assigned from it. For checked queries: `const db = sb.database.db as Kysely<MyTables>`. */
     readonly db: any;
     readonly dialect: 'mysql' | 'sqlite';
     /** Runs your migrations once each, tracked per owner. Never edit one that has shipped; add a new one. */
@@ -448,10 +483,21 @@ export interface SpellBoxServerApi {
  * ===================================================================================== */
 
 /** What `getSpellBoxClient()` returns: the `client` export of sb-core. */
+/** What sb-core itself pushes to a client, by event name. Your own `player.push(event, payload)` events are untyped. */
+export interface SpellBoxClientEvents {
+  /** The character in play, every time it changes. */
+  data: PlayerData;
+  /** `player.notify(message, kind)`. */
+  notify: { message: string; kind: 'info' | 'success' | 'warning' | 'error' };
+  /** The player is past the login screen (or the server has none). Their character list follows. */
+  signedIn: Record<string, never>;
+}
+
 export interface SpellBoxClientApi {
   getPlayerData(): PlayerData | undefined;
   onPlayerData(handler: (data: PlayerData) => void): Unsubscribe;
-  /** Things the server sent with `push`. */
+  /** Things the server sent with `push`. The core's own events are typed (SpellBoxClientEvents). */
+  on<K extends keyof SpellBoxClientEvents>(event: K, handler: (payload: SpellBoxClientEvents[K]) => void): Unsubscribe;
   on(event: string, handler: (payload: any) => void): Unsubscribe;
   callbacks: { trigger<O = unknown>(name: string, input?: unknown, timeoutMs?: number): Promise<O> };
   /** Answer a server-side `player.ui.*` request. Only sb-ui (or your replacement for it) needs this. */
@@ -575,6 +621,21 @@ export interface SpellBoxSchoolApi {
     end(endedBy: string): Promise<{ winners: string[]; standings: Record<string, number>; endedAt: string }>;
     history(limit?: number): Promise<{ winners: string[]; standings: Record<string, number>; endedAt: string }[]>;
   };
+
+  /* ---------------------------------------------------------------------------------
+   * The school planner (0.2.37)
+   * --------------------------------------------------------------------------------- */
+
+  planner: {
+    /**
+     * Opens the school planner on this player's screen: "timetable", "cup", "record" or "staff"
+     * (staff falls back to the timetable for anyone who isn't). Resolves false when they have no
+     * planner (it's switched off, or their page hasn't loaded), so you can say it in chat instead.
+     */
+    open(player: SpellBoxPlayer, tab?: 'timetable' | 'cup' | 'record' | 'staff'): Promise<boolean>;
+  };
+  /** This term's latest awards and deductions, newest first (what the House Cup page lists). `points` is negative for points taken. */
+  pointsLog(limit?: number): { house: string; citizenId: string; name: string; points: number; reason: string; at: string }[];
 }
 
 /* =====================================================================================
@@ -588,6 +649,8 @@ export interface SpellBoxSpellsApi {
   /** Teaches a spell (and plays the game's lesson when it has one). False if they already knew it. */
   grant(player: SpellBoxPlayer, spell: string, options?: { lesson?: boolean }): boolean;
   revoke(player: SpellBoxPlayer, spell: string): boolean;
+  /** Opens the spellbook on their screen, the same as /spells or the spellbook key. */
+  open(player: SpellBoxPlayer): void;
 }
 
 /* =====================================================================================
@@ -609,12 +672,120 @@ export interface SpellBoxJobsApi {
   fire(boss: SpellBoxPlayer, target: SpellBoxPlayer): Result;
   /** True for the top grade of their job (and any grade marked isBoss): they get the staff page. */
   isBoss(player: SpellBoxPlayer): boolean;
-  /** Opens the jobs page on their screen ('job', 'board' or 'staff'). */
+  /** Opens the jobs page on their screen ('job', 'work', 'board' or 'staff'). */
   open(player: SpellBoxPlayer, tab?: string): Promise<void>;
   /** A boss promotes, demotes or fires someone by citizen id, in town or away (queued until they next play). */
   manage(boss: SpellBoxPlayer, citizenId: string, action: { fire: true } | { grade: number }): Promise<Result & { queued?: boolean }>;
   /** Milliseconds until the next round of wages. */
   nextPayday(): number;
+}
+
+/* =====================================================================================
+ * sb-jobs: rounds of work (task routes)
+ * ===================================================================================== */
+
+/** A point a round can send a worker to. World cm (what /getloc prints). */
+export interface JobTaskPoint {
+  id: string;
+  /** Where it is, in words: "Charms classroom". */
+  label: string;
+  x: number;
+  y: number;
+  z: number;
+  /** The map it's on, when that isn't the open world. */
+  area?: string;
+  /** How close they have to stand, in cm. Left out: sb-jobs' `tasks.reach`. */
+  radius?: number;
+}
+
+/** One kind of round a job offers. */
+export interface JobTaskRound {
+  id: string;
+  label: string;
+  /** What's done at each point: the progress bar's text. */
+  action: string;
+  /** A Spell-Box glyph by name. */
+  icon?: string;
+  /** The pool (or pools) the stops are picked from at random. "@shops" is every counter sb-shops knows. */
+  pool: string | string[];
+  /** How many points a round visits (1 to 12). */
+  stops: number;
+  /** Paid when the round is finished, on top of the wage. Knuts, or a string like "5g". */
+  bonus: number | string;
+  /** How long the bar takes at each point. Left out: sb-jobs' `tasks.holdSeconds`. */
+  holdSeconds?: number;
+  /** A delivery: the round starts with one stop from this pool. */
+  pickup?: string;
+  pickupAction?: string;
+  /** A round against the clock; late pays less. */
+  timeLimitSeconds?: number;
+  /** The lowest grade that may start it. */
+  minGrade?: number;
+}
+
+/** A job's work, as plain data: pools of points and the rounds that draw from them. */
+export interface JobTaskRoute {
+  /** What the job involves, for the job board. */
+  about?: string;
+  pools: Record<string, JobTaskPoint[]>;
+  rounds: JobTaskRound[];
+}
+
+/** A round under way (or just finished), as events and `tasks.active` hand it out. Knuts. */
+export interface JobRoundInfo {
+  job: string;
+  round: string;
+  label: string;
+  icon: string;
+  /** A student doing it as a chore, without holding the job. */
+  chore: boolean;
+  total: number;
+  done: number;
+  pay: number;
+  startedAt: string;
+  /** Milliseconds left on the clock, or null when the round has none. */
+  endsInMs: number | null;
+  /** Where they're headed now; null once the round is over. */
+  point: (JobTaskPoint & { action: string }) | null;
+  stops: { label: string; done: boolean }[];
+}
+
+export interface SpellBoxJobTasksApi {
+  /**
+   * Gives a job its work. The job must exist in jobs.json, and a route from sb-jobs' own
+   * config/routes.json wins. Pass your resource's name so the route is easy to trace.
+   */
+  register(job: string, route: JobTaskRoute, resource?: string): Result;
+  /** Takes a registered route away again (rounds under way are dropped). False for config routes. */
+  unregister(job: string): boolean;
+  /** Every route, with the points staff placed in game merged in. */
+  routes(): Record<string, { about?: string; pools: Record<string, JobTaskPoint[]>; rounds: (Omit<JobTaskRound, 'bonus'> & { bonus: number })[] }>;
+  /** Starts a round for this player: the one named, or any of theirs that has somewhere to go. Same checks as the job page. */
+  start(player: SpellBoxPlayer, round?: string, job?: string): Result;
+  /** Does the task at the point they're standing at. Resolves when the bar is done. */
+  work(player: SpellBoxPlayer): Promise<Result>;
+  /** Drops their round, unpaid. False when there is none. */
+  cancel(player: SpellBoxPlayer): boolean;
+  active(player: SpellBoxPlayer): JobRoundInfo | null;
+  /** Adds a point to a pool, as /jobpoint add does. Saved in the database. */
+  addPoint(job: string, pool: string, point: Omit<JobTaskPoint, 'id'> & { id?: string }): Promise<Result & { id?: string }>;
+  removePoint(job: string, pool: string, id: string): Promise<Result>;
+}
+
+export interface SpellBoxJobsApi {
+  /** Rounds of work: task routes, and the rounds players are on. */
+  tasks: SpellBoxJobTasksApi;
+}
+
+export interface SpellBoxEvents {
+  /** sb-jobs: a worker set off on a round. */
+  'jobs:roundStarted': [player: SpellBoxPlayer, round: JobRoundInfo];
+  /** sb-jobs: a point was done. `done` counts from 1. */
+  'jobs:pointDone': [player: SpellBoxPlayer, round: JobRoundInfo, done: number];
+  /** sb-jobs: the last point was done and the piece-work paid. `pay` is what landed, in Knuts (after the hourly cap). */
+  'jobs:roundFinished': [player: SpellBoxPlayer, round: JobRoundInfo, pay: number];
+  /** sb-jobs: a round ended unpaid (abandoned, off duty, timed out, hauled off by the Patrol). */
+  'jobs:roundAbandoned': [player: SpellBoxPlayer, round: JobRoundInfo];
 }
 
 /* =====================================================================================
@@ -666,10 +837,16 @@ export interface SpellBoxGringottsApi {
   statement(player: SpellBoxPlayer, limit?: number): Promise<GringottsStatementLine[]>;
   /** Opens the counter on the player's screen ('counter', 'send' or 'statement'). */
   open(player: SpellBoxPlayer, tab?: string): Promise<void>;
+  /** How much of today's transfer allowance (`dailyLimit` in config) this character has used, in Knuts. */
+  sentToday(player: SpellBoxPlayer): number;
+  /** Puts the teller spots from config on the 3rd eye again. sb-gringotts does this itself; only needed after a restart of your own making. */
+  attachEye(): number;
 }
 
+/** What a statement line is. Wages (sb-jobs) and fines (sb-auror) are recognised in every shipped language. */
+export type GringottsLineKind = 'wage' | 'fine' | 'transferIn' | 'transferOut' | 'deposit' | 'withdrawal' | 'refund' | 'other';
 /** One line of a vault statement. Amounts in Knuts. */
-export interface GringottsStatementLine { at: string; delta: number; balance: number; reason: string }
+export interface GringottsStatementLine { at: string; delta: number; balance: number; reason: string; kind: GringottsLineKind }
 export type GringottsQuote = { ok: true; to: string; name: string; amount: number; fee: number; total: number; after: number } | { ok: false; reason: string };
 
 /* =====================================================================================
@@ -697,6 +874,30 @@ export interface LevelInfo {
   away: boolean;
 }
 
+/** Options for `addXp`. */
+export interface XpOptions {
+  /** Skip the little "+XP" note on their screen. */
+  silent?: boolean;
+  /** Give exactly this much: no double-XP weekend, no house bonus. Staff tools. */
+  skipModifiers?: boolean;
+  /** Who is giving it, like "sb-jobs:rounds" or "my-quests:daily". Needed for a cap. */
+  source?: string;
+  /** Most XP an hour one character gets from `source`. 0 or left out: no cap (unless the server's config sets one). */
+  hourlyCap?: number;
+}
+
+/** What `addXp` did. */
+export interface XpResult {
+  /** XP that landed, after the cap and the modifiers. */
+  gained: number;
+  level: number;
+  levelsGained: number;
+  /** True when a cap held some or all of it back. */
+  capped?: boolean;
+  /** What's left under the source's cap this hour, after this. Left out when nothing caps it. */
+  capLeft?: number;
+}
+
 /** A multiplier or bonus: gets the XP about to land and returns what should land instead. */
 export type XpModifier = (player: SpellBoxPlayer, amount: number, reason: string) => number;
 
@@ -712,9 +913,28 @@ export interface SpellBoxLevelingApi {
   level(player: SpellBoxPlayer): number;
   /**
    * Gives XP (quests, events, a job well done). Goes through modifiers first. Plays the level-up
-   * for every level crossed. `silent` skips the little "+XP" note on their screen.
+   * for every level crossed. `reason` is what the player reads next to "+XP", so hand it over in
+   * their language (`player.t(...)`).
+   *
+   * Anything a player can repeat (a job round, a lesson, a mini-game) should name its `source` and an
+   * `hourlyCap`: the most XP one character gets from that source in any 60 minutes. What's over the
+   * cap isn't given (`capped` is true, `gained` is what did land, possibly 0). The cap counts the
+   * amount you asked for, before modifiers, so a double-XP weekend still doubles what gets through.
+   * It follows the character through a relog, and server owners can override it per source in
+   * config/leveling.json (`xpCaps.sources`).
    */
-  addXp(player: SpellBoxPlayer, amount: number, reason: string, options?: { silent?: boolean; skipModifiers?: boolean }): { gained: number; level: number; levelsGained: number };
+  addXp(player: SpellBoxPlayer, amount: number, reason: string, options?: XpOptions): XpResult;
+  /**
+   * How much XP this character can still get from a source this hour. `hourlyCap` is the cap you
+   * would pass to `addXp`. Infinity when nothing caps it. For "you've learned all you can for now".
+   */
+  xpLeft(player: SpellBoxPlayer, source: string, hourlyCap?: number): number;
+  /**
+   * Vouches for a player being at the keyboard right now: they're in your lesson, on your job round,
+   * in your mini-game. Counts like a chat line or a spell cast for time XP, and brings them back
+   * from away. Call it when they do something, not on a timer.
+   */
+  touch(player: SpellBoxPlayer): void;
   /** Takes XP away (never below 0). Can lower the level. */
   removeXp(player: SpellBoxPlayer, amount: number, reason: string): { level: number };
   /** Puts them at the start of a level. Staff tools; no level-up rewards run. */
@@ -835,10 +1055,52 @@ export interface EyeContext {
   /** Player to target, in cm, measured on the server. */
   distance: number;
   registrationId: string;
-  /** The option's name. */
+  /** The option's name. For an option inside a sub-menu: the names from the top down, joined with "/". */
   option: string;
   args: unknown;
+  /**
+   * What the player answered to the option's `prompt`, in `onSelect` and `serverEvent` only. With one
+   * prompt it is that answer; with a list of prompts it is the list of answers, in order.
+   * A `coins` answer is in Knuts, a `player` answer is that Spell-Box player, `confirm` is `true`.
+   */
+  input?: unknown;
+  /** The same answers, always as a list (empty without a prompt). */
+  inputs?: unknown[];
 }
+
+/** One choice of a `choice` prompt. `label` and `description` can be locale keys. */
+export interface EyeChoice { value: string; label: string; description?: string }
+
+/**
+ * A question sb-3rdeye asks the player after they pick an option and before `onSelect` runs.
+ * `title` defaults to the option's label; `title`, `label` and `placeholder` can be locale keys.
+ * Closing the question cancels the pick: nothing runs and no cooldown starts. After the last answer
+ * the server checks the target, the distance, `canInteract` and `disabled` once more.
+ */
+export type EyePrompt =
+  /** A line of text. Trimmed, cut to `maxLength` (200 by default). Empty cancels unless `optional`. */
+  | { type: 'text'; title?: string; label: string; placeholder?: string; maxLength?: number; optional?: boolean }
+  /** A whole number between `min` (1 by default) and `max`. A function gets the same context as `canInteract`. */
+  | { type: 'number'; title?: string; label: string; placeholder?: string; min?: number; max?: number | ((ctx: EyeContext) => number) }
+  /** An amount of coin as players type it ("2g 5s"), handed to you in Knuts. `min` and `max` are in Knuts. */
+  | { type: 'coins'; title?: string; label: string; placeholder?: string; min?: number; max?: number | ((ctx: EyeContext) => number) }
+  /** Pick one from a list. A function builds the list for this player and target when they pick. */
+  | { type: 'choice'; title?: string; label?: string; choices: EyeChoice[] | ((ctx: EyeContext) => EyeChoice[] | Promise<EyeChoice[]>) }
+  /**
+   * Pick a player standing within `radius` cm (500 by default) of the one looking. Never themselves, and
+   * not the player under the eye unless `includeTarget`. `filter` narrows it down (same house, on duty...).
+   */
+  | { type: 'player'; title?: string; label?: string; radius?: number; includeTarget?: boolean; filter?: (candidate: SpellBoxPlayer, ctx: EyeContext) => boolean }
+  /** "Are you sure?" with a yes and a no. Anything but yes cancels. */
+  | { type: 'confirm'; title?: string; text: string; yes?: string; no?: string };
+
+/**
+ * How long before an option can be picked again, in seconds. While it runs the option stays on the
+ * menu, greyed out, with the time left. `per` says who shares it: `'player'` (the default) is the
+ * picking player on anything, `'pair'` is this player on this one target, `'target'` is everybody on
+ * this target (a crate that has just been searched).
+ */
+export type EyeCooldown = number | { seconds: number; per?: 'player' | 'pair' | 'target'; reason?: string };
 
 export interface EyeOption {
   /** Unique within its registration. */
@@ -849,8 +1111,25 @@ export interface EyeOption {
   icon?: string;
   /** How close they have to be, in cm. Defaults to `defaultDistance` in config. */
   distance?: number;
-  /** Lower comes first, then alphabetical. */
+  /** Lower comes first, then alphabetical. Use it as a priority when many resources add options to the same thing. */
   order?: number;
+  /**
+   * A heading the option sits under ("School staff", "Patrol"), a locale key or plain text. Options
+   * with the same heading are kept together, whichever resource added them. Without one the option
+   * goes in the unnamed group at its `order`.
+   */
+  group?: string;
+  /**
+   * A sub-menu: picking this option opens these instead of running anything (its own `onSelect`,
+   * events and `prompt` are ignored). The parent's `canInteract` and `disabled` cover the whole
+   * sub-menu, each child has its own as well, and a parent with nothing to show is hidden. A child
+   * without a `distance` takes its parent's.
+   */
+  children?: EyeOption[];
+  /** Ask for an amount, some text, a choice, a nearby player or a yes before `onSelect`. See EyePrompt. */
+  prompt?: EyePrompt | EyePrompt[];
+  /** Seconds before it can be picked again, or `{ seconds, per }`. Starts when `onSelect` runs; return `false` from `onSelect` to not start it. */
+  cooldown?: EyeCooldown;
   args?: unknown;
   /** Hide the option unless this says yes. Runs when they look, and again when they pick. Keep it quick. */
   canInteract?: (ctx: EyeContext) => boolean | Promise<boolean>;
@@ -860,8 +1139,8 @@ export interface EyeOption {
    * The server refuses a greyed-out pick and tells the player why.
    */
   disabled?: boolean | string | ((ctx: EyeContext) => boolean | string | null | undefined | Promise<boolean | string | null | undefined>);
-  /** Runs on the server when they pick it. */
-  onSelect?: (ctx: EyeContext) => void | Promise<void>;
+  /** Runs on the server when they pick it. Return `false` when nothing happened, so the option's cooldown doesn't start. */
+  onSelect?: (ctx: EyeContext) => void | boolean | Promise<void | boolean>;
   /** Fired on the Spell-Box bus with the context: `sb.on(serverEvent, (ctx) => ...)`. */
   serverEvent?: string;
   /** Pushed to the picking player's client: `getSpellBoxClient().on(clientEvent, ({ option, args, hit }) => ...)`. */
@@ -869,7 +1148,15 @@ export interface EyeOption {
 }
 
 /** `resource` is your resource's name: your options go away by themselves when it stops. Same `id` again replaces. */
-export interface EyeMeta { resource?: string; id?: string; match?: 'exact' | 'contains' }
+export interface EyeMeta {
+  resource?: string;
+  id?: string;
+  match?: 'exact' | 'contains';
+  /** A heading for every option in this call that doesn't name its own `group`. */
+  group?: string;
+  /** Added to the `order` of every option in this call: one number to move a whole resource's options up or down. */
+  order?: number;
+}
 
 /** What `getThirdEye()` returns: the `eye` export of sb-3rdeye on the server. */
 export interface SpellBoxThirdEyeApi {
@@ -894,6 +1181,14 @@ export interface SpellBoxThirdEyeApi {
   setPlayerEnabled(player: SpellBoxPlayer, enabled: boolean): void;
   /** Every registration, for debugging. */
   list(): { id: string; resource: string | null; target: EyeTarget; options: string[] }[];
+  /**
+   * Seconds left on an option's cooldown for this player (0 when it can be picked). `targetKey` is
+   * only needed for `per: 'pair'` and `'target'` cooldowns: the other player's citizen id,
+   * `"<type>:<id>"` for an entity, the level object key, or the registration id for a zone.
+   */
+  cooldownLeft(player: SpellBoxPlayer, registrationId: string, option: string, targetKey?: string): number;
+  /** Ends an option's cooldowns early: for one player, or for everybody when `player` is left out. */
+  clearCooldown(registrationId: string, option: string, player?: SpellBoxPlayer): void;
 }
 
 /** Handed to a client-only option. */
@@ -911,8 +1206,12 @@ export interface EyeLocalOption {
   icon?: string;
   distance?: number;
   order?: number;
+  /** A heading the option sits under. Plain text (translate it yourself on the client). */
+  group?: string;
   args?: unknown;
   canInteract?: (ctx: EyeLocalContext) => boolean | Promise<boolean>;
+  /** Keep it on the menu, greyed out: `true`, or the reason as text. A function decides each look. */
+  disabled?: boolean | string | ((ctx: EyeLocalContext) => boolean | string | null | undefined);
   onSelect?: (ctx: EyeLocalContext) => void | Promise<void>;
   /** Fired on this client's own bus: Events.emit(event, ctx). */
   event?: string;
@@ -1053,6 +1352,87 @@ export interface AurorCustody {
   since: string;
 }
 
+/** How bad a piece of contraband is, the way the Ministry files it: 1 is Class C (a fine), 2 Class B, 3 Class A (the dark stuff). */
+export type ContrabandSeverity = 1 | 2 | 3;
+
+/** An item the Ministry doesn't want anyone carrying. */
+export interface AurorContraband {
+  item: string;
+  severity: ContrabandSeverity;
+  /** The charge (from config `charges`) an officer would usually pick for it. */
+  charge: string | null;
+  /** Who flagged it: "config" for auror.json, otherwise the resource. */
+  source: string;
+}
+
+/** How someone is tied up right now. */
+export interface AurorRestraint {
+  /** Incarcerous (an officer or the Ministry), or a binding rope someone else's resource used. */
+  kind: 'incarcerous' | 'rope';
+  /** Who did it, as the logs name them. Null for the Ministry. */
+  by: string | null;
+  since: string;
+  escorted: boolean;
+  /** When the ropes come off by themselves, or null when they don't. */
+  secondsLeft: number | null;
+}
+
+export interface AurorRestrainOptions {
+  /** "rope" is an ordinary binding: no cast, and anyone can cut it. Default "incarcerous". */
+  kind?: AurorRestraint['kind'];
+  /** The ropes fall away by themselves after this long. */
+  maxSeconds?: number;
+  /** Who did it, for the staff log and `restraint().by`, when there's no officer. */
+  label?: string;
+  /** Don't tell the target (your resource has its own words for it). */
+  quiet?: boolean;
+}
+
+/** A crime report: something happened, and the Office may want to look into it. */
+export interface AurorReport {
+  /** R-7KQ2MX */
+  ref: string;
+  /** What sort of thing: "robbery", "smuggling", "contraband"... Free text, lower case. */
+  kind: string;
+  /** One line on what happened. */
+  summary: string;
+  /** Where, in words. */
+  where: string;
+  position: { x: number; y: number; z: number } | null;
+  /** What a witness could say about who did it. Never a name. */
+  description: string;
+  /** The suspect an officer linked to it. */
+  suspectCitizenId: string | null;
+  suspectName: string | null;
+  /** The resource that reported it, or the officer who wrote it up. */
+  source: string;
+  status: 'open' | 'closed';
+  /** "charged", "cold", or what the officer wrote when closing it. */
+  outcome: string | null;
+  /** The case file it ended in. */
+  caseRef: string | null;
+  createdAt: string;
+  closedAt: string | null;
+  closedBy: string | null;
+}
+
+/** Something in the evidence locker. Seized goods are kept, not destroyed. */
+export interface AurorEvidence {
+  /** E-7KQ2MX */
+  ref: string;
+  /** The report it's attached to. */
+  reportRef: string | null;
+  item: string;
+  count: number;
+  metadata: Record<string, unknown>;
+  severity: ContrabandSeverity | null;
+  fromCitizenId: string;
+  fromName: string;
+  seizedBy: string;
+  seizedAt: string;
+  status: 'held' | 'disposed' | 'returned';
+}
+
 export type AurorCaseResult = { ok: true; record: AurorCase } | { ok: false; reason: string };
 export type AurorWarrantResult = { ok: true; warrant: AurorWarrant } | { ok: false; reason: string };
 
@@ -1066,9 +1446,15 @@ export interface SpellBoxAurorApi {
   powers(player: SpellBoxPlayer): AurorPower[];
   can(player: SpellBoxPlayer, power: AurorPower): boolean;
   isRestrained(player: SpellBoxPlayer): boolean;
-  /** Incarcerous: they can't walk, cast, use the 3rd eye or their satchel. */
-  restrain(target: SpellBoxPlayer, by?: SpellBoxPlayer): Promise<Result>;
-  release(target: SpellBoxPlayer, by?: SpellBoxPlayer): Result;
+  /**
+   * Incarcerous: they can't walk, cast, use the 3rd eye or their satchel. Without `by`, `options`
+   * lets a resource tie someone its own way (a binding rope with a time limit, say).
+   */
+  restrain(target: SpellBoxPlayer, by?: SpellBoxPlayer, options?: AurorRestrainOptions): Promise<Result>;
+  /** `how` is what `auror:released` says when a resource unties them (default "staff"). */
+  release(target: SpellBoxPlayer, by?: SpellBoxPlayer, how?: 'released' | 'staff'): Result;
+  /** How they're tied up, or null. */
+  restraint(player: SpellBoxPlayer): AurorRestraint | null;
   /** The restrained target walks along behind the officer until stopped. */
   escort(target: SpellBoxPlayer, by: SpellBoxPlayer): Result;
   stopEscort(target: SpellBoxPlayer): Result;
@@ -1094,6 +1480,30 @@ export interface SpellBoxAurorApi {
   record(citizenId: string): Promise<{ cases: AurorCase[]; warrants: AurorWarrant[] }>;
   /** What the Ministry treasury holds from fines (config fines.mode "treasury"), in Knuts. */
   treasury(): Promise<number>;
+
+  /**
+   * Contraband. Flag your own items and every officer's search picks them out, can seize them into
+   * the evidence locker, and pays the seizure bounty. Flags last until sb-auror restarts: flag
+   * again when it comes back (the `resourceStart` event).
+   */
+  contraband: {
+    flag(item: string, severity: ContrabandSeverity, options?: { charge?: string; source?: string }): boolean;
+    unflag(item: string): boolean;
+    get(item: string): AurorContraband | null;
+    list(): AurorContraband[];
+  };
+  /** Adds a charge officers can pick. A charge the owner already has in config/auror.json wins: false then. Fine in Knuts. */
+  addCharge(id: string, charge: { label: string; fine: number; minutes: number }): boolean;
+  /**
+   * Opens a crime report for the Office to look into. `notify` tells officers on duty now;
+   * `marker` also puts it on their map for a while. Never put the culprit's name in it.
+   */
+  report(input: { kind: string; summary: string; where?: string; position?: { x: number; y: number; z: number } | null; description?: string; source?: string; notify?: boolean; marker?: boolean }): Promise<AurorReport | null>;
+  /** Reports, newest first. Open ones unless you ask for "closed" or "all". */
+  reports(status?: 'open' | 'closed' | 'all'): Promise<AurorReport[]>;
+  closeReport(ref: string, outcome: string, by?: SpellBoxPlayer): Promise<Result>;
+  /** What's in the evidence locker (everything still held, or what's attached to one report). */
+  evidence(reportRef?: string): Promise<AurorEvidence[]>;
 }
 
 /* =====================================================================================
@@ -1113,6 +1523,10 @@ export interface ShopInfo {
   id: string;
   label: string;
   kind: ShopKind;
+  /** What it's for: 'general', 'clothing' (a clothier with a looking glass) or 'food' (a pub, a sweet shop). */
+  type: 'general' | 'clothing' | 'food';
+  /** The price list (config `catalogues`) a Ministry shop was filled from, or a trade or deed shop orders from. */
+  catalogue: string | null;
   /** Trade shops: the job that runs it. */
   job: string | null;
   /** Deed shops: what the deed costs, in Knuts. */
@@ -1159,4 +1573,142 @@ export interface SpellBoxShopsApi {
   canBuy(check: ShopBuyCheck): void;
   /** Changes what a customer pays: discounts, haggling, a house's favourite shop. */
   priceModifier(modifier: ShopPriceModifier): void;
+}
+
+/* =====================================================================================
+ * sb-menu (server)
+ * ===================================================================================== */
+
+/**
+ * One line in the quick menu. Register it with `getMenu()?.registerEntry(...)` (or `onMenu`, which
+ * also covers sb-menu starting after you). Give it exactly one thing to do: `command`,
+ * `clientEvent`, `event` or `onSelect`.
+ */
+export interface MenuEntry {
+  /** Unique. Prefix it with your resource: `honeydukes:orders`. Registering the same id again replaces the entry. */
+  id: string;
+  /** A locale key you registered with `sb.i18n.register`, or plain text. */
+  label: string;
+  /** A second, smaller line. A locale key or plain text. */
+  description?: string;
+  /** Any Spell-Box glyph by name (satchel, book, coins, briefcase...). Defaults to a sparkle. */
+  glyph?: string;
+  /** Where it sits: `you`, `school`, `work`, `help` or `staff`, or your own heading (a locale key or text). Default `more`. */
+  section?: string;
+  /** Lower comes first inside its section. Default 100. */
+  order?: number;
+  /** Only for students, or only for graduates. */
+  stage?: LifeStage;
+  /** Only for accounts holding this permission. */
+  permission?: string;
+  /** Anything else that decides who sees it. Runs each time the menu opens, so keep it quick. */
+  visible?: (player: SpellBoxPlayer) => boolean;
+  /**
+   * A chat command to run as the player, without the slash: `job`, `gringotts send`. The entry is
+   * hidden from anyone who can't use that command, and when nothing has registered it.
+   */
+  command?: string;
+  /** Sent to the player's own client: read it with `getSpellBoxClient().on(clientEvent, ...)`. */
+  clientEvent?: string;
+  /** Fired on the server bus with the player: `sb.on(event, (player) => ...)`. */
+  event?: string;
+  /** Runs on the server when they pick it. `text` is their answer when the entry has `ask`. */
+  onSelect?: (player: SpellBoxPlayer, text?: string) => void | Promise<void>;
+  /**
+   * Ask for a line of text first (a report, a name). With `command` the answer is added to the end
+   * of the command. Title, label and placeholder are locale keys or plain text.
+   */
+  ask?: { title: string; label: string; placeholder?: string };
+  /** Make them press it twice (for things that are a nuisance to undo, like going back to character select). */
+  confirm?: boolean;
+  /** The id of a key from `registerKey`, shown on the entry as a hint. */
+  key?: string;
+}
+
+/** One line in the quick menu's Keys list. */
+export interface MenuKey {
+  /** Unique. Prefix it with your resource. */
+  id: string;
+  /** What the key does. A locale key or plain text. */
+  label: string;
+  /** The default key, named as `Keybinds.define` names keys: `f6`, `lalt`, `b`. */
+  key: string;
+  /** The key has to be held rather than pressed. */
+  hold?: boolean;
+  /**
+   * Your resource's name, when its client script exports `spellboxKeys` (a function returning
+   * `{ [bind]: currentKeyName }`). The menu then shows the key the player moved it to.
+   */
+  resource?: string;
+  /** The name of this key in your `spellboxKeys()` answer. Defaults to `id`. */
+  bind?: string;
+  order?: number;
+  stage?: LifeStage;
+  permission?: string;
+  visible?: (player: SpellBoxPlayer) => boolean;
+}
+
+/** An entry as one player sees it: text already in their language. */
+export interface MenuEntryView {
+  id: string;
+  label: string;
+  description: string;
+  glyph: string;
+  section: string;
+  confirm: boolean;
+  /** The id of the key shown as a hint, if any. */
+  key: string | null;
+}
+
+/** What `getMenu()` returns: the `menu` export of sb-menu. */
+export interface SpellBoxMenuApi {
+  /** Adds an entry to the quick menu, or replaces the one with the same id. */
+  registerEntry(entry: MenuEntry): void;
+  /** Takes an entry out (yours, or one of the built-in ones: `satchel`, `gringotts`...). False if there was none. */
+  removeEntry(id: string): boolean;
+  /** Adds a line to the Keys list, or replaces the one with the same id. */
+  registerKey(key: MenuKey): void;
+  removeKey(id: string): boolean;
+  /** The entries this player would see right now, in menu order. */
+  entries(player: SpellBoxPlayer): MenuEntryView[];
+  /** Opens the quick menu on their screen. */
+  open(player: SpellBoxPlayer): void;
+}
+
+/* =====================================================================================
+ * sb-crime (server)
+ * ===================================================================================== */
+
+/** An illicit item as sb-crime knows it. `value` is what a fence pays before the market has its say, in Knuts. */
+export interface CrimeGood { item: string; severity: ContrabandSeverity; value: number }
+
+/** One fence, as `getCrime().fences()` hands it out. */
+export interface CrimeFence {
+  id: string;
+  label: string;
+  spot: { area: string; x: number; y: number; z: number };
+  /** Dealing right now (the hours, and whose turn it is when they take turns). */
+  open: boolean;
+}
+
+/** What `getCrime()` returns: the `crime` export of sb-crime. Amounts in Knuts. */
+export interface SpellBoxCrimeApi {
+  /** Whether this character can take part at all (adults only, unless config says otherwise). */
+  allowed(player: SpellBoxPlayer): boolean;
+  /** Whether they're standing somewhere tying up and robbing is off (Hogwarts, by default). */
+  inSafeZone(player: SpellBoxPlayer): boolean;
+  /**
+   * Flags an item as contraband (and tells sb-auror, now and whenever it restarts). `value` puts it
+   * on what fences will pay for. False when there's no such item.
+   */
+  flag(item: string, severity: ContrabandSeverity, options?: { value?: number; charge?: string }): boolean;
+  isContraband(item: string): boolean;
+  goods(): CrimeGood[];
+  /** What a fence would pay for one of these right now (it drops as more are sold), or 0. */
+  priceOf(item: string): number;
+  fences(): CrimeFence[];
+  /** Ties `target` up with `by`'s binding rope, with every check the 3rd eye option makes. */
+  tie(by: SpellBoxPlayer, target: SpellBoxPlayer): Promise<Result>;
+  /** Whether this character is on a smuggling run. */
+  smuggling(player: SpellBoxPlayer): boolean;
 }

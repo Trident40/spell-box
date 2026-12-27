@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { getBillboards } from '@spellbox/sdk';
 import { boot, flush, playable, type World } from './harness.js';
-import { cleanContent, decodeHash, directImageLink, encodeHash, linkAdvice, ratioLabel, shapeFor, toTexture, BOARDS_PAGE } from '../resources/sb-billboards/shared/content.js';
+import { cleanContent, decodeHash, directImageLink, encodeHash, linkAdvice, linkAdviceNames, ratioLabel, shapeFor, toTexture, BOARDS_PAGE } from '../resources/sb-billboards/shared/content.js';
 import { pickDrawn } from '../resources/sb-billboards/shared/stream.js';
 import { aim, centreOf, checkModel, DEFAULT_AIM, modelFromBounds, poseFor, type BoardModel } from '../resources/sb-billboards/shared/placement.js';
 import { billboardsSchema } from '../resources/sb-billboards/server/config.js';
@@ -47,6 +47,12 @@ describe('billboard content', () => {
     assert.ok('web' in tex && tex.web.url.startsWith(`${BOARDS_PAGE}#`));
     assert.deepEqual((decodeHash(('web' in tex ? tex.web.url : '').split('#')[1]!) as { h: unknown }).h, { Gryffindor: 10 });
     assert.deepEqual(toTexture({ kind: 'image', file: 'a.png' }), { image: 'images/a.png' });
+    // A design carries the reader's language so the board's own words can follow it; English stays as it was.
+    const en = toTexture({ kind: 'template', template: 'wanted', fields: { name: 'A' } }, {}, 'en') as { web: { url: string } };
+    const de = toTexture({ kind: 'template', template: 'wanted', fields: { name: 'A' } }, {}, 'de') as { web: { url: string } };
+    assert.deepEqual(en, toTexture({ kind: 'template', template: 'wanted', fields: { name: 'A' } }, {}));
+    assert.notEqual(de.web.url, en.web.url);
+    assert.equal((decodeHash(de.web.url.split('#')[1]!) as { l?: string }).l, 'de');
   });
 });
 
@@ -190,7 +196,7 @@ describe('sb-billboards', () => {
     assert.deepEqual(await call(1, 'sb-billboards:model', { name: 'painting', model: picked }), { ok: true });
     await call(1, 'sb-billboards:place', { model: 'painting', centre: { x: 0, y: 0, z: 0 }, facing: 0, content: notice });
     assert.equal(spawned.get('sb-billboards:b1')?.mesh, picked.mesh);
-    assert.match((await call(1, 'sb-billboards:modelRemove', { name: 'painting' })).reason, /Take it down first/);
+    assert.match((await call(1, 'sb-billboards:modelRemove', { name: 'painting' })).reason, /down first/);
     assert.match((await call(1, 'sb-billboards:model', { name: 'sign', model: picked })).reason, /config/);
     // Fixing a model moves its boards with it.
     await call(1, 'sb-billboards:model', { name: 'painting', model: { ...picked, faceYaw: 180 } });
@@ -257,6 +263,8 @@ describe('billboard streaming and link checks', () => {
     assert.match(linkAdvice('https://cdn.discordapp.com/attachments/1/2/a.png?ex=abc&is=def')[0]!, /Discord/);
     assert.match(linkAdvice('https://www.google.com/imgres?imgurl=x')[0]!, /Google/);
     assert.deepEqual(linkAdvice('https://i.imgur.com/AbC123.png'), []);
+    assert.deepEqual(linkAdviceNames('https://cdn.discordapp.com/attachments/1/2/a.png?ex=abc&is=def'), ['discord'], 'names the panel can translate');
+    assert.deepEqual(linkAdviceNames('https://i.imgur.com/AbC123.png'), []);
     assert.deepEqual(linkAdvice('https://imgur.com/AbC123x'), [], 'Imgur page links become the picture');
     assert.equal(shapeFor(1200, 600).name, 'landscape');
     assert.equal(shapeFor(1920, 1080).name, 'wide');
@@ -287,7 +295,8 @@ describe('sb-billboards workflow', () => {
     const world: BillboardWorld = {
       spawn: (key, model, pose, scale) => { counts.spawn++; const id = ++next; spawned.set(key, { mesh: model.mesh, pose, scale, id }); return id; },
       destroy: (key) => { spawned.delete(key); },
-      move: (key, pose, scale) => { const s = spawned.get(key); if (!s) return false; counts.move++; s.pose = pose; s.scale = scale; return true; },
+      // Like the real one: a slide or resize moves the mesh, a turn asks for a respawn.
+      move: (key, pose, scale) => { const s = spawned.get(key); if (!s || Math.abs(s.pose.yaw - pose.yaw) > 0.01) return false; counts.move++; s.pose = pose; s.scale = scale; return true; },
       where: () => ({ area: 'Overland', x: 0, y: 0, z: 0 }),
       name: (s) => `staff${s}`,
       images: () => ['welcome.png'],
@@ -347,10 +356,55 @@ describe('sb-billboards workflow', () => {
     assert.equal(api.get('b1')!.centre.z, 310);
     assert.equal(spawned.get('sb-billboards:b1')!.id, entity, 'slid, not respawned');
     assert.equal(counts.move, 1);
+    const spawns = counts.spawn;
     await call(1, 'sb-billboards:edit', { id: 'b1', turn: 15 });
     assert.equal(api.get('b1')!.facing, 105);
+    assert.equal(counts.spawn, spawns + 1, 'a turn respawns the mesh so the facing stays exact');
+    assert.equal(counts.move, 1);
+    assert.notEqual(spawned.get('sb-billboards:b1')!.id, entity);
+    assert.equal(api.get('b1')!.entity, spawned.get('sb-billboards:b1')!.id, 'everyone is told the new mesh');
     await call(1, 'sb-billboards:edit', { id: 'b1', turn: 180 });
     assert.equal(api.get('b1')!.facing, -75);
+  });
+
+  it('picks a board up and hangs it elsewhere without sending its content again', async () => {
+    // The tool sends only where the board goes: what it shows is not sent, so it is not judged again.
+    const again = await start();
+    await place({ content: { kind: 'link', url: 'https://i.imgur.com/AbC123.png' } });
+    const api = getBillboards()!;
+    const entity = again.spawned.get('sb-billboards:b1')!.id;
+
+    // Same facing: the mesh slides.
+    assert.deepEqual(await call(1, 'sb-billboards:place', { id: 'b1', centre: { x: 400, y: 50, z: 320 }, facing: 90, scale: 1 }), { ok: true });
+    assert.equal(api.get('b1')!.centre.x, 400);
+    assert.equal(again.spawned.get('sb-billboards:b1')!.id, entity);
+    assert.equal(again.counts.move, 1);
+    assert.equal(api.get('b1')!.content.kind, 'link', 'what it shows is untouched');
+    assert.equal(api.get('b1')!.label, 'Club');
+
+    // New facing and size: respawned, and the new mesh is the one players are told about.
+    await call(1, 'sb-billboards:place', { id: 'b1', centre: { x: 400, y: 50, z: 320 }, facing: 0, scale: 2 });
+    assert.equal(api.get('b1')!.facing, 0);
+    assert.equal(api.get('b1')!.scale, 2);
+    assert.notEqual(again.spawned.get('sb-billboards:b1')!.id, entity);
+    assert.equal(api.get('b1')!.entity, again.spawned.get('sb-billboards:b1')!.id);
+    assert.equal((await call(1, 'sb-billboards:open', {})).undo, 'moved "Club"');
+
+    // A board that is gone can't be moved, and the answer says so in the staff member's language.
+    const gone = await call(1, 'sb-billboards:place', { id: 'b9', centre: { x: 0, y: 0, z: 0 }, facing: 0, scale: 1 });
+    assert.equal(gone.ok, false);
+    assert.equal(gone.key, 'billboards.e.noBoard');
+  });
+
+  it('answers refusals with a key and the words in the staff language', async () => {
+    await start({ allowImageLinks: false });
+    const r = await place({ content: { kind: 'link', url: 'https://i.imgur.com/AbC123.png' } });
+    assert.equal(r.ok, false);
+    assert.equal(r.key, 'billboards.e.linksOff');
+    assert.match(r.reason, /allowImageLinks/);
+    const m = await call(1, 'sb-billboards:model', { name: 'oak', model: { mesh: 'nope' } });
+    assert.equal(m.key, 'billboards.e.modelField');
+    assert.deepEqual(m.vars, { field: 'mesh' });
   });
 
   it("slides the ghost about instead of spawning a new one every time", async () => {

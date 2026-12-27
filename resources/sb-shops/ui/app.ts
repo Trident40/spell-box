@@ -1,7 +1,7 @@
 /* sb-shops: the shop counter.
    The client script sends 'open' / 'update' with the view, 'refresh' when someone else changed the
-   shop, 'done' and 'error' with a message, and 'close'. Everything the player does goes back as an
-   event (buy, sell, stock, unstock, price, want, till, staff, deed, sign, view) and the server
+   shop, 'done' and 'refused' with a message, and 'close'. Everything the player does goes back as an
+   event (buy, sell, stock, unstock, price, want, order, till, staff, deed, sign, tryon, view) and the server
    answers with a fresh view. Nothing here decides anything: prices, stock and who may do what all
    come from the server. */
 
@@ -11,7 +11,18 @@ import { locales } from '../locales/index.js';
 
 useLocales(locales);
 
-interface Thing { item: string; label: string; icons: string[]; category: string }
+interface Thing {
+  item: string; label: string; icons: string[]; category: string;
+  /** How the shelves sort it: where it's worn, food or drink, or its kind. */
+  group?: string;
+  /** Clothing: the slot it's worn in, so it can be tried on. */
+  wear?: string;
+  /** Food and drink: the share of full health it gives back. */
+  heal?: number;
+  /** Not sold to students. */
+  ofAge?: boolean;
+}
+interface Supply extends Thing { list: number; cost: number; onShelf: number | null }
 interface Shelf extends Thing { count: number | null; price: number; yours: number }
 interface Want extends Thing { price: number; wanted: number | null; have: number }
 interface Carried extends Thing { slot: number; count: number; shelvable: boolean }
@@ -31,9 +42,16 @@ interface StaffView {
 }
 interface View {
   tab: string;
-  shop: { id: string; label: string; kind: 'ministry' | 'trade' | 'deed'; job: string; owner: string | null; closed: boolean; levy: number; here: boolean };
-  me: { citizenId: string; rank: number; rankLabel: string; admin: boolean; purse: number; vault: number | null };
-  can: { stock: boolean; price: boolean; sign: boolean; till: boolean; withdraw: boolean; deposit: boolean; staff: boolean; deed: boolean; staffPower: number };
+  shop: { id: string; label: string; kind: 'ministry' | 'trade' | 'deed'; type?: 'general' | 'clothing' | 'food'; job: string; owner: string | null; closed: boolean; levy: number; here: boolean };
+  me: { citizenId: string; rank: number; rankLabel: string; admin: boolean; purse: number; vault: number | null; ofAge?: boolean };
+  /** The counter has clothes and the game can show them on you. */
+  fitting?: boolean;
+  /** What's being tried on, by slot. */
+  trying?: Record<string, string>;
+  /** What the shop's supplier sells, for managers. */
+  supply?: Supply[] | null;
+  supplier?: string;
+  can: { order?: boolean; stock: boolean; price: boolean; sign: boolean; till: boolean; withdraw: boolean; deposit: boolean; staff: boolean; deed: boolean; staffPower: number };
   shelves: Shelf[];
   buys: Want[];
   satchel: Carried[] | null;
@@ -55,6 +73,12 @@ let noteTimer = 0;
 let busy = false;
 /** What's typed in the shelf search. */
 let query = '';
+/** Which kind of ware the shelves are showing ('all' for everything). */
+let group = 'all';
+/** How many of each thing a manager means to order from the supplier. */
+const ordering = new Map<string, number>();
+/** The game couldn't put a live figure in the looking glass: an engraved one stands in. */
+let glassOff = false;
 /** How many the player means to sell, per item on the "we buy" list. */
 const selling = new Map<string, number>();
 /** Buttons that want a second click ("Sell up?"), by their key. */
@@ -64,7 +88,14 @@ let held: View | null = null;
 
 const money = (k: number) => formatCoins(k, 'short', language());
 const kindIcon: Record<string, string> = { ministry: 'seal', trade: 'briefcase', deed: 'scroll' };
+const typeIcon: Record<string, string> = { clothing: 'cloak', food: 'goblet' };
+/** The order the shelf chips come in: clothes from the top down, then the table, then the rest. */
+const GROUPS = ['head', 'face', 'neck', 'hands', 'back', 'outfit', 'food', 'drink', 'potion', 'ingredient', 'book', 'document', 'tool', 'clothing', 'wand', 'valuable', 'misc'];
+const groupIcon: Record<string, string> = { head: 'head', face: 'face', neck: 'neck', hands: 'hands', back: 'cloak', outfit: 'outfit', food: 'food', drink: 'goblet', potion: 'potion', ingredient: 'ingredient', book: 'book', document: 'document', tool: 'tool', clothing: 'outfit', wand: 'wand', valuable: 'valuable', misc: 'misc' };
+const groupOf = (x: Thing) => (x.group && GROUPS.includes(x.group) ? x.group : 'misc');
 const catIcon = (c: string) => (['food', 'potion', 'ingredient', 'book', 'document', 'tool', 'valuable'].includes(c) ? c : 'misc');
+/** Our own inked glyph for a ware: by where it's worn or what it is. */
+const inked = (x: Thing) => (x.wear ? groupIcon[x.wear] ?? 'outfit' : x.group === 'drink' ? 'goblet' : catIcon(x.category));
 
 /* ---------------- small pieces ---------------- */
 
@@ -86,7 +117,7 @@ function purse(k: number, cls = ''): HTMLElement {
 const resolved = new Map<string, string | null>();
 /** The item's picture from the icon CDN when it loads, our own inked glyph until then (or for good). */
 function picture(x: Thing): HTMLElement {
-  const box = el('div', { class: 'pic drawn' }, glyph(catIcon(x.category), '', true));
+  const box = el('div', { class: 'pic drawn' }, glyph(inked(x), '', true));
   const known = resolved.get(x.item);
   if (known === null || !x.icons.length) return box;
   const show = (src: string, fresh: boolean) => {
@@ -218,24 +249,59 @@ function setBasket(s: Shelf, n: number) {
   render();
 }
 
+/** Shows the wares that match the search and the chip that's picked, where they are (no redraw). */
+function applyFilter() {
+  let any = false;
+  const cards = Array.from(root.querySelectorAll<HTMLElement>('.ware'));
+  for (const c of cards) {
+    const hit = (!query || (c.dataset.find ?? '').includes(query)) && (group === 'all' || c.dataset.group === group);
+    c.hidden = !hit;
+    any ||= hit;
+  }
+  const none = root.querySelector<HTMLElement>('.nomatch');
+  if (none) none.hidden = any || !cards.length;
+  for (const b of Array.from(root.querySelectorAll<HTMLElement>('.chip'))) {
+    const on = b.dataset.g === group;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+}
+
 function shelvesTab(view: View): HTMLElement {
   const forSale = view.shelves.filter((s) => s.price > 0 && s.count !== 0);
   const visible = view.shelves.filter((s) => s.price > 0 || view.me.rank >= 0 || view.me.admin);
+  const funds = pay === 'gringotts' ? view.me.vault ?? 0 : view.me.purse;
+  const groups = GROUPS.filter((g) => visible.some((s) => groupOf(s) === g));
+  if (group !== 'all' && !groups.includes(group)) group = 'all';
   const cards = visible.map((s) => {
     const out = s.count === 0 || s.price <= 0;
     const inBasket = basket.get(s.item) ?? 0;
     const left = s.count === null ? Infinity : s.count - inBasket;
-    const card = el('div', { class: `ware${out ? ' out' : ''}${inBasket ? ' picked' : ''}`, 'data-find': `${s.label.toLowerCase()} ${s.item}` },
+    const minor = !!s.ofAge && view.me.ofAge === false;
+    const dear = !out && !minor && !inBasket && s.yours > funds;
+    const wearing = !!s.wear && view.trying?.[s.wear] === s.item;
+    const fit = s.wear && view.fitting && !out ? el('button', { class: `try${wearing ? ' on' : ''}`, type: 'button', 'aria-pressed': String(wearing), title: t(wearing ? 'shops.ui.takeOff' : 'shops.ui.tryOn') }, glyph('eye'), el('span', {}, t(wearing ? 'shops.ui.takeOff' : 'shops.ui.tryOn'))) : null;
+    if (fit) {
+      fit.disabled = busy;
+      fit.onclick = (e) => { e.stopPropagation(); act('tryon', { item: s.item }); };
+      fit.onkeydown = (e) => e.stopPropagation();
+    }
+    const card = el('div', { class: `ware${out ? ' out' : ''}${inBasket ? ' picked' : ''}${dear ? ' dear' : ''}${wearing ? ' wearing' : ''}`, 'data-find': `${s.label.toLowerCase()} ${s.item}`, 'data-group': groupOf(s) },
       picture(s),
       el('div', { class: 'name' }, s.label),
       el('div', { class: 'price' }, s.price > 0 ? purse(s.yours) : el('span', { class: 'nfs' }, t('shops.ui.notForSale')),
         s.price > 0 && s.yours !== s.price ? el('s', {}, money(s.price)) : null),
       el('div', { class: 'tags' },
-        s.count === 0 ? stamp(t('shops.ui.soldOut'), 'red') : s.count !== null && s.count <= 5 ? ribbon(t('shops.ui.left', { count: s.count }), 'amber') : null,
+        s.count === 0 ? stamp(t('shops.ui.soldOut'), 'red')
+          : minor ? ribbon(t('shops.ui.ofAgeOnly'), 'red')
+          : dear ? ribbon(t('shops.ui.cantAfford'), 'dim')
+          : s.count !== null && s.count <= 5 ? ribbon(t('shops.ui.left', { count: s.count }), 'amber')
+          : s.heal ? el('span', { class: 'heal', title: t('shops.ui.restores', { percent: s.heal }) }, glyph('heart'), `+${s.heal}%`) : null,
         inBasket ? el('span', { class: 'sb-seal' }, String(inBasket)) : null),
+      fit,
     );
-    if (!matches(s)) card.hidden = true;
-    if (!out && !view.shop.closed) {
+    if ((query && !matches(s)) || (group !== 'all' && groupOf(s) !== group)) card.hidden = true;
+    if (!out && !minor && !view.shop.closed) {
       card.classList.add('can');
       card.tabIndex = 0;
       card.title = `${t('shops.ui.addToBasket')}. ${t('shops.ui.quickHint')}`;
@@ -254,16 +320,19 @@ function shelvesTab(view: View): HTMLElement {
   none.hidden = !cards.length || cards.some((c) => !c.hidden);
   const wares = cards.length ? el('div', { class: 'wares' }, ...cards) : empty(view.shop.closed ? t('shops.ui.closedNote') : t('shops.ui.bareShelves'), 'box');
 
-  // Searching filters the cards where they are, so the box keeps its focus while you type.
+  // Searching and the chips filter the cards where they are, so the box keeps its focus while you type.
   const search = input({ class: 'input search', placeholder: t('shops.ui.search'), value: query, 'data-k': 'search', 'aria-label': t('shops.ui.search') });
-  search.oninput = () => {
-    query = search.value.trim().toLowerCase();
-    let any = false;
-    for (const c of Array.from(root.querySelectorAll<HTMLElement>('.ware'))) { const hit = !query || (c.dataset.find ?? '').includes(query); c.hidden = !hit; any ||= hit; }
-    none.hidden = any || !cards.length;
-  };
+  search.oninput = () => { query = search.value.trim().toLowerCase(); applyFilter(); };
   search.onkeydown = (e) => { if (e.key === 'Escape' && search.value) { e.stopPropagation(); search.value = ''; search.dispatchEvent(new Event('input')); } };
-  const toolbar = visible.length > 6 ? el('div', { class: 'toolbar' }, el('span', { class: 'sicon' }, glyph('search')), search) : null;
+  const chip = (g: string, icon: string, count: number) => {
+    const b = el('button', { class: `chip${group === g ? ' on' : ''}`, type: 'button', 'data-g': g, 'aria-pressed': String(group === g) }, glyph(icon), el('span', {}, t(`shops.ui.group.${g}`)), el('em', {}, String(count)));
+    b.onclick = () => { group = g; applyFilter(); };
+    return b;
+  };
+  const chips = groups.length > 1
+    ? el('div', { class: 'chips', role: 'group' }, chip('all', typeIcon[view.shop.type ?? ''] ?? 'coins', visible.length), ...groups.map((g) => chip(g, groupIcon[g] ?? 'misc', visible.filter((s) => groupOf(s) === g).length)))
+    : null;
+  const toolbar = visible.length > 6 || chips ? el('div', { class: 'toolbar' }, el('div', { class: 'find' }, el('span', { class: 'sicon' }, glyph('search')), search), chips) : null;
 
   // The basket
   const lines = [...basket.entries()].map(([item, n]) => ({ s: view.shelves.find((x) => x.item === item)!, n })).filter((l) => l.s);
@@ -276,7 +345,7 @@ function shelvesTab(view: View): HTMLElement {
       el('div', { class: 'bhead' }, el('span', { class: 'bname' }, s.label), drop),
       el('div', { class: 'bfoot' },
         stepper(n, s.count === null ? 9999 : s.count, (k) => setBasket(s, k)),
-        el('span', { class: 'beach' }, t('shops.ui.each', { amount: money(s.yours) })),
+        el('span', { class: 'beach' }, n > 1 ? t('shops.ui.each', { amount: money(s.yours) }) : ''),
         purse(s.yours * n, 'bsum')));
   });
   const purseBtn = el('button', { class: `pay${pay === 'purse' ? ' on' : ''}`, type: 'button', 'aria-pressed': String(pay === 'purse') }, glyph('satchel'), el('span', {}, t('shops.ui.purse')), purse(view.me.purse));
@@ -286,7 +355,11 @@ function shelvesTab(view: View): HTMLElement {
   const short = total > from;
   const payLabel = busy ? t('shops.ui.paying') : short ? t('shops.ui.notEnough') : t('shops.ui.pay', { amount: money(total) });
   const basketBox = el('aside', { class: 'basket' },
-    el('h3', {}, t('shops.ui.basket')),
+    el('div', { class: 'bhd' }, el('h3', {}, t('shops.ui.basket')), rows.length ? (() => {
+      const b = el('button', { class: 'step drop', type: 'button', title: t('shops.ui.clear'), 'aria-label': t('shops.ui.clear') }, glyph('undo'));
+      b.onclick = () => { basket.clear(); render(); };
+      return b;
+    })() : null),
     rows.length ? el('div', { class: 'blines' }, ...rows) : el('div', { class: 'bempty' }, glyph('satchel', '', true), el('p', { class: 'hint' }, forSale.length ? t('shops.ui.basketHint') : t('shops.ui.nothingToBuy')), forSale.length ? el('p', { class: 'fine' }, t('shops.ui.quickHint')) : null),
     el('div', { class: 'total' }, el('span', {}, t('shops.ui.total')), purse(total, 'big')),
     rows.length ? el('div', { class: `after${short ? ' short' : ''}` }, short ? t('shops.ui.shortBy', { amount: money(total - from) }) : t('shops.ui.leftAfter', { amount: money(from - total) })) : null,
@@ -294,10 +367,9 @@ function shelvesTab(view: View): HTMLElement {
     button(payLabel, `btn-gold wide${busy ? ' working' : ''}`, () => {
       act('buy', { basket: lines.map((l) => ({ item: l.s.item, count: l.n })), total, pay });
     }, !rows.length || short || view.shop.closed),
-    rows.length ? button(t('shops.ui.clear'), 'btn-ghost wide', () => { basket.clear(); render(); }) : null,
     view.shop.levy > 0 ? el('p', { class: 'fine' }, t('shops.ui.levyNote', { percent: Math.round(view.shop.levy * 1000) / 10 })) : null,
   );
-  return el('div', { class: 'split' }, el('div', { class: 'main' }, view.shop.closed ? el('div', { class: 'closed-sign' }, stamp(t('shops.ui.closed'), 'red'), el('p', {}, t('shops.ui.closedNote'))) : null, toolbar, wares, none), basketBox);
+  return el('div', { class: 'split' }, el('div', { class: 'main' }, view.shop.closed ? el('div', { class: 'closed-sign' }, stamp(t('shops.ui.closed'), 'red'), el('p', {}, t('shops.ui.closedNote'))) : null, toolbar, el('div', { class: 'shelf' }, wares, none)), basketBox);
 }
 
 /* ---------------- we buy: selling to the shop ---------------- */
@@ -373,6 +445,23 @@ function stockTab(view: View): HTMLElement {
   const adder = ministry && view.can.price && view.items ? picker(view, (item, k) => act('price', { item, price: k }), t('shops.ui.addLine')) : null;
   blocks.push(section(t('shops.ui.onShelves'), shelfRows.length ? el('div', { class: 'list tight' }, ...shelfRows) : el('p', { class: 'hint' }, t('shops.ui.bareShelves')), adder));
 
+  // Ordering in from the supplier, out of the till
+  if (view.can.order && view.supply?.length) {
+    const inTill = view.till?.balance ?? 0;
+    blocks.push(section(t('shops.ui.supply', { supplier: view.supplier ?? '' }),
+      el('p', { class: 'hint' }, t('shops.ui.supplyHint'), ' ', el('span', { class: 'intill' }, t('shops.ui.inTheTill'), ' ', purse(inTill))),
+      el('div', { class: 'list tight' }, ...view.supply.map((x) => {
+        const most = Math.max(0, Math.min(999, Math.floor(inTill / x.cost)));
+        const n = Math.max(1, Math.min(ordering.get(x.item) ?? Math.min(5, Math.max(1, most)), Math.max(1, most)));
+        return el('div', { class: `row supplyrow${most < 1 ? ' dim' : ''}` }, picture(x),
+          el('div', { class: 'what' }, el('b', {}, x.label), el('span', {}, t('shops.ui.listPrice', { amount: money(x.list) }))),
+          el('div', { class: 'facts' }, ribbon(t('shops.ui.onShelf', { count: x.onShelf ?? 0 }), x.onShelf ? 'green' : 'dim'), purse(x.cost, 'each')),
+          el('div', { class: 'doit' },
+            most >= 1 ? stepper(n, most, (k) => { ordering.set(x.item, k); render(); }) : null,
+            button(most >= 1 ? t('shops.ui.orderFor', { amount: money(x.cost * n) }) : t('shops.ui.tillShortFor'), 'btn-gold', () => act('order', { item: x.item, count: n, price: x.cost }), most < 1)));
+      }))));
+  }
+
   // The "we buy" list
   if (view.can.price && view.items) {
     const wantRows = view.buys.map((w) => {
@@ -421,7 +510,7 @@ function tillTab(view: View): HTMLElement {
   const till = view.till!;
   const { wrap: takeWrap, box: take } = coinBox({ placeholder: money(till.balance), 'data-k': 'take' });
   const { wrap: putWrap, box: put } = coinBox({ placeholder: '5g', 'data-k': 'put' });
-  const kinds: Record<string, string> = { sale: 'coins', levy: 'seal', bought: 'hand', withdraw: 'back', deposit: 'bring', deed: 'scroll', staff: 'users' };
+  const kinds: Record<string, string> = { sale: 'coins', levy: 'seal', bought: 'hand', withdraw: 'back', deposit: 'bring', deed: 'scroll', staff: 'users', supply: 'box' };
   return el('div', { class: 'stack' },
     el('div', { class: 'tillhead' },
       el('div', { class: 'balance' }, el('span', {}, t('shops.ui.inTheTill')), purse(till.balance, 'huge')),
@@ -552,34 +641,97 @@ function render() {
 
   const body = tab === 'sell' ? sellTab(view) : tab === 'stock' ? stockTab(view) : tab === 'till' ? tillTab(view) : tab === 'staff' ? staffTab(view) : tab === 'deed' ? deedTab(view) : shelvesTab(view);
   const bodyBox = el('div', { class: `body t-${tab}`, 'data-scroll': `body:${tab}` }, body);
-  const main = body.querySelector<HTMLElement>('.split .main');
+  const main = body.querySelector<HTMLElement>('.split .shelf');
   if (main) main.dataset.scroll = 'main';
   const blines = body.querySelector<HTMLElement>('.blines');
   if (blines) blines.dataset.scroll = 'blines';
 
-  const card = el('div', { class: `counter frame k-${view.shop.kind}` },
+  const type = view.shop.type ?? 'general';
+  const fitting = !!view.fitting && tab === 'shelves';
+  const card = el('div', { class: `counter frame k-${view.shop.kind} y-${type}` },
     el('header', {},
-      el('div', { class: 'crest' }, glyph(kindIcon[view.shop.kind] ?? 'coins', '', true)),
+      el('div', { class: 'crest' }, glyph(typeIcon[type] ?? kindIcon[view.shop.kind] ?? 'coins', '', true)),
       el('div', { class: 'titles' },
         el('h2', {}, view.shop.label),
-        el('div', { class: 'sub' }, sub, view.me.rankLabel ? ribbon(view.me.rankLabel, view.me.rank < 0 ? 'red' : '') : null)),
+        el('div', { class: 'sub' }, type !== 'general' ? el('span', { class: 'trade' }, t(`shops.ui.type.${type}`)) : null, el('span', { class: 'lic' }, sub), view.me.rankLabel ? ribbon(view.me.rankLabel, view.me.rank < 0 ? 'red' : '') : null)),
       view.shop.kind !== 'deed' || view.shop.owner ? (view.shop.closed ? stamp(t('shops.ui.closed'), 'red') : stamp(t('shops.ui.open'), 'green')) : stamp(t('shops.ui.forSale'), 'amber'),
       el('div', { class: 'wallet' },
         el('div', { class: 'purse' }, el('span', {}, t('shops.ui.purse')), purse(view.me.purse)),
         view.me.vault !== null ? el('div', { class: 'purse' }, el('span', {}, t('shops.ui.vault')), purse(view.me.vault)) : null),
       close),
     ornament(),
-    nav,
+    // A customer with only the shelves to look at doesn't need a row of one tab.
+    list.length > 1 ? nav : null,
     bodyBox,
     el('footer', {}, el('div', { class: `note${note ? ` on ${note.kind}` : ''}`, role: 'status', 'aria-live': 'polite' }, note?.text ?? ''), busy ? el('div', { class: 'quill' }, glyph('wand')) : null),
   );
   const keep = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement.dataset.k : undefined;
-  root.replaceChildren(el('div', { class: 'veil' }), card);
+  root.classList.toggle('fitting', fitting);
+  root.replaceChildren(el('div', { class: 'veil' }), ...(fitting ? [glass(view)] : []), card);
+  reportGlass();
   for (const [k, top] of scrolls) { const e = root.querySelector<HTMLElement>(`[data-scroll="${k}"]`); if (e) e.scrollTop = top; }
   if (keep) root.querySelector<HTMLElement>(`[data-k="${keep}"]`)?.focus();
   if (trimmed && held === null && lastWasRefresh) say(t('shops.ui.basketChanged'), 'err');
 }
 let lastWasRefresh = false;
+
+/* ---------------- the looking glass ---------------- */
+
+/**
+ * A tall mirror beside the counter. The game stands the player's own figure in it (the middle is
+ * left clear for that), wearing whatever they're trying on; an engraved figure when it can't.
+ */
+function glass(view: View): HTMLElement {
+  const on = Object.entries(view.trying ?? {}).map(([slot, item]) => ({ slot, s: view.shelves.find((x) => x.item === item) })).filter((x) => x.s);
+  const worn = on.map(({ slot, s }) => {
+    const b = el('button', { class: 'worn', type: 'button', title: t('shops.ui.takeOff') }, glyph(groupIcon[slot] ?? 'outfit'), el('span', {}, s!.label), glyph('close'));
+    b.disabled = busy;
+    b.onclick = () => act('tryon', { item: s!.item });
+    return b;
+  });
+  const mirror = el('div', { class: `mirror${glassOff ? ' off' : ''}`, id: 'mirror', title: t('shops.ui.glassHint') }, el('div', { class: 'glass' }), el('div', { class: 'arch' }));
+  return el('aside', { class: 'fitroom' },
+    el('div', { class: 'fit-title' }, t('shops.ui.glass')),
+    mirror,
+    el('div', { class: `wornlist${worn.length ? '' : ' none'}${worn.length > 3 ? ' many' : ''}` }, ...(worn.length ? worn : [el('p', { class: 'fine' }, t('shops.ui.glassEmpty')), el('p', { class: 'fine' }, t('shops.ui.glassHint'))])));
+}
+
+let lastGlass = '';
+/** Tells the client where the glass is (so the game can stand the figure in it), or that it's gone. */
+function reportGlass() {
+  const g = root.hidden ? null : root.querySelector('#mirror .glass');
+  const veil = root.querySelector<HTMLElement>('.veil');
+  if (!g) {
+    if (lastGlass) { lastGlass = ''; send('glass', {}); }
+    return;
+  }
+  const r = g.getBoundingClientRect();
+  const rect = { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+  // The veil darkens everything but the glass: it sits exactly on it, and its shadow is the dark.
+  if (veil) veil.style.cssText = `left:${rect.x}px;top:${rect.y}px;width:${rect.w}px;height:${rect.h}px`;
+  const key = JSON.stringify(rect);
+  if (key === lastGlass) return;
+  lastGlass = key;
+  send('glass', { rect });
+}
+let glassQueued = false;
+window.addEventListener('resize', () => {
+  if (glassQueued) return;
+  glassQueued = true;
+  requestAnimationFrame(() => { glassQueued = false; reportGlass(); });
+});
+// Drag the glass to turn round.
+const turning = { on: false, x: 0 };
+window.addEventListener('mousedown', (e) => { if (e.button === 0 && (e.target as HTMLElement).closest?.('#mirror')) { turning.on = true; turning.x = e.clientX; e.preventDefault(); } });
+window.addEventListener('mousemove', (e) => {
+  if (!turning.on) return;
+  const by = Math.round((e.clientX - turning.x) * 0.6);
+  if (!by) return;
+  turning.x = e.clientX;
+  send('turn', { by });
+});
+window.addEventListener('mouseup', () => { turning.on = false; });
+on('glass-off', () => { glassOff = true; document.getElementById('mirror')?.classList.add('off'); });
 
 function switchTab(id: string) {
   if (id === tab) return;
@@ -589,6 +741,7 @@ function switchTab(id: string) {
 function closeScreen() {
   root.classList.add('leaving');
   setTimeout(() => { root.hidden = true; root.classList.remove('leaving'); }, 200);
+  lastGlass = '';
   send('close');
 }
 
@@ -600,7 +753,7 @@ const typing = () => {
 
 on('open', (data: View) => {
   const fresh = !v || v.shop.id !== data.shop.id || root.hidden;
-  if (fresh) { basket.clear(); selling.clear(); query = ''; arming = null; note = null; pay = data.me.vault !== null && data.me.purse === 0 ? 'gringotts' : 'purse'; }
+  if (fresh) { basket.clear(); selling.clear(); ordering.clear(); query = ''; group = 'all'; arming = null; note = null; pay = data.me.vault !== null && data.me.purse === 0 ? 'gringotts' : 'purse'; }
   v = data;
   held = null;
   tab = data.tab;
@@ -631,12 +784,13 @@ on('done', ({ message }: { message: string }) => {
   // A finished sale empties the basket.
   if (tab === 'shelves') basket.clear();
   if (tab === 'sell') selling.clear();
+  if (tab === 'stock') ordering.clear();
   busy = false;
   render();
   say(message, 'ok');
 });
-on('error', ({ message, key }: { message?: string; key?: string }) => { busy = false; render(); say(message ?? t(key ?? 'shops.ui.didntWork'), 'err'); });
-on('close', () => { root.hidden = true; held = null; });
+on('refused', ({ message, key }: { message?: string; key?: string }) => { busy = false; render(); say(message ?? t(key ?? 'shops.ui.didntWork'), 'err'); });
+on('close', () => { root.hidden = true; held = null; lastGlass = ''; });
 onLanguage(() => { if (v && !root.hidden) render(); });
 
 window.addEventListener('keydown', (e) => {

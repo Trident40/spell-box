@@ -1,5 +1,6 @@
 {
   "login.opening": "Åpner portene…",
+  "login.openingSlow": "Portvakten bruker litt tid. Vent litt, du har ikke mistet plassen.",
   "login.showPassword": "Vis passord",
   "login.hidePassword": "Skjul passord",
   "login.capsLock": "Caps Lock er på",
@@ -11,6 +12,7 @@
   "login.backToPin": "Tilbake til PIN",
   "login.didNotWork": "Det fungerte ikke.",
   "login.retryIn": "Prøv igjen om {time}",
+  "login.stillChecking": "Sjekker fortsatt. Det er travelt på slottet i kveld.",
   "login.step1": "Steg I av II",
   "login.step2": "Steg II av II",
   "login.field.accountName": "Kontonavn",

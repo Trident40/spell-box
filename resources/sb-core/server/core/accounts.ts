@@ -4,7 +4,7 @@ import type { Host, HostPlayer } from '../host.js';
 import type { I18n } from './i18n.js';
 import type { Commands } from '../kernel/commands.js';
 import type { ConsoleCommands } from '../kernel/console.js';
-import type { DB, UsersTable } from '../kernel/db.js';
+import { withRetry, type DB, type Dialect, type UsersTable } from '../kernel/db.js';
 import type { Logger } from '../kernel/log.js';
 import type { Permissions } from '../kernel/permissions.js';
 import type { RateLimiter } from '../kernel/ratelimit.js';
@@ -51,7 +51,8 @@ interface Session {
 interface Request { id?: unknown; action?: unknown; username?: unknown; password?: unknown; pin?: unknown }
 /** Text for the player, translated when it's sent: a locale key, and values (which can be text to translate too). */
 interface Msg { key: string; vars?: Record<string, string | number | Msg> }
-type Reply = { ok: true } | { ok: false; error: Msg; field?: 'username' | 'password' | 'pin' };
+/** `retryAfter`: seconds until trying again can work (a lock, a rate limit), for the screen's countdown. */
+type Reply = { ok: true } | { ok: false; error: Msg; field?: 'username' | 'password' | 'pin'; retryAfter?: number };
 const msg = (key: string, vars?: Msg['vars']): Msg => (vars ? { key: `core.accounts.${key}`, vars } : { key: `core.accounts.${key}` });
 
 const USERNAME = /^[A-Za-z0-9_.-]{3,20}$/;
@@ -68,8 +69,16 @@ export class Accounts {
   /** Checks that can turn a player away before the login screen shows (sb-admin's bans). */
   private readonly gates: JoinGate[] = [];
   /** Wrong guesses per key file, across reconnects, so leaving and rejoining doesn't reset them. */
-  private readonly deviceMisses = new Map<string, { count: number; until: number }>();
+  private readonly deviceMisses = new Map<string, { count: number; until: number; at: number }>();
+  /**
+   * Wrong passwords for a name from PCs that aren't linked to it, by lowercased name. Kept apart
+   * from the account's own lock on purpose: anyone can type someone else's name, and that must
+   * not lock the real owner (who signs in with a PIN on their own PC) out of their account.
+   * Counted for names that don't exist too, so the answers never tell which names are real.
+   */
+  private readonly nameMisses = new Map<string, { count: number; level: number; until: number; at: number }>();
   private readonly cfg: CoreConfig['accounts'];
+  private readonly dialect: Dialect;
 
   constructor(
     private readonly raw: Host,
@@ -82,6 +91,7 @@ export class Accounts {
     private readonly clock: () => number = Date.now,
   ) {
     this.cfg = config.accounts;
+    this.dialect = config.database.driver;
     if (this.cfg.pinLength.min > this.cfg.pinLength.max) this.cfg.pinLength.max = this.cfg.pinLength.min;
 
     const live = (id: number) => { const s = this.sessions.get(id); return s?.signedIn ? s : undefined; };
@@ -127,6 +137,15 @@ export class Accounts {
   }
 
   get loginEnabled(): boolean { return this.cfg.login; }
+
+  /** Forgets wrong-guess counts nobody needs any more. Called on a timer, so the maps can't grow for ever. */
+  sweep(): void {
+    const t = this.clock();
+    // A count that hasn't moved for a day (the longest lock there is) starts over anyway.
+    const stale = t - 24 * 60 * 60_000;
+    for (const [k, v] of this.deviceMisses) if (v.until <= t && v.at < stale) this.deviceMisses.delete(k);
+    for (const [k, v] of this.nameMisses) if (v.until <= t && v.at < stale) this.nameMisses.delete(k);
+  }
 
   /** Picks up players who were online before a restart. Call once everything is wired. */
   start(): void {
@@ -269,9 +288,22 @@ export class Accounts {
       connectedAt: now(),
     };
     this.sessions.set(raw.id, s);
-    // The PC and its account in one query: this runs for every join.
-    const user = await this.db.selectFrom('sb_user_devices as d').innerJoin('sb_users as u', 'u.spellbox_id', 'd.spellbox_id')
-      .selectAll('u').where('d.arcane_id', '=', s.arcaneId).executeTakeFirst() as UsersTable | undefined;
+    try {
+      await this.admit(s, raw);
+    } catch (e) {
+      // The database didn't answer. Without this they would sit behind the veil for ever with no screen at all.
+      this.log.error(`could not look up the account of ${raw.nickname} (${s.arcaneId}); they were asked to join again`, e);
+      if (this.sessions.get(raw.id) === s && !s.signedIn) {
+        try { raw.kick(this.say(raw.id, msg('kickDatabase'))); } catch { /* gone already */ }
+      }
+    }
+  }
+
+  /** Looks the connection up and shows the right screen (or lets them straight in with the login off). */
+  private async admit(s: Session, raw: HostPlayer): Promise<void> {
+    // The PC and its account in one query: this runs for every join. A read, so safe to try again.
+    const user = await withRetry(() => this.db.selectFrom('sb_user_devices as d').innerJoin('sb_users as u', 'u.spellbox_id', 'd.spellbox_id')
+      .selectAll('u').where('d.arcane_id', '=', s.arcaneId).executeTakeFirst(), { waitMs: 250 }) as UsersTable | undefined;
     if (this.sessions.get(raw.id) !== s) return; // left already
     s.linked = user?.spellbox_id ?? null;
     s.username = user?.username ?? null;
@@ -399,11 +431,16 @@ export class Accounts {
     let req: Request;
     try { req = (typeof payload === 'string' ? JSON.parse(payload) : payload) as Request; } catch { return; }
     if (!req || typeof req.id !== 'number') return;
-    const reply = (r: Reply) => raw.emit('spellbox:authr', r.ok ? { id: req.id, ok: true } : { id: req.id, ok: false, error: this.say(raw.id, r.error), ...(r.field ? { field: r.field } : {}) });
+    const reply = (r: Reply) => {
+      try {
+        raw.emit('spellbox:authr', r.ok ? { id: req.id, ok: true }
+          : { id: req.id, ok: false, error: this.say(raw.id, r.error), ...(r.field ? { field: r.field } : {}), ...(r.retryAfter ? { retryAfter: r.retryAfter } : {}) });
+      } catch { /* they left while we were checking */ }
+    };
     const s = this.sessions.get(raw.id);
     if (!s || !this.cfg.login) return reply({ ok: false, error: msg('nothingToSignIn') });
     if (s.signedIn) return reply({ ok: true });
-    if (!this.limiter.take(`${raw.id}:auth`, 1, 3)) return reply({ ok: false, error: msg('slowDown') });
+    if (!this.limiter.take(`${raw.id}:auth`, 1, 3)) return reply({ ok: false, error: msg('slowDown'), retryAfter: 2 });
     if (s.busy) return reply({ ok: false, error: msg('busy') });
     s.busy = true;
     try {
@@ -437,12 +474,17 @@ export class Accounts {
   }
 
   private async withPassword(s: Session, username: string, password: string): Promise<Reply> {
-    const user = await this.db.selectFrom('sb_users').selectAll().where('username_key', '=', username.trim().toLowerCase()).executeTakeFirst();
-    const locked = this.lockedFor(s, user);
+    const key = username.trim().toLowerCase();
+    const user = await this.db.selectFrom('sb_users').selectAll().where('username_key', '=', key).executeTakeFirst();
+    // From their own PC a wrong password counts against the account, like a wrong PIN. From any
+    // other PC it counts against the name as typed there (see nameMisses).
+    const own = !!user && s.linked === user.spellbox_id;
+    const locked = own ? this.lockedFor(s, user) : this.lockedFor(s, undefined) ?? this.nameLocked(key);
     if (locked) return locked;
     // Same work whether the name exists or not, so nobody can time their way to a list of names.
-    if (!(await verifySecret(password, user?.password_hash))) return this.miss(s, user, 'password');
+    if (!(await verifySecret(password, user?.password_hash))) return own ? this.miss(s, user, 'password') : this.missByName(s, key);
     if (!user || user.reset_required) return { ok: false, error: msg('wasReset') };
+    this.nameMisses.delete(key);
     await this.link(s.arcaneId, user.spellbox_id);
     s.linked = user.spellbox_id;
     return this.signIn(s, user.spellbox_id, user.username, user.language);
@@ -502,43 +544,82 @@ export class Accounts {
   private lockedFor(s: Session, user: UsersTable | undefined): Reply | undefined {
     const t = this.clock();
     const device = this.deviceMisses.get(s.arcaneId);
-    if (device && device.until > t) return { ok: false, error: msg('deviceLocked', { time: duration(device.until - t) }) };
+    if (device && device.until > t) return { ok: false, error: msg('deviceLocked', { time: duration(device.until - t) }), retryAfter: seconds(device.until - t) };
     if (user?.locked_until && Date.parse(user.locked_until) > t) {
-      return { ok: false, error: msg('accountLocked', { time: duration(Date.parse(user.locked_until) - t) }) };
+      const left = Date.parse(user.locked_until) - t;
+      return { ok: false, error: msg('accountLocked', { time: duration(left) }), retryAfter: seconds(left) };
     }
     return undefined;
   }
 
-  private async miss(s: Session, user: UsersTable | undefined, field: 'pin' | 'password'): Promise<Reply> {
+  private nameLocked(key: string): Reply | undefined {
+    const t = this.clock();
+    const n = this.nameMisses.get(key);
+    if (n && n.until > t) return { ok: false, error: msg('accountLocked', { time: duration(n.until - t) }), retryAfter: seconds(n.until - t) };
+    return undefined;
+  }
+
+  /** One wrong guess from this PC, whatever it was at. Too many locks the PC out for a while. */
+  private countDevice(s: Session): void {
     const t = this.clock();
     s.misses++;
-    const max = this.cfg.maxAttempts;
-    const device = this.deviceMisses.get(s.arcaneId) ?? { count: 0, until: 0 };
+    const device = this.deviceMisses.get(s.arcaneId) ?? { count: 0, until: 0, at: t };
     device.count++;
+    device.at = t;
     // A single PC guessing at many different names gets locked out too.
-    if (device.count >= max * 2) { device.until = t + this.cfg.lockMinutes * 60_000; device.count = 0; }
+    if (device.count >= this.cfg.maxAttempts * 2) { device.until = t + this.cfg.lockMinutes * 60_000; device.count = 0; }
     this.deviceMisses.set(s.arcaneId, device);
+    if (s.misses >= this.cfg.kickAfter) {
+      const raw = s.raw;
+      setTimeout(() => { if (this.sessions.get(raw.id) === s) { try { raw.kick(this.say(raw.id, msg('kickWrong'))); } catch { /* gone */ } } }, 1500).unref?.();
+    }
+  }
 
+  /** A wrong password for a name, typed on a PC that isn't linked to it. The same answers whether the name exists or not. */
+  private missByName(s: Session, key: string): Reply {
+    const t = this.clock();
+    this.countDevice(s);
+    const max = this.cfg.maxAttempts;
+    const n = this.nameMisses.get(key) ?? { count: 0, level: 0, until: 0, at: t };
+    n.count++;
+    n.at = t;
+    this.nameMisses.set(key, n);
+    if (n.count >= max) {
+      const mins = Math.min(1440, this.cfg.lockMinutes * 2 ** n.level);
+      n.count = 0;
+      n.level++;
+      n.until = t + mins * 60_000;
+      this.log.warn(`sign-in with a password as "${key}" from other PCs is locked for ${mins} min after ${max} wrong passwords (last from ${s.arcaneId}); their own PC and PIN still work`);
+      return { ok: false, field: 'password', error: msg('lockedNow', { time: duration(mins * 60_000) }), retryAfter: mins * 60 };
+    }
+    const left = max - n.count;
+    return { ok: false, field: 'password', error: left <= 2 ? msg('wrongPasswordLeft', { count: left }) : msg('wrongPassword') };
+  }
+
+  private async miss(s: Session, user: UsersTable | undefined, field: 'pin' | 'password'): Promise<Reply> {
+    const t = this.clock();
+    this.countDevice(s);
+    const max = this.cfg.maxAttempts;
     let error = msg(field === 'pin' ? 'wrongPin' : 'wrongPassword');
+    let retryAfter: number | undefined;
     if (user) {
-      const failed = user.failed_attempts + 1;
-      if (failed >= max) {
-        const mins = Math.min(1440, this.cfg.lockMinutes * 2 ** user.lock_level);
-        await this.db.updateTable('sb_users').set({ failed_attempts: 0, lock_level: user.lock_level + 1, locked_until: new Date(t + mins * 60_000).toISOString() })
-          .where('spellbox_id', '=', user.spellbox_id).execute();
+      // Counted in the database itself (+1 there, not "what I read, plus one"): guesses arriving
+      // side by side from several connections each count, instead of all writing the same number.
+      await this.db.updateTable('sb_users').set((eb) => ({ failed_attempts: eb('failed_attempts', '+', 1) })).where('spellbox_id', '=', user.spellbox_id).execute();
+      const fresh = await this.user(user.spellbox_id) ?? user;
+      if (fresh.failed_attempts >= max) {
+        const mins = Math.min(1440, this.cfg.lockMinutes * 2 ** fresh.lock_level);
+        await this.db.updateTable('sb_users').set({ failed_attempts: 0, lock_level: fresh.lock_level + 1, locked_until: new Date(t + mins * 60_000).toISOString() })
+          .where('spellbox_id', '=', user.spellbox_id).where('failed_attempts', '>=', max).execute();
         this.log.warn(`${user.spellbox_id} locked for ${mins} min after ${max} wrong ${field === 'pin' ? 'PINs' : 'passwords'} (last from ${s.arcaneId})`);
         error = msg('lockedNow', { time: duration(mins * 60_000) });
+        retryAfter = mins * 60;
       } else {
-        await this.db.updateTable('sb_users').set({ failed_attempts: failed }).where('spellbox_id', '=', user.spellbox_id).execute();
-        const left = max - failed;
+        const left = max - fresh.failed_attempts;
         if (left <= 2) error = msg(field === 'pin' ? 'wrongPinLeft' : 'wrongPasswordLeft', { count: left });
       }
     }
-    if (s.misses >= this.cfg.kickAfter) {
-      const raw = s.raw;
-      setTimeout(() => { if (this.sessions.get(raw.id) === s) raw.kick(this.say(raw.id, msg('kickWrong'))); }, 1500).unref?.();
-    }
-    return { ok: false, field, error };
+    return { ok: false, field, error, ...(retryAfter ? { retryAfter } : {}) };
   }
 
   private checkUsername(name: string): Reply | undefined {
@@ -574,8 +655,12 @@ export class Accounts {
 
   private async link(arcaneId: string, spellboxId: string, trx: DB = this.db): Promise<void> {
     const t = now();
-    await trx.deleteFrom('sb_user_devices').where('arcane_id', '=', arcaneId).execute();
-    await trx.insertInto('sb_user_devices').values({ arcane_id: arcaneId, spellbox_id: spellboxId, linked_at: t, last_seen: t }).execute();
+    // One statement. Delete-then-insert made MySQL lock the gap where the row would go, and two
+    // new players joining in the same moment could each end up waiting on the other (a deadlock).
+    const insert = trx.insertInto('sb_user_devices').values({ arcane_id: arcaneId, spellbox_id: spellboxId, linked_at: t, last_seen: t });
+    const change = { spellbox_id: spellboxId, linked_at: t, last_seen: t };
+    if (this.dialect === 'mysql') await insert.onDuplicateKeyUpdate(change).execute();
+    else await insert.onConflict((oc) => oc.column('arcane_id').doUpdateSet(change)).execute();
   }
 
   /**
@@ -586,7 +671,8 @@ export class Accounts {
     let id = newSpellBoxId();
     while (await this.user(id)) id = newSpellBoxId();
     const fresh = !s.linked;
-    await this.db.transaction().execute(async (trx) => {
+    // The whole transaction again if MySQL picks it as the loser of a deadlock: nothing of it was kept.
+    await withRetry(() => this.db.transaction().execute(async (trx) => {
       await trx.insertInto('sb_users').values({
         spellbox_id: id,
         username: creds?.username ?? null,
@@ -602,7 +688,7 @@ export class Accounts {
         await trx.updateTable('sb_account_roles').set({ account_id: id }).where('account_id', '=', s.arcaneId).execute();
         if (Number(moved.numUpdatedRows) > 0) this.log.info(`moved ${moved.numUpdatedRows} older character(s) from ${s.arcaneId} to ${id}`);
       }
-    });
+    }), { tries: 4 });
     return id;
   }
 
@@ -638,6 +724,7 @@ export class Accounts {
       if (action === 'unlock') {
         await this.db.updateTable('sb_users').set({ failed_attempts: 0, lock_level: 0, locked_until: null }).where('spellbox_id', '=', id).execute();
         for (const s of this.sessions.values()) if (s.linked === id) this.deviceMisses.delete(s.arcaneId);
+        if (user.username_key) this.nameMisses.delete(user.username_key);
         this.log.info(`${label} unlocked by ${by}`);
         return say(`${label} is unlocked.`);
       }
@@ -660,6 +747,8 @@ export class Accounts {
     });
   }
 }
+
+const seconds = (ms: number) => Math.max(1, Math.ceil(ms / 1000));
 
 function duration(ms: number): Msg {
   const m = Math.max(1, Math.ceil(ms / 60_000));

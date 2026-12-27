@@ -17,7 +17,11 @@
  *
  * The client's report (look, movement, voice, keys) is one input; the server's own view of where
  * they are and what they did is the other. A hacked client can lie about its half, which is why
- * the server keeps its own: it never takes the client's word for more than one minute at a time.
+ * the server keeps its own: it never takes the client's word for more than one minute at a time,
+ * and it only believes a client that is the sole witness for `trustMinutes` in a row. After that
+ * the server has to see something itself (a chat line, a command, a cast, a few steps, their voice
+ * arriving) before the client's "I clicked something" counts again. Someone really playing does
+ * one of those without thinking about it; a script that only sends reports does not.
  */
 
 export interface ActivityConfig {
@@ -25,6 +29,8 @@ export interface ActivityConfig {
   proofMinutes: number;
   lookSeconds: number;
   moveMetres: number;
+  /** Minutes in a row the client's own report is believed with nothing seen by the server. */
+  trustMinutes?: number;
 }
 
 /** What a client says it did in the last minute. Seconds are out of 60. */
@@ -50,6 +56,11 @@ interface State {
   pulseAt: number;
   /** Minutes in a row where an unbroken stream of voice was the only sign of life. */
   droning: number;
+  /** Minutes in a row where the client's report was the only witness of anything real. */
+  selfOnly: number;
+  /** The server heard their voice this minute (a start, or still talking from before). */
+  heard: boolean;
+  talking: boolean;
   serverActs: number;
   lastReal: number;
   lastActive: number;
@@ -81,13 +92,17 @@ export const cleanPulse = (input: unknown): Pulse => {
 
 export function createActivity(config: ActivityConfig, now: () => number) {
   const players = new Map<number, State>();
+  const trustMinutes = config.trustMinutes ?? 30;
+  /** True once the game has told us about anyone's voice: from then on a client's "I talked" needs the server to have heard it. */
+  let voiceSeen = false;
+  const believed = (s: State) => s.selfOnly < trustMinutes;
 
   const state = (source: number): State => {
     let s = players.get(source);
     if (!s) {
       // Arriving counts as proof: you just picked your character, you're here.
       const t = now();
-      s = { lastPos: null, pulse: null, pulseAt: 0, droning: 0, serverActs: 0, lastReal: t, lastActive: t, away: false, lastWhy: 'arrived' };
+      s = { lastPos: null, pulse: null, pulseAt: 0, droning: 0, selfOnly: 0, heard: false, talking: false, serverActs: 0, lastReal: t, lastActive: t, away: false, lastWhy: 'arrived' };
       players.set(source, s);
     }
     return s;
@@ -111,6 +126,14 @@ export function createActivity(config: ActivityConfig, now: () => number) {
       return true;
     },
 
+    /** The server's own ears: this player's voice started or stopped arriving. Backs up what their client says about talking. */
+    voice(source: number, talking: boolean) {
+      voiceSeen = true;
+      const s = players.get(source);
+      if (!s) return;
+      s.talking = talking;
+      if (talking) s.heard = true;
+    },
     /**
      * The client's report. Reports that land within the same minute add up (clamped to one
      * minute's worth), so an early report sent on the way back from away isn't overwritten.
@@ -120,7 +143,8 @@ export function createActivity(config: ActivityConfig, now: () => number) {
       if (!s) return false;
       s.pulse = mergePulse(s.pulse, p);
       s.pulseAt = now();
-      if (!(p.acts > 0 || (p.talk >= 2 && s.droning <= config.proofMinutes))) return false;
+      // A client that has been its own only witness for too long isn't taken at its word here either.
+      if (!believed(s) || !(p.acts > 0 || (p.talk >= 2 && s.droning <= config.proofMinutes))) return false;
       s.lastReal = now();
       if (!s.away) return false;
       s.away = false;
@@ -148,9 +172,17 @@ export function createActivity(config: ActivityConfig, now: () => number) {
       // A quieter minute holds the count rather than clearing it (televisions have quiet scenes too).
       s.droning = talked && !otherwise ? s.droning + (p!.talk >= DRONE_SECONDS ? 1 : 0) : 0;
       const voiceCounts = talked && s.droning <= config.proofMinutes;
-      const real = s.serverActs > 0 || (p !== null && p.acts > 0) || voiceCounts;
+      // What the server saw with its own eyes this minute, against what only the client says.
+      const heard = s.heard || s.talking;
+      const serverSaw = s.serverActs > 0 || moved || heard || (talked && !voiceSeen);
+      const claimed = (p !== null && p.acts > 0) || voiceCounts;
+      if (serverSaw) s.selfOnly = 0;
+      else if (claimed) s.selfOnly++;
+      const real = s.serverActs > 0 || (claimed && s.selfOnly <= trustMinutes);
+      const unbelieved = claimed && !real;
       s.serverActs = 0;
       s.pulse = null;
+      s.heard = false;
 
       if (real) s.lastReal = t;
       const proven = t - s.lastReal <= config.proofMinutes * 60_000;
@@ -159,7 +191,7 @@ export function createActivity(config: ActivityConfig, now: () => number) {
 
       const wasAway = s.away;
       s.away = t - s.lastActive >= config.awayAfterMinutes * 60_000;
-      const why = real ? 'active' : counted ? 'moving' : talked ? 'open mic' : light ? 'needs proof' : 'idle';
+      const why = real ? 'active' : counted ? 'moving' : unbelieved ? 'only the client says so' : talked ? 'open mic' : light ? 'needs proof' : 'idle';
       s.lastWhy = why;
       return { counted, away: s.away, changed: wasAway !== s.away, why };
     },

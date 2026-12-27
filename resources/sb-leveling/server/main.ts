@@ -19,6 +19,7 @@ const world: LevelingWorld = {
       try { (Events.on as (e: string, f: (...a: any[]) => void) => void)(event, fn); } catch (e) { warn(`listening to ${event}`, e); }
     };
     on('chatCommand', by('command'));
+    on('chatMessage', by('chat'));
     on('playerSpellCast', by('spell'));
     on('lootableTaken', by('loot'));
     on('doorUnlocked', by('door'));
@@ -30,6 +31,12 @@ const world: LevelingWorld = {
     on('npcDamaged', (_npc: number, attackerId: number | null) => {
       if (typeof attackerId === 'number' && PlayerManager.getById(attackerId)) handler(attackerId, 'fight');
     });
+  },
+  onVoice(handler) {
+    try {
+      Events.on('playerVoiceStart', (player) => { if (typeof player?.id === 'number') handler(player.id, true); });
+      Events.on('playerVoiceStop', (player) => { if (typeof player?.id === 'number') handler(player.id, false); });
+    } catch (e) { warn('listening to voice', e); }
   },
   effects() {
     try { return Fx.catalog().filter((e) => /magic/i.test(e.category)).map((e) => ({ name: e.name, path: e.path })); }

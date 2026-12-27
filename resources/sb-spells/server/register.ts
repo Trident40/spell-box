@@ -7,9 +7,34 @@ export interface SpellsConfig {
   lockSpells: boolean;
   /** Spells every new character already knows. */
   starterSpells: string[];
+  /** The default key for the spellbook. Players can move it in Controls. */
+  key: string;
 }
 
-const DEFAULTS: SpellsConfig = { lockSpells: true, starterSpells: [] };
+const DEFAULTS: SpellsConfig = { lockSpells: true, starterSpells: [], key: 'b' };
+
+/** One spell on a page of the spellbook. */
+export interface SpellbookLine {
+  spell: string;
+  known: boolean;
+  /** The lesson that teaches it, in the player's language. Missing for spells no lesson teaches. */
+  lesson?: string;
+  year?: number;
+  /**
+   * known: they have it. open: their year covers it, the lesson is waiting. later: a later year.
+   * notEnrolled: an elective they don't take. missed: they left Hogwarts without it.
+   */
+  state: 'known' | 'open' | 'later' | 'notEnrolled' | 'missed';
+}
+/** What the spellbook page draws: one chapter per subject that teaches spells, plus the ones picked up elsewhere. */
+export interface SpellbookView {
+  me: { name: string; student: boolean; year: number; house: string };
+  /** False when the server lets everyone cast everything (lockSpells off). */
+  lock: boolean;
+  known: number;
+  total: number;
+  chapters: { id: string; label: string; spells: SpellbookLine[] }[];
+}
 
 const configSchema: ConfigSchema<SpellsConfig> = {
   safeParse(raw) {
@@ -19,7 +44,8 @@ const configSchema: ConfigSchema<SpellsConfig> = {
     if (!Array.isArray(c.starterSpells) || c.starterSpells.some((x) => typeof x !== 'string' || !/^[A-Za-z0-9_]{1,64}$/.test(x))) {
       return bad('starterSpells', 'should be a list of spell names like "Lumos"');
     }
-    return { success: true, data: { lockSpells: c.lockSpells, starterSpells: [...new Set(c.starterSpells)] } };
+    if (typeof c.key !== 'string' || !/^[a-z0-9_]{1,24}$/.test(c.key) || ['f9', 'f12', 'escape'].includes(c.key)) return bad('key', 'should be a key name like "b" or "f6" (not f9, f12 or escape: the game keeps those)');
+    return { success: true, data: { lockSpells: c.lockSpells, starterSpells: [...new Set(c.starterSpells)], key: c.key } };
   },
 };
 
@@ -57,6 +83,53 @@ export function register(sb: SpellBoxServerApi, options: SpellsOptions): SpellBo
     p.push('spellPolicy', { lock: config.lockSpells, known, relock: relock.filter((s) => !known.includes(s)) });
   };
 
+  /* ---- the spellbook ---- */
+
+  /** Every subject that teaches at least one spell, in the order subjects.json lists them. Empty without sb-school. */
+  const taught = () => {
+    try {
+      return Object.entries(sb.subjects.all())
+        .map(([id, subject]) => ({ id, subject, lessons: (subject.lessons ?? []).filter((l) => l.grantsSpell) }))
+        .filter((x) => x.lessons.length);
+    } catch { return []; }
+  };
+
+  const book = (p: SpellBoxPlayer): SpellbookView => {
+    const known = list(p);
+    const has = (spell: string) => !!canonical(spell, known);
+    const school = p.data.school;
+    const student = p.data.stage === 'student';
+    const inBook = new Set<string>();
+    const chapters: SpellbookView['chapters'] = [];
+    for (const { id, subject, lessons } of taught()) {
+      const enrolled = subject.core || school.enrolled.includes(id);
+      const spells = lessons.map((l): SpellbookLine => {
+        inBook.add(l.grantsSpell!.toLowerCase());
+        const mine = has(l.grantsSpell!);
+        return {
+          spell: l.grantsSpell!, known: mine, year: l.year,
+          lesson: sb.i18n.label(p.source, `school.lesson.${id}.${l.id}`, l.label),
+          state: mine ? 'known' : !student ? 'missed' : l.year > school.year ? 'later' : enrolled ? 'open' : 'notEnrolled',
+        };
+      }).sort((a, b) => (a.year ?? 0) - (b.year ?? 0));
+      chapters.push({ id, label: sb.i18n.label(p.source, `school.subject.${id}`, subject.label), spells });
+    }
+    // Starter spells, and anything a book, a quest or a tutor taught.
+    const elsewhere = known.filter((s) => !inBook.has(s.toLowerCase())).sort((a, b) => a.localeCompare(b));
+    if (elsewhere.length) chapters.push({ id: 'elsewhere', label: p.t('spells.book.elsewhere'), spells: elsewhere.map((spell) => ({ spell, known: true, state: 'known' as const })) });
+    const all = chapters.flatMap((c) => c.spells);
+    const c = p.data.charinfo;
+    return {
+      me: { name: `${c.firstName} ${c.lastName}`, student, year: school.year, house: school.house },
+      lock: config.lockSpells, known: all.filter((s) => s.known).length, total: all.length, chapters,
+    };
+  };
+
+  const open = (p: SpellBoxPlayer) => p.push('spells:open', { view: book(p), key: config.key });
+
+  // The page asks for a fresh copy when it opens on the key, and when a spell comes or goes while it's open.
+  sb.callbacks.register('sb-spells:book', (p) => ({ view: book(p), key: config.key }), { perSecond: 3 });
+
   /*
    * Spell names as people type them ("accio") matched to the way they're written everywhere
    * else ("Accio"): the spells lessons teach, the starter spells, and what this character knows.
@@ -93,6 +166,7 @@ export function register(sb: SpellBoxServerApi, options: SpellsOptions): SpellBo
       sb.emit('player:spellLearned', p, spell);
       return true;
     },
+    open,
     revoke(p, spell) {
       const known = list(p);
       if (!known.includes(spell)) return false;
@@ -112,14 +186,16 @@ export function register(sb: SpellBoxServerApi, options: SpellsOptions): SpellBo
     if (spell) api.grant(player, spell, { lesson: !practised });
   });
 
-  sb.on('player:loaded', (player) => policy(player));
+  sb.on('player:loaded', (player) => { policy(player); player.push('spells:key', { key: config.key }); });
 
   /* ---- commands ---- */
   const say = (source: number, msg: string) => sb.sendChat(source, msg);
 
   sb.commands.register('spells', { help: 'spells.help.spells' }, (p, _a, source) => {
     const known = list(p!).sort((a, b) => a.localeCompare(b));
+    // The chat line stays (it's all you get on a server without the page); the spellbook opens on top.
     say(source, known.length ? p!.t('spells.known', { spells: known.join(', ') }) : p!.t('spells.none'));
+    open(p!);
   });
 
   sb.commands.register('teachspell', { help: '/teachspell <id> <spell>', permission: 'school.teach' }, (_p, args, source) => {

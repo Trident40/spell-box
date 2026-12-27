@@ -1,5 +1,6 @@
 {
   "login.opening": "Otwieramy bramy…",
+  "login.openingSlow": "Strażnik bramy potrzebuje chwili. Zaczekaj, nie straciłeś miejsca.",
   "login.showPassword": "Pokaż hasło",
   "login.hidePassword": "Ukryj hasło",
   "login.capsLock": "Caps Lock jest włączony",
@@ -11,6 +12,7 @@
   "login.backToPin": "Wróć do PIN-u",
   "login.didNotWork": "To nie zadziałało.",
   "login.retryIn": "Spróbuj ponownie za {time}",
+  "login.stillChecking": "Wciąż sprawdzamy. W zamku jest dziś tłoczno.",
   "login.step1": "Krok I z II",
   "login.step2": "Krok II z II",
   "login.field.accountName": "Nazwa konta",

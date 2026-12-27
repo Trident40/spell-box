@@ -62,5 +62,8 @@
   "leveling.ui.fameFailed": "The records couldn't be reached just now. Try again in a moment.",
   "leveling.ui.justNow": "just now",
   "leveling.ui.ago": "{time} ago",
-  "leveling.ui.toSwitch": "to switch tabs"
+  "leveling.ui.toSwitch": "to switch tabs",
+  "leveling.ui.capped": "that's all from this for now",
+  "leveling.ui.cappedTitle": "No XP this time",
+  "leveling.ui.keyToggle": "opens and closes this"
 }

@@ -62,5 +62,8 @@
   "leveling.ui.fameFailed": "Ahora mismo no se pueden consultar los registros. Inténtalo de nuevo en un momento.",
   "leveling.ui.justNow": "ahora mismo",
   "leveling.ui.ago": "hace {time}",
-  "leveling.ui.toSwitch": "para cambiar de pestaña"
+  "leveling.ui.toSwitch": "para cambiar de pestaña",
+  "leveling.ui.capped": "por ahora esto no da más",
+  "leveling.ui.cappedTitle": "Esta vez sin XP",
+  "leveling.ui.keyToggle": "abre y cierra esto"
 }

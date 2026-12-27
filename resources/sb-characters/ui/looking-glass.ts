@@ -84,7 +84,7 @@ export function lookingGlass(opts: { body: 'male' | 'female'; header: HTMLElemen
   const offs: (() => void)[] = [];
   const listen = (name: string, fn: (d: any) => void) => {
     const h = (e: Event) => { if (fromGame(e)) fn((e as CustomEvent).detail); };
-    window.addEventListener(name, h);
+    window.addEventListener(name, h); // check-rules: guarded
     offs.push(() => window.removeEventListener(name, h));
   };
 

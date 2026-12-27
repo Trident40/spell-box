@@ -199,8 +199,40 @@ describe('sb-admin permissions', () => {
     const r = await call(2, 'sb-admin:open');
     assert.equal(r.ok, false);
     const s = await call(1, 'sb-admin:open');
-    assert.equal(s.players.length, 2);
+    assert.equal(s.players, undefined, 'the menu state no longer carries the whole player list');
+    assert.equal(typeof s.playersRev, 'number');
     assert.ok(s.me.perms.includes('admin.ban'));
+    const page = await call(1, 'sb-admin:players', { limit: 1 });
+    assert.equal(page.rows.length, 1);
+    assert.equal(page.total, 2);
+    assert.equal(page.online, 2);
+    const found = await call(1, 'sb-admin:players', { search: 'acc-2' });
+    assert.ok(found.total <= 2);
+    assert.equal((await call(2, 'sb-admin:players', {})).ok, false);
+  });
+
+  it('staff cannot act on someone who outranks them, and only see what their role allows', async () => {
+    const { adaId } = await two();
+    await playable(w, 3, 'acc-3');
+    await playable(w, 4, 'acc-4');
+    await w.host.consoleCommand('sbadmin role add 3 moderator');
+    await w.host.consoleCommand('sbadmin role add 4 admin');
+    for (const [action, input] of [['kick', { reason: 'no' }], ['freeze', {}], ['warn', { reason: 'no' }]] as const) {
+      const r = await call(3, 'sb-admin:act', { action, target: 4, ...input });
+      assert.equal(r.ok, false, `a moderator can't ${action} an admin`);
+      assert.match(r.error, /higher staff role/);
+    }
+    assert.equal((await call(4, 'sb-admin:act', { action: 'warn', target: 3, reason: 'Fair enough' })).ok, true, 'the other way round is fine');
+    assert.equal((await call(3, 'sb-admin:act', { action: 'warn', target: 2, reason: 'Mind the stairs' })).ok, true);
+
+    // A moderator reads the record but not the IP or the PC ids; an admin (who can ban) sees them.
+    const mod = await call(3, 'sb-admin:details', { source: 2 });
+    assert.equal(mod.account.spellboxId, adaId);
+    assert.equal(mod.history[0].reason, 'Mind the stairs');
+    assert.deepEqual([mod.connection.ip, mod.connection.hardwareId, mod.connection.arcaneId], ['', '', '']);
+    assert.deepEqual(mod.account.devices, []);
+    const full = await call(4, 'sb-admin:details', { source: 2 });
+    assert.notEqual(full.connection.hardwareId, '');
   });
 });
 
@@ -303,14 +335,17 @@ describe('sb-admin web panel', () => {
       const me = await web.req('/api/me');
       assert.equal(me.status, 200);
       assert.ok(me.body.perms.includes('admin.ban'));
-      const players = await web.req('/api/players');
-      assert.equal(players.body.length, 2);
+      const players = await web.req('/api/players?limit=1');
+      assert.equal(players.body.rows.length, 1);
+      assert.equal(players.body.total, 2);
+      assert.equal(players.body.online, 2);
+      assert.equal((await web.req('/api/players?q=zzzz-nobody')).body.total, 0);
 
       const r = await web.req('/api/act', { action: 'warn', target: 2, reason: 'From the browser' });
       assert.equal(r.body.ok, true);
       assert.equal(ada.pushed('sb-admin:warn').at(-1).reason, 'From the browser');
       const act = await web.req('/api/activity');
-      assert.equal(act.body[0].via, 'web');
+      assert.equal(act.body.rows[0].via, 'web');
 
       const con = await web.req('/api/console', { line: 'sbadmin bans' });
       assert.equal(con.body.ok, true);
@@ -359,6 +394,134 @@ describe('sb-admin web panel', () => {
       const staff = await web.req('/api/staff');
       assert.ok(staff.body.roles.moderator);
     } finally { await web.close(); }
+  });
+
+  /** A fresh one-time code for session 1, straight from the panel. */
+  const codeFor = (source = 1) => w.admin!.web!.issue(w.admin!.admin.actor(source));
+
+  it('answers in the language the browser asks for, and says which ones it has', async () => {
+    await two();
+    const web = await serve();
+    try {
+      const hello = await web.req('/api/hello');
+      assert.equal(hello.status, 200, 'works signed out, so the login card can offer the picker');
+      assert.ok(hello.body.languages.some((l: { code: string }) => l.code === 'de'));
+      assert.equal(typeof hello.body.language, 'string');
+      const bad = await web.req('/api/login', { code: 'AAAA-AAAA-AAAA' }, { 'X-Spellbox': '1', 'X-Spellbox-Lang': 'de' });
+      assert.equal(bad.status, 401);
+      assert.match(bad.body.error, /Code ist falsch/);
+      assert.equal((await web.req('/api/login', { code: codeFor() })).status, 200);
+      const r = await web.req('/api/act', { action: 'warn', target: 2, reason: '' }, { 'X-Spellbox': '1', 'X-Spellbox-Lang': 'de' });
+      assert.equal(r.body.error, 'Eine Verwarnung braucht einen Grund.');
+      const odd = await web.req('/api/act', { action: 'warn', target: 2, reason: '' }, { 'X-Spellbox': '1', 'X-Spellbox-Lang': '../../etc' });
+      assert.equal(odd.body.error, 'A warning needs a reason.', 'an unknown language falls back to the server default');
+    } finally { await web.close(); }
+  });
+
+  it('a new code cancels the unused one before it, and sessions are capped per account', async () => {
+    await two({ admin: { web: { maxSessions: 2 } } });
+    const first = codeFor();
+    const second = codeFor();
+    const a = await serve(); const b = await serve(); const c = await serve();
+    try {
+      assert.equal((await a.req('/api/login', { code: first })).status, 401, 'the older code died when the newer one was made');
+      assert.equal((await a.req('/api/login', { code: second })).status, 200);
+      assert.equal((await b.req('/api/login', { code: codeFor() })).status, 200);
+      assert.equal((await c.req('/api/login', { code: codeFor() })).status, 200);
+      assert.equal((await a.req('/api/me')).status, 401, 'the oldest session made way for the third');
+      assert.equal((await b.req('/api/me')).status, 200);
+      assert.equal(w.admin!.web!.sessions().length, 2);
+      assert.equal(w.admin!.web!.signOut(), 2);
+      assert.equal((await c.req('/api/me')).status, 401);
+    } finally { await a.close(); await b.close(); await c.close(); }
+  });
+
+  it('signs out a session nobody has used for a while', async () => {
+    let now = Date.parse('2026-03-01T10:00:00Z');
+    await two({ clock: () => now, admin: { web: { idleMinutes: 30 } } });
+    const web = await serve();
+    try {
+      assert.equal((await web.req('/api/login', { code: codeFor() })).status, 200);
+      now += 20 * 60_000;
+      assert.equal((await web.req('/api/me')).status, 200, 'using it keeps it alive');
+      now += 20 * 60_000;
+      assert.equal((await web.req('/api/me')).status, 200);
+      now += 31 * 60_000;
+      assert.equal((await web.req('/api/me')).status, 401);
+    } finally { await web.close(); }
+  });
+
+  it('keeps a searchable log of who did what, for those allowed to read it', async () => {
+    await two();
+    await playable(w, 3, 'acc-3');
+    await w.host.consoleCommand('sbadmin role add 3 helper');
+    const web = await serve();
+    try {
+      assert.equal((await web.req('/api/login', { code: codeFor() })).status, 200);
+      await web.req('/api/act', { action: 'warn', target: 2, reason: 'Running in the corridors' });
+      await web.req('/api/act', { action: 'note', target: 2, text: 'Friendly, new to the server' });
+      await flush();
+      const all = await web.req('/api/activity');
+      assert.ok(all.body.total >= 3, 'the sign-in and both actions');
+      assert.ok(all.body.rows.some((r: { code: string }) => r.code === 'webLogin'));
+      const found = await web.req('/api/activity?q=corridors');
+      assert.equal(found.body.total, 1);
+      assert.equal(found.body.rows[0].code, 'warned');
+      assert.equal(found.body.rows[0].via, 'web');
+      assert.equal((await web.req('/api/activity?via=console')).body.rows.every((r: { via: string }) => r.via === 'console'), true);
+    } finally { await web.close(); }
+    // In game the same log needs admin.history.
+    const mine = await call(1, 'sb-admin:activity', { search: 'corridors' });
+    assert.equal(mine.total, 1);
+  });
+});
+
+describe('sb-admin bans that change, notes that go, and the way back', () => {
+  it('changes when a ban ends and keeps an appeal note', async () => {
+    const { adaId } = await two();
+    const ban = await call(1, 'sb-admin:act', { action: 'ban', target: adaId, duration: '1d', reason: 'Cheating' });
+    assert.equal(ban.ok, true);
+    const ref = ban.data.ref;
+    const before = Date.parse(ban.data.expiresAt);
+    const longer = await call(1, 'sb-admin:act', { action: 'banEdit', ref, duration: '1w', appeal: 'Appealed on Discord, turned down' });
+    assert.equal(longer.ok, true);
+    assert.ok(Date.parse(longer.data.expiresAt) > before + 5 * 86_400_000);
+    assert.equal(longer.data.appealNote, 'Appealed on Discord, turned down');
+    const kept = await call(1, 'sb-admin:act', { action: 'banEdit', ref, duration: 'keep', appeal: 'Second look: stays' });
+    assert.equal(kept.data.expiresAt, longer.data.expiresAt, 'keep leaves the end alone');
+    assert.equal((await call(1, 'sb-admin:act', { action: 'banEdit', ref, duration: 'keep', appeal: 'Second look: stays' })).ok, false, 'nothing to change');
+    assert.equal((await call(1, 'sb-admin:act', { action: 'banEdit', ref, duration: 'perm' })).data.expiresAt, null);
+    const card = await call(1, 'sb-admin:details', { accountId: adaId });
+    assert.equal(card.history.find((h: { ref: string }) => h.ref === ref).appealNote, 'Second look: stays');
+    assert.equal(card.ban.appealNote, 'Second look: stays');
+    await call(1, 'sb-admin:act', { action: 'unban', ref });
+    assert.equal((await call(1, 'sb-admin:act', { action: 'banEdit', ref, duration: '1d' })).ok, false, 'a lifted ban stays as it was');
+    assert.ok(w.admin!.admin.activity().some((a) => a.code === 'banEdited'));
+  });
+
+  it('removes a staff note, keeping the record of who did', async () => {
+    const { adaId } = await two();
+    const n = await call(1, 'sb-admin:act', { action: 'note', target: adaId, text: 'Wrong player, my mistake' });
+    assert.equal(n.ok, true);
+    const gone = await call(1, 'sb-admin:act', { action: 'removeNote', ref: n.data.ref });
+    assert.equal(gone.ok, true);
+    assert.ok((await w.admin!.api.history(adaId)).find((h) => h.ref === n.data.ref)!.revokedAt);
+    assert.equal((await call(1, 'sb-admin:act', { action: 'removeNote', ref: n.data.ref })).ok, false);
+    assert.equal((await call(1, 'sb-admin:act', { action: 'removeNote', ref: 'B-AAAAAA' })).ok, false, 'only notes');
+  });
+
+  it('returns staff to where they stood before a goto', async () => {
+    const { moves, spots, staff } = await two();
+    spots.set(1, { area: 'Overland', x: 10, y: 20, z: 30, yaw: 0 });
+    assert.equal((await call(1, 'sb-admin:act', { action: 'return' })).ok, false, 'nowhere to return to yet');
+    assert.equal((await call(1, 'sb-admin:act', { action: 'goto', target: 2 })).ok, true);
+    const back = await call(1, 'sb-admin:act', { action: 'return' });
+    assert.equal(back.ok, true);
+    assert.deepEqual([moves.at(-1)![0], moves.at(-1)![1].x, moves.at(-1)![1].y], [1, 10, 20]);
+    await w.host.command(1, '/goto 2');
+    await w.host.command(1, '/return');
+    assert.match(staff.chat.at(-1)!, /Back where you were/);
+    assert.equal((await call(1, 'sb-admin:act', { action: 'bring', target: 1 })).ok, false, "you can't bring yourself");
   });
 });
 

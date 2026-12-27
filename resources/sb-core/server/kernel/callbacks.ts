@@ -19,8 +19,12 @@ interface Request { id: number; name: string; input?: unknown }
  * validated when a validator is given, and needs a loaded character unless registered pre-login.
  * Errors go back to the client as a plain message; details stay in the server log.
  */
+const MAX_IN_FLIGHT = 24;
+
 export class Callbacks {
   private readonly handlers = new Map<string, Registered>();
+  /** Requests still being answered, per player. */
+  private readonly inFlight = new Map<number, number>();
 
   constructor(
     host: Host,
@@ -45,12 +49,32 @@ export class Callbacks {
   async dispatch(hp: HostPlayer, payload: unknown): Promise<void> {
     const req = (typeof payload === 'string' ? safeJson(payload) : payload) as Request | undefined;
     if (!req || typeof req.id !== 'number' || typeof req.name !== 'string') return;
-    const reply = (body: { ok: true; result: unknown } | { ok: false; error: string }) => hp.emit('spellbox:cbr', { id: req.id, ...body });
+    if (!Number.isSafeInteger(req.id) || req.name.length > 96) return;
+    const reply = (body: { ok: true; result: unknown } | { ok: false; error: string }) => {
+      // They may have left while the handler ran, or the result may not survive the trip: neither is worth an error.
+      try { hp.emit('spellbox:cbr', { id: req.id, ...body }); } catch (e) {
+        if (body.ok) this.log.debug(`could not send the answer of ${req.name} to ${hp.accountId}: ${(e as Error).message}`);
+      }
+    };
 
     const entry = this.handlers.get(req.name);
     if (!entry) return reply({ ok: false, error: 'unknown callback' });
     if (!this.limiter.take(`${hp.id}:${req.name}`, entry.perSecond)) return reply({ ok: false, error: 'slow down' });
+    // One player can't keep more than a handful of slow requests running at once (a stuck database
+    // would otherwise let a spamming client pile them up without end).
+    const running = this.inFlight.get(hp.id) ?? 0;
+    if (running >= MAX_IN_FLIGHT) return reply({ ok: false, error: 'slow down' });
+    this.inFlight.set(hp.id, running + 1);
 
+    try {
+      await this.handle(hp, req, entry, reply);
+    } finally {
+      const left = (this.inFlight.get(hp.id) ?? 1) - 1;
+      if (left > 0) this.inFlight.set(hp.id, left); else this.inFlight.delete(hp.id);
+    }
+  }
+
+  private async handle(hp: HostPlayer, req: Request, entry: Registered, reply: (body: { ok: true; result: unknown } | { ok: false; error: string }) => void): Promise<void> {
     try {
       if (entry.preLogin) return reply({ ok: true, result: await entry.preLogin(hp.id, req.input) });
       const player = this.getPlayer(hp.id);

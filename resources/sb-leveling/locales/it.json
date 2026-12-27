@@ -62,5 +62,8 @@
   "leveling.ui.fameFailed": "Al momento i registri non sono consultabili. Riprova tra poco.",
   "leveling.ui.justNow": "proprio ora",
   "leveling.ui.ago": "{time} fa",
-  "leveling.ui.toSwitch": "per cambiare scheda"
+  "leveling.ui.toSwitch": "per cambiare scheda",
+  "leveling.ui.capped": "per ora da qui non arriva altro",
+  "leveling.ui.cappedTitle": "Niente XP stavolta",
+  "leveling.ui.keyToggle": "apre e chiude questa schermata"
 }

@@ -128,6 +128,12 @@ body.covered #bar, body.covered #gains { opacity: 0; transform: translateY(8px);
 @keyframes sigil-punch { 0% { filter: drop-shadow(0 0 10px rgba(244,220,138,.55)); } 25% { filter: drop-shadow(0 0 34px rgba(255,248,220,1)) brightness(1.6); } 100% { filter: drop-shadow(0 0 12px rgba(244,220,138,.6)); } }
 
 #levelup .core { position: relative; z-index: 4; display: grid; justify-items: center; text-align: center; margin-top: -4vh; }
+/* A soft dark pool behind the words, so the title and rewards read over the sparks. */
+#levelup .core::before {
+  content: ''; position: absolute; left: 50%; top: 50%; width: 150%; height: 135%; transform: translate(-50%, -46%); z-index: -1; pointer-events: none;
+  background: radial-gradient(ellipse at 50% 50%, rgba(5,5,12,.62) 0%, rgba(5,5,12,.4) 38%, transparent 70%);
+}
+#levelup .lines { text-shadow: 0 1px 3px #000, 0 0 12px rgba(0,0,0,.9); }
 #levelup .kicker {
   font-family: var(--display); font-size: 15px; letter-spacing: .6em; text-transform: uppercase; color: var(--gold-hi); padding-left: .6em;
   opacity: 0; text-shadow: 0 0 18px rgba(244,220,138,.8);
@@ -305,6 +311,17 @@ body.covered #bar, body.covered #gains { opacity: 0; transform: translateY(8px);
 
 .foot { margin-top: 14px; display: flex; justify-content: space-between; gap: 16px; color: var(--text-dim); font-size: 14px; font-style: italic; }
 .foot kbd + kbd { margin-left: 3px; }
+
+/* A cap reached: the same note, without the gold. */
+.gain-note.capped b { color: var(--text-dim); }
+
+/* 720p: everything a size down, so the whole sheet fits without a scrollbar. */
+@media (max-height: 820px) {
+  #panel .sheet { padding: 22px 36px 14px; }
+  .hero { gap: 24px; }
+  .medal-wrap { width: 150px; height: 150px; }
+  .foot { margin-top: 8px; font-size: 13px; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   #levelup *, #panel *, #bar * { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }

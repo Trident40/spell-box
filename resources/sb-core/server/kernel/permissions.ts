@@ -1,4 +1,4 @@
-import type { DB } from './db.js';
+import { withRetry, type DB } from './db.js';
 
 /**
  * Role-based permissions keyed on the Spell-Box id (SB-XXXXXX). Roles map to permission
@@ -85,10 +85,11 @@ export class Permissions {
   async grant(accountId: string, role: string, by: string): Promise<boolean> {
     if (!this.roles[role]) return false;
     // Both or neither: a crash between the two must not lose a role someone already had.
-    await this.db.transaction().execute(async (trx) => {
+    // (Tried again as a whole if two grants lock each other out on MySQL.)
+    await withRetry(() => this.db.transaction().execute(async (trx) => {
       await trx.deleteFrom('sb_account_roles').where('account_id', '=', accountId).where('role', '=', role).execute();
       await trx.insertInto('sb_account_roles').values({ account_id: accountId, role, granted_by: by, created_at: new Date().toISOString() }).execute();
-    });
+    }));
     this.grants.get(accountId)?.add(role);
     return true;
   }

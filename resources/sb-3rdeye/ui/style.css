@@ -73,7 +73,7 @@ body.menu #root.lit #eye .ring { animation-duration: 40s; }
 #kind:empty { display: none; }
 #kind::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, var(--hairline), transparent); }
 
-#options { list-style: none; margin: 0; padding: 0; display: grid; gap: .3em; max-height: 60vh; overflow: hidden; }
+#options { list-style: none; margin: 0; padding: 0; display: grid; gap: .3em; max-height: 64vh; overflow: hidden; }
 #options li {
   position: relative; display: grid; grid-template-columns: 1.7em 1fr auto; align-items: center; gap: .6em;
   padding: .42em .7em .42em .55em; border-radius: 10px;
@@ -105,6 +105,34 @@ body.menu #root.lit #eye .ring { animation-duration: 40s; }
   box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .35);
 }
 
+/* A sub-menu: a chevron where it opens, and the caption turns into where you are. */
+#options .chev { position: absolute; right: .7em; font-family: var(--display); font-size: 1.1em; line-height: 1; color: var(--gold); opacity: .8; transition: transform .18s var(--ease); }
+#options li.more .text { padding-right: 1.3em; }
+body.menu #options li.more .chev, #root.numbers #options li.more .chev { right: 2.75em; }
+body.menu #options li.more.focus .chev { transform: translateX(3px); color: var(--gold-hi); opacity: 1; }
+#kind.sub::before { content: '‹'; font-size: 1.5em; line-height: .6; letter-spacing: 0; color: var(--gold); }
+
+/* A heading over each named group, so a long list from several resources still reads at a glance. */
+#options li.head { margin-top: 1.25em; }
+#options li.head.gap { margin-top: .55em; }
+#options li.head:first-child { margin-top: 1.1em; }
+#options li.head::after {
+  content: attr(data-group); position: absolute; left: .75em; right: 0; bottom: calc(100% + .32em);
+  font-family: var(--display); font-size: .5em; letter-spacing: .2em; text-transform: uppercase; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; color: var(--text-dim); text-shadow: 0 1px 2px #000, 0 0 6px rgba(0, 0, 0, .8);
+}
+
+/* The pick landing: a quick gold flash on the row and the eye before it all goes. */
+#options li.picked {
+  border-color: var(--gold-hi); transform: translateX(8px);
+  background: linear-gradient(90deg, rgba(92, 72, 20, .96), rgba(30, 26, 14, .9));
+  box-shadow: var(--sheen), 0 0 18px -2px rgba(244, 220, 138, .55);
+}
+#options li.picked .label { color: #fff3c4; }
+#root.picked #options li:not(.picked) { opacity: .25; transition: opacity .12s; }
+#root.picked #eye { transform: translate(-50%, -50%) scale(.9); filter: drop-shadow(0 0 16px rgba(244, 220, 138, .8)); transition-duration: .14s; }
+#root.picked #hint, #root.picked #kind { opacity: 0; transition: opacity .1s; }
+
 /* Greyed out: still there, so you know it exists, with the reason underneath. */
 #options li.off { border-color: rgba(169, 159, 138, .16); background: linear-gradient(90deg, rgba(14, 15, 31, .78), rgba(10, 11, 24, .62)); }
 #options li.off .label { color: var(--text-dim); font-weight: 500; }
@@ -114,7 +142,9 @@ body.menu #root.lit #eye .ring { animation-duration: 40s; }
 
 body.menu #options li { cursor: pointer; }
 body.menu #options li.off { cursor: not-allowed; }
-body.menu #options .num { display: grid; }
+body.menu #options .num, #root.numbers #options .num { display: grid; }
+#root.numbers:not(.lit) #options .num { opacity: .4; }
+body:not(.menu) #options li.off .num { opacity: .35; }
 body.menu #options li.off .num { opacity: .4; }
 body.menu #options li.focus {
   border-color: rgba(244, 220, 138, .7); transform: translateX(4px);

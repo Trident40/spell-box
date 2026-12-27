@@ -62,5 +62,8 @@
   "leveling.ui.fameFailed": "ยังเปิดบันทึกไม่ได้ในตอนนี้ ลองใหม่อีกครั้งในอีกสักครู่",
   "leveling.ui.justNow": "เมื่อสักครู่",
   "leveling.ui.ago": "{time} ที่แล้ว",
-  "leveling.ui.toSwitch": "เพื่อสลับแท็บ"
+  "leveling.ui.toSwitch": "เพื่อสลับแท็บ",
+  "leveling.ui.capped": "ตอนนี้ได้จากสิ่งนี้เท่านี้ก่อน",
+  "leveling.ui.cappedTitle": "ครั้งนี้ไม่ได้ XP",
+  "leveling.ui.keyToggle": "เปิดและปิดหน้านี้"
 }

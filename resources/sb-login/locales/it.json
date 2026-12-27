@@ -1,5 +1,6 @@
 {
   "login.opening": "Si aprono i cancelli…",
+  "login.openingSlow": "Il guardiano ci sta mettendo un po'. Resta lì, non hai perso il posto.",
   "login.showPassword": "Mostra password",
   "login.hidePassword": "Nascondi password",
   "login.capsLock": "Il Bloc Maiusc è attivo",
@@ -11,6 +12,7 @@
   "login.backToPin": "Torna al PIN",
   "login.didNotWork": "Non ha funzionato.",
   "login.retryIn": "Riprova tra {time}",
+  "login.stillChecking": "Controllo ancora in corso. Il castello è affollato stasera.",
   "login.step1": "Passo I di II",
   "login.step2": "Passo II di II",
   "login.field.accountName": "Nome account",

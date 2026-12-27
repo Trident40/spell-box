@@ -104,10 +104,24 @@ Events.on('fieldGuideClosed', () => setPaused(false));
 interface HudSettings {
   health?: { show?: boolean; numbers?: boolean; lowAt?: number };
   stamina?: { enabled?: boolean; show?: boolean; max?: number; sprintPerSecond?: number; jumpCost?: number; dodgeCost?: number; regenPerSecond?: number; regenDelay?: number; windedBelow?: number };
-  hideGameHud?: string[];
+  house?: { style?: string };
+  spells?: boolean | 'auto';
+  hideGameHud?: { health?: boolean; spells?: boolean; groups?: string[]; useGameSettings?: boolean } | string[];
   [k: string]: unknown;
 }
 let session: number | null = null;
+let hudConfig: HudSettings | null = null;
+/** The page's copy of the settings. Sent again when the spell strip turns on or off with the game's own. */
+let configSent = '';
+const sendConfig = () => {
+  if (!hudConfig) return;
+  const c = hudConfig;
+  const page = { ...c, stamina: { show: c.stamina?.enabled !== false && c.stamina?.show !== false }, spells: spells.wanted(), hideGameHud: undefined };
+  const key = JSON.stringify(page);
+  if (key === configSent) return;
+  configSent = key;
+  emit('hudConfig', page);
+};
 let lastData: PlayerData | null = null;
 let inPlay = false;
 
@@ -133,7 +147,7 @@ core.onPlayerData((d: PlayerData) => {
   if (!d?.charinfo) return;
   lastData = d;
   sendHud(d);
-  if (!inPlay) { inPlay = true; vitals.start(); }
+  if (!inPlay) { inPlay = true; gameHud.start(); spells.reset(); vitals.start(); }
 });
 
 // Job names come translated from the server's labels: a new language redraws the card.
@@ -143,8 +157,10 @@ core.on('sb-ui:hud', (p: { config?: HudSettings; session?: number } | null) => {
   if (!p || typeof p !== 'object') return;
   if (typeof p.session === 'number') session = p.session;
   if (p.config && typeof p.config === 'object') {
+    hudConfig = p.config;
     vitals.configure(p.config);
-    emit('hudConfig', { ...p.config, stamina: { show: p.config.stamina?.enabled !== false && p.config.stamina?.show !== false } });
+    gameHud.configure(p.config);
+    sendConfig();
   }
   if (lastData) sendHud(lastData);
 });
@@ -159,6 +175,8 @@ const game = {
   GroundMount: () => (typeof GroundMount !== 'undefined' ? GroundMount : null),
   Minimap: () => (typeof Minimap !== 'undefined' ? Minimap : null),
   Hud: () => (typeof Hud !== 'undefined' ? Hud : null),
+  Spells: () => (typeof Spells !== 'undefined' ? Spells : null),
+  Settings: () => (typeof Settings !== 'undefined' ? Settings : null),
 };
 const has = (name: keyof typeof game) => game[name]() !== null;
 /** Asks the game something; anything it can't answer is null. */
@@ -181,6 +199,8 @@ const vitals = (() => {
   const WHERE_EVERY = 1000;
   /** Asking sb-core who holds the screen (the satchel, a shop...). */
   const COVER_EVERY = 190;
+  /** The spell slots, in case one of the game's own events about them was missed. */
+  const SPELLS_EVERY = 3000;
   /** After anything changes, keep reading quickly for this long. */
   const BUSY_FOR = 2000;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -189,6 +209,7 @@ const vitals = (() => {
   let lastStep = 0;
   let lastWhere = 0;
   let lastCover = 0;
+  let lastSpells = 0;
   let busyUntil = 0;
   // Breath. Ours, not the game's: sprinting, jumps and dodges spend it, standing easy brings it back,
   // and running out holds the sprint until you've caught your breath.
@@ -198,8 +219,6 @@ const vitals = (() => {
   let restAt = 0;
   let boostMax = 1;
   let downed = false;
-  let hidden: string[] = [];
-  let loggedGroups = false;
   let covered = false;
 
   /** Something happened: read again soon instead of waiting out a calm tick. */
@@ -271,6 +290,9 @@ const vitals = (() => {
       if (up !== covered) { covered = up; emit('covered', { on: up }); }
     }
 
+    // The slotted spells: the game's events cover every change; this catches one that was missed.
+    if (now - lastSpells >= SPELLS_EVERY) { lastSpells = now; spells.read(); }
+
     // Where they are: the minimap's own idea of it.
     if (now - lastWhere >= WHERE_EVERY && has('Minimap')) {
       lastWhere = now;
@@ -299,17 +321,12 @@ const vitals = (() => {
   return {
     sawWhere,
     start() {
-      sent = ''; where = ''; lastStep = 0; lastWhere = 0; lastCover = 0;
+      sent = ''; where = ''; lastStep = 0; lastWhere = 0; lastCover = 0; lastSpells = 0;
       if (!timer) timer = setTimeout(step, 0);
-      if (!loggedGroups && has('Hud')) {
-        loggedGroups = true;
-        const groups = read(() => Hud.groups());
-        if (groups?.length) console.log(`[sb-ui] the game's HUD groups (for hideGameHud in config/hud.json): ${groups.join(', ')}`);
-      }
     },
     /** The page was rebuilt: send everything again on the next read. */
     resync() {
-      sent = ''; where = ''; lastWhere = 0;
+      sent = ''; where = ''; lastWhere = 0; lastSpells = 0;
       if (covered) emit('covered', { on: true });
       wake();
     },
@@ -333,16 +350,154 @@ const vitals = (() => {
       st.windedBelow = n(s.windedBelow, 30, 0, 100);
       stamina = Math.min(stamina, st.max);
       if (!st.enabled) holdSprint(false);
-      // The game's own HUD pieces the server would rather not have (our meters replace them).
-      const want = Array.isArray(c.hideGameHud) ? c.hideGameHud.filter((g): g is string => typeof g === 'string') : [];
-      if (has('Hud')) {
-        for (const g of hidden) if (!want.includes(g)) read(() => Hud.showGroup(g));
-        for (const g of want) if (!hidden.includes(g)) read(() => Hud.hideGroup(g));
-      }
-      hidden = want;
     },
   };
 })();
+/* ---- the game's own HUD: hidden where ours replaces it ---- */
+
+/*
+ * The game draws its HUD in named groups (Hud.groups()). Which ones exist is the game's business and
+ * can change with a patch, so the health bar and the spell diamond are found by what they are called
+ * rather than from a fixed list; an owner can always name more in hideGameHud.groups. Hud.hideGroup
+ * is a hold of our own: it doesn't touch the player's HUD options, and the game drops it when they
+ * leave the server.
+ */
+const gameHud = (() => {
+  const LOOKS_LIKE = {
+    health: /health|meter|vital/i,
+    spells: /spell|loadout|diamond/i,
+  };
+  /** Pieces with those words in their names that are something else: an enemy's bar, the spell lesson, the tool wheel. */
+  const OTHER = /enemy|target|boss|mount|beast|creature|npc|companion|learn|lesson|tutorial|wheel|map|mission|notif/i;
+  /** The matching switches on the game's own HUD options page (Settings.getHud). */
+  const OPTION = { health: 'meters', spells: 'spell' } as const;
+
+  let cfg = { health: false, spells: false, groups: [] as string[], useGameSettings: false };
+  /** Groups we hold hidden right now. */
+  const held = new Set<string>();
+  /** HUD options we switched off, and what they were. */
+  const optionWas = new Map<string, unknown>();
+  let spellsHidden = false;
+  let logged = '';
+  let retry: ReturnType<typeof setTimeout> | null = null;
+  let tries = 0;
+
+  const apply = () => {
+    if (retry) { clearTimeout(retry); retry = null; }
+    const names = (has('Hud') ? read(() => Hud.groups()) : null) ?? [];
+    const found = { health: [] as string[], spells: [] as string[] };
+    for (const part of ['health', 'spells'] as const) {
+      if (cfg[part]) found[part] = names.filter((g) => typeof g === 'string' && LOOKS_LIKE[part].test(g) && !OTHER.test(g));
+    }
+    const want = new Set([...cfg.groups, ...found.health, ...found.spells]);
+    if (has('Hud')) {
+      for (const g of [...held]) if (!want.has(g)) { read(() => Hud.showGroup(g)); held.delete(g); }
+      // A group is only ever held once: the game counts holds, so a second one would outlive our release.
+      for (const g of want) if (!held.has(g) && read(() => Hud.hideGroup(g)) === true) held.add(g);
+    }
+
+    // No group for it in this build: the player's own HUD options can do it, if the owner allows that.
+    const settings = has('Settings') ? read(() => Settings.getHud() as Record<string, unknown>) : null;
+    for (const part of ['health', 'spells'] as const) {
+      const key = OPTION[part];
+      const need = cfg.useGameSettings && cfg[part] && inPlay && names.length > 0 && !found[part].length;
+      if (need && !optionWas.has(key) && settings && settings[key] !== false) {
+        if ((read(() => Settings.setHud({ [key]: false }, { persist: false })) ?? 0) > 0) optionWas.set(key, settings[key] ?? true);
+      } else if (!need && optionWas.has(key)) restore(key);
+    }
+    spellsHidden = found.spells.some((g) => held.has(g)) || optionWas.has(OPTION.spells);
+
+    // Said once per answer, so an owner can see what the game calls its pieces and what we did with them.
+    if (names.length) {
+      const missing = (['health', 'spells'] as const).filter((p) => cfg[p] && !found[p].length && !optionWas.has(OPTION[p]));
+      const line = `[sb-ui] the game's HUD groups: ${names.join(', ')}. Hidden: ${[...held].join(', ') || 'none'}.`
+        + (missing.length ? ` Nothing here looks like the game's ${missing.join(' or ')} display: put its name in hideGameHud.groups in config/hud.json.` : '');
+      if (line !== logged) { logged = line; (missing.length ? console.warn : console.log)(line); }
+    } else if ((cfg.health || cfg.spells || cfg.groups.length) && inPlay && ++tries <= 10) {
+      // The game hasn't listed its HUD yet (still loading in): look again shortly.
+      retry = setTimeout(apply, 2000);
+    }
+    sendConfig();
+  };
+  const restore = (key: string) => {
+    const was = optionWas.get(key);
+    optionWas.delete(key);
+    if (has('Settings')) read(() => Settings.setHud({ [key]: was }, { persist: false }));
+  };
+
+  return {
+    /** True while the game's own spell display is hidden by us, so ours should stand in for it. */
+    spellsHidden: () => spellsHidden,
+    configure(c: HudSettings) {
+      const h = c.hideGameHud;
+      const list = (v: unknown) => (Array.isArray(v) ? v.filter((g): g is string => typeof g === 'string' && g.length > 0) : []);
+      cfg = Array.isArray(h)
+        ? { health: false, spells: false, groups: list(h), useGameSettings: false }
+        : { health: h?.health === true, spells: h?.spells === true, groups: list(h?.groups), useGameSettings: h?.useGameSettings === true };
+      tries = 0;
+      apply();
+    },
+    /** A character is in play: the game's HUD exists now, whatever it said earlier. */
+    start() { tries = 0; apply(); },
+    /** Back at character select: the player's own HUD options are theirs again. The group holds stay. */
+    stop() {
+      if (retry) { clearTimeout(retry); retry = null; }
+      for (const key of [...optionWas.keys()]) restore(key);
+    },
+  };
+})();
+
+/* ---- the four slotted spells ---- */
+
+/*
+ * With the game's spell diamond hidden, players still need to see what is on their four slots and
+ * what is cooling down. The game says both (Spells.loadout, Spells.cooldowns) and raises an event when
+ * either changes, so the page is told only when something is different.
+ */
+interface Cooldown { remaining: number; total: number; paused: boolean }
+const spells = (() => {
+  let sent = '';
+  let soon: ReturnType<typeof setTimeout> | null = null;
+  const cool = (c: { remaining?: unknown; total?: unknown; paused?: unknown } | null | undefined): Cooldown | null =>
+    c && typeof c.remaining === 'number' && typeof c.total === 'number' && c.remaining > 0 && c.total > 0
+      ? { remaining: Math.round(c.remaining * 100) / 100, total: Math.round(c.total * 100) / 100, paused: c.paused === true } : null;
+
+  const wanted = () => {
+    const s = hudConfig?.spells;
+    return has('Spells') && (s === true || (s !== false && gameHud.spellsHidden()));
+  };
+  const readNow = () => {
+    if (soon) { clearTimeout(soon); soon = null; }
+    if (!inPlay || !wanted()) return;
+    const l = read(() => Spells.loadout());
+    if (!l || !Array.isArray(l.slots)) return;
+    const slots = [0, 1, 2, 3].map((i) => (typeof l.slots[i] === 'string' && l.slots[i] ? l.slots[i] : null));
+    const key = JSON.stringify([l.current, slots]);
+    if (key === sent) return;
+    sent = key;
+    // Cooldowns go with a new loadout (the page counts them down itself from here); between loadouts
+    // the game's own event carries each change.
+    const cooldowns: Record<string, Cooldown> = {};
+    for (const c of read(() => Spells.cooldowns()) ?? []) { const v = cool(c); if (v && typeof c.spell === 'string') cooldowns[c.spell] = v; }
+    emit('spells', { set: typeof l.current === 'number' ? l.current : 0, slots, cooldowns });
+  };
+  /** Several events land together (a drag-and-swap writes two slots): one read covers them. */
+  const readSoon = () => { if (!soon && inPlay && wanted()) soon = setTimeout(readNow, 30); };
+
+  Events.on('spellAssignment', readSoon);
+  Events.on('spellLoadoutChanged', readSoon);
+  Events.on('spellCooldownChanged', (spell: string, c: Cooldown | null) => {
+    if (inPlay && typeof spell === 'string' && sent && wanted()) emit('spellCooldown', { spell, cooldown: cool(c) });
+  });
+
+  return {
+    wanted,
+    read: readNow,
+    /** Forget what the page was told, so the next read sends everything. */
+    reset() { sent = ''; if (soon) { clearTimeout(soon); soon = null; } },
+  };
+})();
+
 Events.on('minimapChanged', (m: { map?: string; floor?: number | null }) => { if (inPlay && m) vitals.sawWhere(m.map, m.floor); });
 
 /* ---- things the server keeps on screen ---- */
@@ -368,6 +523,7 @@ const track = (t: TrackPush | null) => {
 /** The page was rebuilt (it crashed, or the game reloaded it): give it the meters and the tracker again. */
 function resync() {
   if (!inPlay) return;
+  spells.reset();
   vitals.resync();
   const now = Date.now();
   for (const [k, t] of tracked) {
@@ -379,7 +535,7 @@ core.on('hud:track', (t: TrackPush) => track(t));
 core.on('hud:clock', (c: { minute?: number; perSecond?: number; off?: boolean }) => emit('clock', c && typeof c === 'object' ? c : { off: true }));
 
 // Character select is up (logout or first join): no HUD behind it.
-core.on('characters', () => { inPlay = false; lastData = null; hudSent = ''; tracked.clear(); vitals.stop(); emit('hud', { hidden: true }); cancelAsks(); });
+core.on('characters', () => { inPlay = false; lastData = null; hudSent = ''; tracked.clear(); vitals.stop(); gameHud.stop(); spells.reset(); emit('hud', { hidden: true }); cancelAsks(); });
 
 core.on('notify', ({ message, kind }: { message?: string; kind?: 'info' | 'success' | 'error' }) => {
   if (message) ui.notify(message, kind);

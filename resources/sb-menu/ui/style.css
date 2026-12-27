@@ -1,0 +1,126 @@
+/* sb-menu: the quick menu. A small midnight card in the middle of the screen: gold tiles for
+   everything you can open, and the keys down the right like the back page of a school diary. */
+
+#hub { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; animation: fade-in .14s var(--ease); }
+#hub.leaving { animation: fade-out .16s var(--ease) forwards; }
+#hub.entering .hub { animation: hub-in .22s var(--ease) both; }
+@keyframes hub-in { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
+
+.veil { position: absolute; inset: 0; background: radial-gradient(ellipse 60% 60% at 50% 50%, rgba(5,6,14,.5), rgba(5,6,14,.8)); }
+
+.hub {
+  position: relative; display: flex; flex-direction: column; gap: 10px;
+  width: min(1080px, 94vw); max-height: min(700px, 92vh); padding: 20px 24px 9px; --corner: 20px;
+  background:
+    radial-gradient(120% 50% at 50% 0%, color-mix(in srgb, var(--house) 14%, transparent), transparent 60%),
+    radial-gradient(120% 50% at 50% 0%, rgba(212,175,55,.07), transparent 60%),
+    linear-gradient(180deg, rgba(20,22,44,.97), rgba(8,9,20,.98));
+  border: 1px solid rgba(212,175,55,.26);
+  box-shadow: 0 30px 90px rgba(0,0,0,.7), var(--sheen);
+}
+.hub.nokeys { width: min(820px, 94vw); }
+.hub::before { content: ''; position: absolute; inset: 5px; border: 1px solid rgba(212,175,55,.08); pointer-events: none; }
+
+/* ---------- header ---------- */
+.hub header { display: flex; align-items: center; gap: 14px; }
+.crest {
+  width: 48px; height: 48px; flex: none; display: grid; place-items: center; border-radius: 50%; color: var(--gold-hi); font-size: 24px;
+  background: radial-gradient(circle at 35% 30%, rgba(212,175,55,.3), rgba(10,11,24,.9) 70%);
+  box-shadow: inset 0 0 0 1px rgba(244,220,138,.45), 0 0 0 4px rgba(212,175,55,.06), 0 6px 18px rgba(0,0,0,.5);
+}
+.titles { flex: 1; min-width: 0; }
+.titles h2 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 20px; letter-spacing: .14em; text-transform: uppercase; color: var(--gold-hi); text-shadow: 0 0 18px rgba(212,175,55,.25); white-space: nowrap; }
+.titles .sub { display: flex; align-items: baseline; gap: 10px; color: var(--text-dim); font-size: 17px; margin-top: 1px; white-space: nowrap; overflow: hidden; }
+.titles .who { font-family: var(--display); font-size: 11px; letter-spacing: .16em; text-transform: uppercase; color: var(--gold); overflow: hidden; text-overflow: ellipsis; }
+.titles .who::before { content: '·'; margin-right: 10px; color: var(--text-dim); }
+.find { display: flex; align-items: center; gap: 8px; width: 240px; color: var(--text-dim); }
+.find .sb-glyph { font-size: 17px; color: var(--gold); }
+.find .input { flex: 1; min-width: 0; font-size: 18px; padding: 6px 2px; }
+.x { width: 36px; height: 36px; flex: none; display: grid; place-items: center; cursor: pointer; border-radius: 50%; background: transparent; border: 1px solid var(--hairline); color: var(--text-dim); font-size: 15px; transition: color .2s, border-color .2s; }
+.x:hover { color: var(--gold-hi); border-color: var(--gold); }
+.hub > .ornament { margin: -4px 0 0; }
+
+/* ---------- entries ---------- */
+.body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 268px; gap: 20px; }
+.hub.nokeys .body { grid-template-columns: 1fr; }
+.main { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 2px 6px 4px 2px; }
+.main h3, .keys h3 { margin: 0 0 7px; display: flex; align-items: center; gap: 12px; font-family: var(--display); font-weight: 500; font-size: 11px; letter-spacing: .24em; text-transform: uppercase; color: var(--gold); }
+.main h3::after, .keys h3::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(212,175,55,.35), transparent); }
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.hub.nokeys .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.tile {
+  position: relative; display: flex; align-items: center; gap: 11px; min-width: 0; padding: 9px 11px; cursor: pointer; text-align: left; border-radius: 4px;
+  background: linear-gradient(180deg, rgba(23,26,51,.72), rgba(10,11,24,.82)); border: 1px solid rgba(212,175,55,.16);
+  transition: border-color .12s, background .12s, transform .12s var(--ease), box-shadow .12s;
+}
+.tile:focus-visible { outline: none; }
+.disc {
+  width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 50%; font-size: 19px; color: var(--gold);
+  background: radial-gradient(circle at 35% 30%, rgba(212,175,55,.2), rgba(10,11,24,.9) 72%); box-shadow: inset 0 0 0 1px rgba(212,175,55,.3);
+  transition: color .12s, box-shadow .12s;
+}
+.words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.words b { font-family: var(--display); font-weight: 600; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .12s; }
+/* Up to two lines: German and Hungarian run long, and a cut-off hint helps nobody. */
+.words small { font-style: italic; font-size: 15px; line-height: 1.15; color: var(--text-dim); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.tile kbd { flex: none; align-self: flex-start; }
+.tile.on {
+  border-color: rgba(244,220,138,.75); transform: translateY(-1px);
+  background: linear-gradient(180deg, rgba(212,175,55,.2), rgba(212,175,55,.06));
+  box-shadow: 0 8px 20px rgba(0,0,0,.45), 0 0 0 1px rgba(244,220,138,.18), inset 0 1px 0 rgba(244,220,138,.2);
+}
+.tile.on .words b { color: var(--gold-hi); }
+.tile.on .disc { color: var(--gold-hi); box-shadow: inset 0 0 0 1px rgba(244,220,138,.7), 0 0 14px rgba(212,175,55,.3); }
+.tile:active { transform: translateY(0); }
+.tile.armed { border-color: var(--err); background: linear-gradient(180deg, rgba(224,103,90,.2), rgba(224,103,90,.06)); }
+.tile.armed .words b, .tile.armed .words small { color: #ffcbc3; }
+.tile.armed .disc { color: #ffcbc3; box-shadow: inset 0 0 0 1px rgba(224,103,90,.7); }
+
+.empty { margin: auto; display: grid; justify-items: center; gap: 8px; text-align: center; color: var(--text-dim); padding: 24px; }
+.empty .sb-glyph { font-size: 44px; color: var(--gold); opacity: .6; }
+.empty p { margin: 0; font-style: italic; font-size: 18px; }
+
+/* ---------- keys ---------- */
+.keys { min-height: 0; display: flex; flex-direction: column; padding: 2px 0 4px 18px; border-left: 1px solid rgba(212,175,55,.14); }
+.keylist { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+.keyrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 2px; border-bottom: 1px dashed rgba(212,175,55,.12); font-size: 16px; line-height: 1.15; color: var(--text); }
+.keyrow:last-child { border-bottom: 0; }
+.keyrow .cap { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.keyrow .cap i { font-size: 13px; color: var(--text-dim); }
+.keyrow kbd { font-size: 10.5px; padding: 2px 7px; white-space: nowrap; }
+.fine { margin: 8px 0 0; color: var(--text-dim); font-size: 13.5px; font-style: italic; line-height: 1.3; }
+
+/* ---------- footer ---------- */
+.hub footer { display: flex; justify-content: center; gap: 24px; min-height: 22px; color: var(--text-dim); font-style: italic; font-size: 14px; }
+.hub footer span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.hub footer kbd { margin-right: 1px; }
+
+/* 720p and narrower: two tiles a row leaves the labels room to breathe. */
+@media (max-width: 1100px) {
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .body { grid-template-columns: 1fr 240px; gap: 16px; }
+}
+@media (max-width: 1300px) {
+  .body { grid-template-columns: 1fr 236px; gap: 16px; }
+  .keys { padding-left: 14px; }
+}
+@media (max-height: 760px) {
+  .hub { padding: 15px 20px 7px; gap: 8px; max-height: 95vh; }
+  .main { gap: 8px; }
+  .main h3 { margin-bottom: 5px; }
+  .tiles { gap: 6px 8px; }
+  .tile { padding: 6px 10px; }
+  .disc { width: 34px; height: 34px; font-size: 18px; }
+  .keyrow { padding: 5px 2px; }
+}
+/* 1080p and up: a little larger all round. */
+@media (min-width: 1600px) and (min-height: 900px) {
+  .hub { width: min(1220px, 94vw); max-height: min(800px, 92vh); }
+  .hub.nokeys { width: min(940px, 94vw); }
+  .body { grid-template-columns: 1fr 300px; }
+  .tile { padding: 11px 13px; }
+  .words b { font-size: 14px; }
+  .words small { font-size: 16px; }
+  .keyrow { font-size: 17px; padding: 7px 2px; }
+}

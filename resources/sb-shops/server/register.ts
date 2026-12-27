@@ -1,14 +1,24 @@
-import { formatCoins, getJobs, parseCoins, type ItemDefinition, type Result, type ShopBuyCheck, type ShopInfo, type ShopPriceModifier, type SpellBoxPlayer, type SpellBoxJobsApi, type SpellBoxServerApi, type SpellBoxShopsApi, type SpellBoxThirdEyeApi, type TranslationVars } from '@spellbox/sdk';
+import { formatCoins, getJobs, parseCoins, type GearSlot, type ItemDefinition, type Result, type ShopBuyCheck, type ShopInfo, type ShopPriceModifier, type SpellBoxPlayer, type SpellBoxJobsApi, type SpellBoxServerApi, type SpellBoxShopsApi, type SpellBoxThirdEyeApi, type TranslationVars } from '@spellbox/sdk';
 import { loadConfig } from '@spellbox/sdk/config';
 import { locales } from '../locales/index.js';
-import { DEFAULTS, ID, shopsSchema, type ShopKind, type ShopsConfig, type Spot } from './config.js';
-import { SHOP_ITEMS } from './items.js';
+import { GARMENTS } from './clothing.js';
+import { DEFAULTS, GEAR_KEY, ID, SHOP_TYPES, shopsSchema, type ShopKind, type ShopsConfig, type ShopType, type Spot } from './config.js';
+import { BEAN_FLAVOURS, LINES, SHOP_ITEMS } from './items.js';
 import { createStore, emptyState, shopMigrations, type LedgerKind, type Listing, type ShopState, type StaffMember } from './store.js';
 
 /** What sb-shops needs from the game. main.ts has the real one; tests pass a fake (or none). */
 export interface ShopsWorld {
   /** Where a player stands, and the map they're on. */
   where(source: number): Spot | null;
+  /**
+   * Draws a piece of clothing on a player (by GearID) for as long as they're trying it on; null
+   * takes it off again. Nothing they own or wear changes. False when the game can't.
+   */
+  tryOn?(source: number, slot: GearSlot, gearId: string | null): boolean;
+  /** Gives back a share of full health (8 is 8%). False when the game can't say how they are. */
+  heal?(source: number, percent: number): boolean;
+  /** Puts something from their satchel on them (sb-inventory). False when it isn't running or wouldn't. */
+  wear?(player: SpellBoxPlayer, item: string): boolean | Promise<boolean>;
 }
 
 export interface ShopsOptions {
@@ -37,6 +47,7 @@ interface Shop {
   id: string;
   label: string;
   kind: ShopKind;
+  type: ShopType;
   job: string | null;
   catalogue: string | null;
   deedPrice: number;
@@ -89,6 +100,57 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
   sb.i18n.register('sb-shops', locales);
   for (const [name, item] of Object.entries(SHOP_ITEMS)) sb.items.define(name, item);
 
+  /* ---------------- clothing in price lists ---------------- */
+
+  /** Head_020 and Head_020_Basic are the same hat: the game adds bits to the end, lists use the bare id. */
+  const bareGear = (id: string) => {
+    const m = /^(?:GA_|Gear_)?(Back|Outfit|Head|Neck|Hand|Face)_0*(\d+)(_b(?=_|$))?/i.exec(id);
+    return m ? `${m[1]!.toLowerCase()}_${m[2]!.padStart(3, '0')}${m[3] ? '_b' : ''}` : id.toLowerCase();
+  };
+  let wearables: Map<string, string> | null = null;
+  /**
+   * A price list names clothing by GearID. This finds the item that wears it (from items.json or
+   * sb-inventory's wardrobe), or makes one from the names we know. Null for a piece nobody knows.
+   */
+  const itemFor = (key: string): string | null => {
+    if (!GEAR_KEY.test(key)) return key;
+    if (!wearables) {
+      wearables = new Map();
+      for (const [name, d] of Object.entries(sb.items.all())) if (d.gear && d.gear.slot !== 'wand' && !wearables.has(bareGear(d.gear.id))) wearables.set(bareGear(d.gear.id), name);
+    }
+    const bare = bareGear(key);
+    const known = wearables.get(bare);
+    if (known) return known;
+    const id = Object.keys(GARMENTS).find((g) => g.toLowerCase() === bare);
+    const g = id ? GARMENTS[id] : undefined;
+    if (!id || !g) return null;
+    const name = g[2] ?? `gear_${bare}`;
+    sb.items.define(name, {
+      label: g[1], weight: g[0] === 'outfit' ? 1200 : g[0] === 'back' ? 1300 : g[0] === 'face' ? 30 : 250,
+      stack: false, usable: false, consume: false, category: 'clothing', gear: { slot: g[0], id },
+    });
+    if (!sb.items.get(name)?.gear) return null;
+    wearables.set(bare, name);
+    return name;
+  };
+  /** Every price list with its clothing turned into items, worked out the first time it's wanted. */
+  const lists = new Map<string, { item: string; price: number }[]>();
+  const listOf = (id: string | null): { item: string; price: number }[] => {
+    const cat = id ? config.catalogues[id] : undefined;
+    if (!id || !cat) return [];
+    let list = lists.get(id);
+    if (!list) {
+      list = [];
+      for (const [key, price] of Object.entries(cat.items)) {
+        const item = itemFor(key);
+        if (!item || !sb.items.get(item)) { log.warn(`catalogue ${id}: there's no item called ${key}, left it out`); continue; }
+        if (!list.some((l) => l.item === item)) list.push({ item, price });
+      }
+      lists.set(id, list);
+    }
+    return list;
+  };
+
   await sb.database.migrate('sb-shops', shopMigrations);
   const store = createStore(sb.database.db, log, now);
 
@@ -99,7 +161,7 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
   for (const c of config.shops) {
     if (c.kind === 'trade' && !sb.jobs.get(c.job!)) log.warn(`shop ${c.id}: there's no job called ${c.job} in jobs.json, so nobody can run it`);
     shops.set(c.id, {
-      id: c.id, label: c.label, kind: c.kind, job: c.job ?? null, catalogue: c.catalogue ?? null, deedPrice: c.deedPrice ?? 0,
+      id: c.id, label: c.label, kind: c.kind, type: c.type, job: c.job ?? null, catalogue: c.catalogue ?? null, deedPrice: c.deedPrice ?? 0,
       spot: c.spot, reach: c.reach ?? config.reach, fromConfig: true, state: states.get(c.id) ?? emptyState(),
     });
   }
@@ -160,14 +222,20 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
     return out;
   };
 
+  /** Puts every line of a Ministry shop's price list that isn't on its shelves yet onto them. Says how many it added. */
+  const restock = (s: Shop): number => {
+    let added = 0;
+    for (const { item, price } of listOf(s.catalogue)) {
+      if (s.state.stock.some((l) => l.item === item)) continue;
+      s.state.stock.push({ item, count: null, price });
+      added++;
+    }
+    return added;
+  };
   /** Ministry shops fill their shelves from their catalogue the first time they open. */
   const seed = (s: Shop) => {
     if (s.kind !== 'ministry' || s.state.seeded) return;
-    const cat = s.catalogue ? config.catalogues[s.catalogue] : undefined;
-    for (const [item, price] of Object.entries(cat?.items ?? {})) {
-      if (!sb.items.get(item)) { log.warn(`catalogue ${s.catalogue}: there's no item called ${item}, left it out`); continue; }
-      if (!s.state.stock.some((l) => l.item === item)) s.state.stock.push({ item, count: null, price });
-    }
+    restock(s);
     s.state.seeded = true;
     save(s);
   };
@@ -232,6 +300,8 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
     return {
       rank, admin,
       stock: !ministry && (rank >= 0 || admin),
+      /** Ordering from the supplier spends the till, so it's for the people who answer for it. */
+      order: !ministry && rank >= 2 && config.wholesale > 0 && listOf(s.catalogue).length > 0,
       price: ministry ? admin : rank >= 1 || admin,
       sign: rank >= 1 || admin,
       till: !ministry && (rank >= 2 || admin),
@@ -267,7 +337,26 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
   const atCounter = (p: SpellBoxPlayer, s: Shop) => (near.get(p.source)?.has(s.id) ?? false) && inReach(p, s);
   /** Opened from anywhere (/myshops, a resource): the till, prices, staff and deed can be seen to. */
   const canReach = (p: SpellBoxPlayer, s: Shop) => atCounter(p, s) || (remote.get(p.source)?.has(s.id) ?? false);
-  sb.on('player:unloaded', (_c, source) => { near.delete(source); remote.delete(source); });
+  sb.on('player:unloaded', (_c, source) => {
+    near.delete(source); remote.delete(source);
+    // Back to character select with a hat still on from the shelves: it comes off, it isn't theirs.
+    takeOff(source);
+  });
+
+  /* ---------------- trying clothes on ---------------- */
+
+  /** What each customer has on from the shelves right now, by slot. Drawn on them only: nothing is theirs yet. */
+  const trying = new Map<number, Map<GearSlot, { item: string; shop: string }>>();
+  const canTryOn = () => config.clothing.tryOn && !!world?.tryOn;
+  const takeOff = (source: number, slot?: GearSlot) => {
+    const on = trying.get(source);
+    if (!on) return;
+    for (const g of slot ? [slot] : [...on.keys()]) {
+      if (!on.delete(g)) continue;
+      try { world?.tryOn?.(source, g, null); } catch (e) { log.error('taking a tried-on piece off failed', e); }
+    }
+    if (!on.size) trying.delete(source);
+  };
 
   /* ---------------- hooks from other resources ---------------- */
 
@@ -288,7 +377,7 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
   /* ---------------- what the page shows ---------------- */
 
   const info = (s: Shop): ShopInfo => ({
-    id: s.id, label: s.label, kind: s.kind, job: s.job, deedPrice: s.deedPrice, spot: { ...s.spot }, reach: s.reach, fromConfig: s.fromConfig,
+    id: s.id, label: s.label, kind: s.kind, type: s.type, catalogue: s.catalogue, job: s.job, deedPrice: s.deedPrice, spot: { ...s.spot }, reach: s.reach, fromConfig: s.fromConfig,
     owner: s.state.owner ? { citizenId: s.state.owner, name: s.state.ownerName ?? s.state.owner } : null,
     staff: s.state.staff.map((m) => ({ ...m })), closed: s.state.closed, till: s.state.till,
     stock: s.state.stock.map((l) => ({ ...l })), buys: s.state.buys.map((w) => ({ ...w })),
@@ -297,7 +386,27 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
   const icons = (p: SpellBoxPlayer, item: string): string[] => {
     try { return options.icons?.(item, p) ?? []; } catch { return []; }
   };
-  const itemView = (p: SpellBoxPlayer, item: string) => ({ item, label: itemLabel(p.source, item), icons: icons(p, item), category: def(item)?.category ?? 'misc' });
+  /**
+   * How the shelves sort an item: clothing by where it's worn, food and drink by which it is,
+   * everything else by its kind in items.json.
+   */
+  const groupOf = (item: string): string => {
+    const d = def(item);
+    if (d?.gear) return d.gear.slot;
+    const c = config.consumables.items[item];
+    if (c && c.kind !== 'potion') return c.kind;
+    return d?.category ?? 'misc';
+  };
+  const itemView = (p: SpellBoxPlayer, item: string) => {
+    const d = def(item);
+    const c = config.consumables.enabled ? config.consumables.items[item] : undefined;
+    return {
+      item, label: itemLabel(p.source, item), icons: icons(p, item), category: d?.category ?? 'misc', group: groupOf(item),
+      ...(d?.gear && d.gear.slot !== 'wand' ? { wear: d.gear.slot } : {}),
+      ...(c && c.heal > 0 ? { heal: c.heal } : {}),
+      ...(config.consumables.items[item]?.ofAge ? { ofAge: true } : {}),
+    };
+  };
   const jobLabel = (p: SpellBoxPlayer, job: string | null) => (job ? sb.i18n.label(p.source, `jobs.${job}`, sb.jobs.get(job)?.label ?? job) : '');
   const others = (p: SpellBoxPlayer, s: Shop) => sb.getPlayers().filter((o) => {
     if (o.source === p.source || !graduate(o)) return false;
@@ -321,17 +430,27 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
     const deedFor = s.kind === 'deed'
       ? { price: s.deedPrice, forSale: !s.state.owner, refund: Math.round(s.deedPrice * config.deedRefund), held: heldBy(p.citizenId), max: config.maxDeeds }
       : null;
+    const here = atCounter(p, s);
+    const worn = trying.get(p.source);
+    const supply = can.order
+      ? listOf(s.catalogue).map((l) => ({ ...itemView(p, l.item), list: l.price, cost: wholesaleOf(l.price), onShelf: s.state.stock.find((x) => x.item === l.item)?.count ?? 0 }))
+      : null;
     return {
       tab: tab ?? (s.kind === 'deed' && !s.state.owner ? 'deed' : 'shelves'),
       shop: {
-        id: s.id, label: s.label, kind: s.kind, job: jobLabel(p, s.job), owner: s.state.ownerName, closed: s.state.closed,
-        levy: s.kind === 'ministry' ? 0 : config.levy, here: atCounter(p, s),
+        id: s.id, label: s.label, kind: s.kind, type: s.type, job: jobLabel(p, s.job), owner: s.state.ownerName, closed: s.state.closed,
+        levy: s.kind === 'ministry' ? 0 : config.levy, here,
       },
+      // The looking glass: there when this counter has something to wear and the game can show it.
+      fitting: here && canTryOn() && shelves.some((l) => 'wear' in l),
+      trying: Object.fromEntries([...(worn ?? [])].filter(([, t]) => t.shop === s.id).map(([slot, t]) => [slot, t.item])),
+      supply,
+      supplier: supply ? config.catalogues[s.catalogue!]?.label ?? '' : '',
       me: {
         citizenId: p.citizenId, rank: can.rank, rankLabel: rankLabel(p, s, can.rank), admin: can.admin,
-        purse: p.money.get('purse'), vault: graduate(p) ? p.money.get('gringotts') : null,
+        purse: p.money.get('purse'), vault: graduate(p) ? p.money.get('gringotts') : null, ofAge: graduate(p),
       },
-      can: { stock: can.stock, price: can.price, sign: can.sign, till: can.till, withdraw: can.withdraw, deposit: can.deposit, staff: can.staff, deed: can.deed, staffPower: can.staffPower },
+      can: { order: can.order, stock: can.stock, price: can.price, sign: can.sign, till: can.till, withdraw: can.withdraw, deposit: can.deposit, staff: can.staff, deed: can.deed, staffPower: can.staffPower },
       shelves,
       buys,
       satchel: can.stock ? p.items.list().map((i) => ({ slot: i.slot, ...itemView(p, i.name), count: i.count, shelvable: Object.keys(i.metadata ?? {}).length === 0 })) : null,
@@ -403,6 +522,7 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
       const l = s.state.stock.find((x) => x.item === item);
       if (!l || l.price <= 0) return no(p, 'notOnSale', { item: itemLabel(p.source, item) });
       if (l.count !== null && l.count < count) return no(p, 'onlyHave', { count: l.count, item: itemLabel(p.source, item) });
+      if (config.consumables.items[item]?.ofAge && !graduate(p)) return no(p, 'notOfAge', { item: itemLabel(p.source, item) });
       for (const check of checks) {
         try {
           const why = await check(p, info(s), item, count);
@@ -446,7 +566,15 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
     save(s);
     sb.emit('shop:purchased', p, s.id, lines.map(({ item, count, price }) => ({ item, count, price })), total);
     const said = lines.map((l) => `${l.count} × ${itemLabel(p.source, l.item)}`).join(', ');
-    return { ok: true, message: tr(p, 'bought', { items: said, amount: coins(p, total) }) };
+    // What they had on from the shelves and have now paid for goes on for real; the rest comes off.
+    const worn = [...(trying.get(p.source) ?? [])].filter(([, t]) => t.shop === s.id && lines.some((l) => l.item === t.item));
+    let wearing = 0;
+    for (const [slot, t] of worn) {
+      takeOff(p.source, slot);
+      if (!config.clothing.wearBought || !world?.wear) continue;
+      try { if (await world.wear(p, t.item)) wearing++; } catch (e) { log.error('putting bought clothes on failed', e); }
+    }
+    return { ok: true, message: tr(p, wearing ? 'boughtWearing' : 'bought', { items: said, amount: coins(p, total) }) };
   }
 
   /* ---------------- selling to the shop ---------------- */
@@ -481,6 +609,53 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
     save(s);
     sb.emit('shop:sold', p, s.id, item, count, total);
     return { ok: true, message: tr(p, 'sold', { count, item: itemLabel(p.source, item), amount: coins(p, total) }) };
+  }
+
+  /* ---------------- the looking glass ---------------- */
+
+  /** Tries a piece from the shelves on (or takes it off again when it's already on). No item: everything off. */
+  function tryOn(p: SpellBoxPlayer, s: Shop, item: string | null): Reply {
+    if (item === null) { takeOff(p.source); return { ok: true }; }
+    if (!canTryOn()) return no(p, 'noFitting');
+    if (!atCounter(p, s)) return no(p, 'notHere');
+    const line = s.state.stock.find((l) => l.item === item);
+    const gear = def(item)?.gear;
+    const inside = rankOf(p, s) >= 0 || isAdmin(p);
+    if (!line || !gear || gear.slot === 'wand' || (!inside && (line.price <= 0 || line.count === 0))) return no(p, 'cantTryOn');
+    const on = trying.get(p.source) ?? new Map<GearSlot, { item: string; shop: string }>();
+    if (on.get(gear.slot)?.item === item) { takeOff(p.source, gear.slot); return { ok: true }; }
+    let shown = false;
+    try { shown = world!.tryOn!(p.source, gear.slot, gear.id); } catch (e) { log.error('trying a piece on failed', e); }
+    if (!shown) return no(p, 'noFitting');
+    on.set(gear.slot, { item, shop: s.id });
+    trying.set(p.source, on);
+    return { ok: true };
+  }
+
+  /* ---------------- ordering from the supplier ---------------- */
+
+  const wholesaleOf = (price: number) => Math.max(1, Math.round(price * config.wholesale));
+
+  /** Buys stock in from the shop's supplier, out of the till, straight onto the shelves. */
+  function order(p: SpellBoxPlayer, s: Shop, item: string, count: number, expected: number): Reply {
+    const can = powers(p, s);
+    if (!can.order) return no(p, 'notStaff');
+    if (!canReach(p, s)) return no(p, 'notHere');
+    const offer = listOf(s.catalogue).find((l) => l.item === item);
+    if (!offer) return no(p, 'notSupplied', { item: itemLabel(p.source, item) });
+    const each = wholesaleOf(offer.price);
+    if (each !== expected) return no(p, 'pricesChanged');
+    const total = each * count;
+    if (s.state.till < total) return no(p, 'tillCantCover', { amount: coins(p, total) });
+    let line = s.state.stock.find((l) => l.item === item);
+    if (!line && s.state.stock.length >= config.maxListings) return no(p, 'shelvesFull');
+    // A new line goes on sale at the list price; one already there keeps the price its shopkeeper set.
+    if (!line) { line = { item, count: 0, price: Math.min(offer.price, config.maxPrice) }; s.state.stock.push(line); }
+    line.count = (line.count ?? 0) + count;
+    s.state.till -= total;
+    ledger(s, 'supply', -total, `${count} × ${itemLabel(sb.i18n.default, item)}`, nameOf(p));
+    save(s);
+    return { ok: true, message: tr(p, 'ordered', { count, item: itemLabel(p.source, item), amount: coins(p, total) }) };
   }
 
   /* ---------------- the back room ---------------- */
@@ -798,6 +973,8 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
   sb.callbacks.register('sb-shops:close', (p, i: { shop: string }) => {
     near.get(p.source)?.delete(i.shop);
     remote.get(p.source)?.delete(i.shop);
+    // Whatever they were trying on goes back on the rail.
+    takeOff(p.source);
     return { ok: true };
   }, opts((i) => ({ shop: shopRef(i) })));
 
@@ -811,6 +988,16 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
       basket: i.basket.map((b: any) => ({ item: item(b?.item), count: count(b?.count) })),
     };
   }));
+
+  sb.callbacks.register('sb-shops:tryon', async (p, i: { shop: string; item: string | null }) => {
+    const s = shopOf(i.shop);
+    return answer(p, s, tryOn(p, s, i.item));
+  }, opts((i) => ({ shop: shopRef(i), item: i.item === null || i.item === undefined ? null : item(i.item) })));
+
+  sb.callbacks.register('sb-shops:order', async (p, i: { shop: string; item: string; count: number; price: number }) => {
+    const s = shopOf(i.shop);
+    return answer(p, s, order(p, s, i.item, i.count, i.price));
+  }, opts((i) => ({ shop: shopRef(i), item: item(i.item), count: count(i.count), price: price(i.price) })));
 
   sb.callbacks.register('sb-shops:sell', async (p, i: { shop: string; item: string; count: number; price: number }) => {
     const s = shopOf(i.shop);
@@ -867,6 +1054,31 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
     const s = shopOf(i.shop);
     return answer(p, s, sign(p, s, i.closed));
   }, opts((i) => ({ shop: shopRef(i), closed: !!i.closed })));
+
+  /* ---------------- eating and drinking ---------------- */
+
+  // Nothing in Spell-Box tracks hunger or thirst, so food is a small comfort: a moment to eat it,
+  // a little health back, a line on the screen. All of it is config (consumables).
+  if (config.consumables.enabled) {
+    for (const [name, c] of Object.entries(config.consumables.items)) {
+      const d = sb.items.get(name);
+      if (!d) continue;
+      if (!d.usable) { log.warn(`consumables: ${name} isn't marked usable in items.json, so it can't be eaten or drunk`); continue; }
+      sb.items.useable(name, async (player) => {
+        const p = sb.getPlayer(player.source) ?? player;
+        const label = itemLabel(p.source, name);
+        if (c.ofAge && !graduate(p)) { p.notify(tr(p, 'notOfAge', { item: label }), 'error'); return false; }
+        if (c.seconds > 0 && !(await p.ui.progress(tr(p, c.kind === 'food' ? 'eat.eating' : 'eat.drinking', { item: label }), Math.round(c.seconds * 1000)))) return false;
+        let better = false;
+        if (c.heal > 0) { try { better = world?.heal?.(p.source, c.heal) ?? false; } catch (e) { log.error('restoring health failed', e); } }
+        const line = name === 'every_flavour_beans' ? tr(p, `eat.bean.${1 + Math.floor(Math.random() * BEAN_FLAVOURS)}`)
+          : LINES.includes(name) ? tr(p, `eat.line.${name}`)
+          : tr(p, c.kind === 'food' ? 'eat.ate' : 'eat.drank', { item: label });
+        p.notify(better ? `${line} ${tr(p, 'eat.better')}` : line, 'success');
+        return true;
+      });
+    }
+  }
 
   /* ---------------- the 3rd eye ---------------- */
 
@@ -962,45 +1174,81 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
   };
   const hereOf = (p: SpellBoxPlayer): Spot | null => world?.where(p.source) ?? null;
   const describe = (s: Shop) => {
-    const who = s.kind === 'deed' ? (s.state.owner ? `Proprietor ${s.state.ownerName}` : `for sale at ${formatCoins(s.deedPrice, 'short')}`) : s.kind === 'trade' ? `run by ${s.job}` : `Ministry (${s.catalogue ?? 'own list'})`;
-    return `${s.id}: ${s.label} [${s.kind}] ${who}, ${s.state.stock.length} lines, till ${formatCoins(s.state.till, 'short')}${s.fromConfig ? ', config' : ''}${s.state.closed ? ', closed' : ''}`;
+    const supplied = s.catalogue ? `, supplied by ${s.catalogue}` : '';
+    const who = s.kind === 'deed' ? (s.state.owner ? `Proprietor ${s.state.ownerName}${supplied}` : `for sale at ${formatCoins(s.deedPrice, 'short')}${supplied}`) : s.kind === 'trade' ? `run by ${s.job}${supplied}` : `Ministry (${s.catalogue ?? 'own list'})`;
+    return `${s.id}: ${s.label} [${s.kind}${s.type === 'general' ? '' : `, ${s.type}`}] ${who}, ${s.state.stock.length} lines, till ${formatCoins(s.state.till, 'short')}${s.fromConfig ? ', config' : ''}${s.state.closed ? ', closed' : ''}`;
   };
 
-  async function create(p: SpellBoxPlayer, source: number) {
+  const TYPE_MENU = [
+    { label: 'General', description: 'Quills, potions, anything', value: 'general' },
+    { label: 'Clothing', description: 'Shelves sorted by where things are worn, with a looking glass to try them on', value: 'clothing' },
+    { label: 'Food and drink', description: 'A pub, a sweet shop, a kitchen', value: 'food' },
+  ];
+
+  async function create(p: SpellBoxPlayer, source: number, wanted?: string) {
     const spot = hereOf(p);
     if (!spot) return say(source, "Can't tell where you're standing.");
-    const kind = await p.ui.menu('New shop', [
-      { label: 'Ministry-stocked', description: 'Staff set the shelves, stock never runs out', value: 'ministry' },
-      { label: 'Trade', description: 'Run by a job from jobs.json', value: 'trade' },
-      { label: 'Deed', description: 'Empty premises a player can buy', value: 'deed' },
-    ], 'Stand at the counter first') as ShopKind | null;
-    if (!kind) return;
+    let kind: ShopKind | null = null;
+    let type: ShopType = 'general';
     let job: string | null = null;
     let catalogue: string | null = null;
     let deedPrice = 0;
     let suggested = '';
-    if (kind === 'ministry') {
-      const pick = await p.ui.menu('Stock it from', [
-        ...Object.entries(config.catalogues).map(([id, c]) => ({ label: c.label, description: `${Object.keys(c.items).length} items`, value: id })),
-        { label: 'Empty shelves', description: 'Add lines yourself in the back room', value: '-' },
-      ]);
+
+    // A ready-made shop first: the name, the kind and the price list are already decided.
+    const ready = Object.entries(config.templates);
+    let pick: string | null = wanted ?? null;
+    if (pick && pick !== 'custom' && !config.templates[pick]) return say(source, `No ready-made shop called ${pick}. There's ${ready.map(([id]) => id).join(', ') || 'none'}.`);
+    if (!pick && ready.length) {
+      pick = await p.ui.menu('New shop', [
+        ...ready.map(([id, t]) => ({ label: t.label, description: `${t.kind === 'ministry' ? 'Ministry-stocked' : t.kind === 'trade' ? `Trade, run by ${t.job}` : 'Deed'}${t.type === 'general' ? '' : `, ${t.type}`}`, value: id })),
+        { label: 'Something else', description: 'Pick the kind, the type and the price list yourself', value: 'custom' },
+      ], 'Stand at the counter first');
       if (!pick) return;
-      if (pick !== '-') { catalogue = pick; suggested = config.catalogues[pick]!.label; }
-    } else if (kind === 'trade') {
-      const pick = await p.ui.menu('Which job runs it?', Object.entries(sb.jobs.all()).filter(([id]) => id !== sb.jobs.default).map(([id, j]) => ({ label: j.label, description: id, value: id })));
-      if (!pick) return;
-      job = pick;
-      suggested = sb.jobs.get(pick)?.label ?? pick;
+    }
+    const tpl = pick && pick !== 'custom' ? config.templates[pick] : undefined;
+    if (tpl) {
+      if (tpl.kind === 'trade' && !sb.jobs.get(tpl.job!)) return say(source, `${tpl.label} is run by the job ${tpl.job}, which isn't in jobs.json.`);
+      kind = tpl.kind; type = tpl.type; job = tpl.job ?? null; catalogue = tpl.catalogue ?? null; deedPrice = tpl.deedPrice ?? 0; suggested = tpl.label;
     } else {
-      const typed = await p.ui.input('Deed price', 'What the deed costs', formatCoins(config.defaultDeedPrice, 'short'));
-      if (typed === null) return;
-      const k = typed.trim() ? parseCoins(typed) : config.defaultDeedPrice;
-      if (k === null || k < 0) return say(source, 'That is not an amount.');
-      deedPrice = k;
+      kind = await p.ui.menu('New shop', [
+        { label: 'Ministry-stocked', description: 'Staff set the shelves, stock never runs out', value: 'ministry' },
+        { label: 'Trade', description: 'Run by a job from jobs.json', value: 'trade' },
+        { label: 'Deed', description: 'Empty premises a player can buy', value: 'deed' },
+      ], 'Stand at the counter first') as ShopKind | null;
+      if (!kind) return;
+      const lists = Object.entries(config.catalogues).map(([id, c]) => ({ label: c.label, description: `${Object.keys(c.items).length} items`, value: id }));
+      if (kind === 'ministry') {
+        const list = await p.ui.menu('Stock it from', [...lists, { label: 'Empty shelves', description: 'Add lines yourself in the back room', value: '-' }]);
+        if (!list) return;
+        if (list !== '-') { catalogue = list; suggested = config.catalogues[list]!.label; }
+      } else if (kind === 'trade') {
+        const j = await p.ui.menu('Which job runs it?', Object.entries(sb.jobs.all()).filter(([id]) => id !== sb.jobs.default).map(([id, d]) => ({ label: d.label, description: id, value: id })));
+        if (!j) return;
+        job = j;
+        suggested = sb.jobs.get(j)?.label ?? j;
+      } else {
+        const typed = await p.ui.input('Deed price', 'What the deed costs', formatCoins(config.defaultDeedPrice, 'short'));
+        if (typed === null) return;
+        const k = typed.trim() ? parseCoins(typed) : config.defaultDeedPrice;
+        if (k === null || k < 0) return say(source, 'That is not an amount.');
+        deedPrice = k;
+      }
+      const t = await p.ui.menu('What is it for?', TYPE_MENU) as ShopType | null;
+      if (!t) return;
+      type = t;
+      if (kind !== 'ministry' && config.wholesale > 0) {
+        const list = await p.ui.menu('Who supplies it?', [
+          { label: 'Nobody', description: 'Its staff bring everything in themselves', value: '-' },
+          ...lists.map((l) => ({ ...l, description: `${l.description}, ordered in at ${Math.round(config.wholesale * 100)}% of the list price` })),
+        ]);
+        if (!list) return;
+        if (list !== '-') catalogue = list;
+      }
     }
     const label = ((await p.ui.input('Name over the door', 'Shop name', suggested || 'Dervish and Banges')) ?? '').trim().slice(0, 64) || suggested;
     if (!label) return;
-    const s: Shop = { id: slug(label), label, kind, job, catalogue, deedPrice, spot, reach: config.reach, fromConfig: false, state: emptyState() };
+    const s: Shop = { id: slug(label), label, kind, type, job, catalogue, deedPrice, spot, reach: config.reach, fromConfig: false, state: emptyState() };
     await store.place(s, nameOf(p));
     shops.set(s.id, s);
     seed(s);
@@ -1008,13 +1256,46 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
     say(source, `Opened ${describe(s)}`);
   }
 
-  sb.commands.register('shopadmin', { help: 'Shops: create, move, remove, list, open, rename, price, reach, setowner, evict', permission: 'admin.shops' }, async (p, args, source) => {
+  sb.commands.register('shopadmin', { help: 'Shops: create, move, remove, list, open, rename, type, supplier, restock, price, reach, setowner, evict', permission: 'admin.shops' }, async (p, args, source) => {
     const [sub, id, ...rest] = args;
     const s = id ? shops.get(id) : undefined;
     const need = () => { say(source, id ? `No shop called ${id}. Try /shopadmin list.` : `Which shop? /shopadmin ${sub} <id>`); };
     const placedOnly = () => { say(source, `${s!.id} lives in config/shops.json; change it there.`); };
     switch (sub) {
-      case 'create': if (!p) return say(source, 'Play a character first.'); return create(p, source);
+      case 'create': if (!p) return say(source, 'Play a character first.'); return create(p, source, id);
+      case 'type': {
+        if (!s) return need();
+        if (s.fromConfig) return placedOnly();
+        const t = rest[0] as ShopType;
+        if (!SHOP_TYPES.includes(t)) return say(source, `/shopadmin type ${s.id} <${SHOP_TYPES.join(' | ')}>`);
+        s.type = t;
+        await store.place(s, p ? nameOf(p) : 'console');
+        refresh(s);
+        return say(source, `${s.label} is now a ${t} shop.`);
+      }
+      case 'supplier': {
+        if (!s) return need();
+        if (s.fromConfig) return placedOnly();
+        if (s.kind === 'ministry') return say(source, `${s.label} is Ministry-stocked: its shelves never run out. Use /shopadmin restock ${s.id} to add lines from a price list.`);
+        const list = rest[0];
+        if (!list || (list !== 'none' && !config.catalogues[list])) return say(source, `/shopadmin supplier ${s.id} <${Object.keys(config.catalogues).join(' | ')} | none>`);
+        s.catalogue = list === 'none' ? null : list;
+        await store.place(s, p ? nameOf(p) : 'console');
+        refresh(s);
+        return say(source, s.catalogue ? `${s.label} now orders from ${config.catalogues[s.catalogue]!.label}.` : `${s.label} has no supplier now.`);
+      }
+      case 'restock': {
+        if (!s) return need();
+        if (s.kind !== 'ministry') return say(source, `${s.label} isn't Ministry-stocked: its staff order from the back room.`);
+        const list = rest[0] ?? s.catalogue;
+        if (!list || !config.catalogues[list]) return say(source, `/shopadmin restock ${s.id} <${Object.keys(config.catalogues).join(' | ')}>`);
+        const before = s.catalogue;
+        s.catalogue = list;
+        const added = restock(s);
+        if (s.fromConfig) s.catalogue = before; else await store.place(s, p ? nameOf(p) : 'console');
+        save(s);
+        return say(source, added ? `Added ${added} line${added === 1 ? '' : 's'} from ${config.catalogues[list]!.label} to ${s.label}. Prices already on the shelves were left alone.` : `${s.label} already has everything on that list.`);
+      }
       case 'list': {
         if (!shops.size) return say(source, 'No shops yet. Stand at a counter and use /shopadmin create.');
         for (const x of shops.values()) say(source, describe(x));
@@ -1094,7 +1375,7 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
         return say(source, `${s.label} is gone.`);
       }
       default:
-        return say(source, '/shopadmin create | list | open <id> | move <id> | rename <id> <name> | price <id> <amount> | reach <id> <cm> | setowner <id> <player> | evict <id> | remove <id>');
+        return say(source, '/shopadmin create [ready-made] | list | open <id> | move <id> | rename <id> <name> | type <id> <type> | supplier <id> <list> | restock <id> [list] | price <id> <amount> | reach <id> <cm> | setowner <id> <player> | evict <id> | remove <id>');
     }
   });
 

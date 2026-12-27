@@ -69,6 +69,7 @@ p { margin: 0 0 .6em; }
 .wanted { gap: 1.6vmin; padding-top: 5vmin; }
 .wanted .ministry { font-family: 'Cinzel', Georgia, serif; font-size: 2.6vmin; letter-spacing: .22em; text-transform: uppercase; color: #5b3d17; }
 .wanted .big {
+  align-self: stretch; white-space: nowrap; overflow: hidden; text-align: center;
   font-family: 'Cinzel', Georgia, serif; font-weight: 700; font-size: 15vmin; line-height: .95; letter-spacing: .08em; text-transform: uppercase;
   color: #6e140f; text-shadow: 0 .3vmin 0 rgba(255, 230, 190, .55), 0 0 1.2vmin rgba(120, 20, 10, .25);
 }
@@ -124,6 +125,8 @@ p { margin: 0 0 .6em; }
 .prophet .photo { height: 34vh; width: 100%; border-width: .8vmin; border-color: #1c1710; box-shadow: none; }
 .prophet .columns { columns: 2; column-gap: 4vmin; column-rule: 1px solid rgba(28, 23, 16, .5); font-size: 3.2vmin; line-height: 1.22; text-align: justify; flex: 1; overflow: hidden; white-space: pre-line; }
 .prophet .columns p:first-child::first-letter { font-family: 'Cinzel', Georgia, serif; float: left; font-size: 3.1em; line-height: .8; padding: .08em .08em 0 0; }
+/* Thai has no capitals and its marks stack on the letter: a drop cap would tear a syllable apart. */
+:lang(th) .prophet .columns p:first-child::first-letter { font-family: inherit; float: none; font-size: inherit; line-height: inherit; padding: 0; }
 
 /* ============================================================
  * Shop sign: midnight lacquer and gold leaf

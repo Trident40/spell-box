@@ -95,6 +95,11 @@ export const coreConfigSchema = z.object({
   }).prefault({}),
   economy: z.object({
     accounts: z.array(z.string()).default(['purse', 'gringotts']),
+    /**
+     * Days of money history to keep in the money log (sb_money_log). 0 keeps everything. A busy
+     * server writes thousands of rows a day; 90 keeps three months for staff to look back over.
+     */
+    moneyLogDays: z.number().int().min(0).max(3650).default(0),
   }).prefault({}),
   jobs: z.object({ default: z.string().default('unemployed'), defaultGang: z.string().default('none') }).prefault({}),
   /** The red error box (top-left) and the error log. */

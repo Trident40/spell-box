@@ -157,7 +157,9 @@ on('menu', ({ id, title, subtitle, items }: { id: number; title: string; subtitl
   };
   items.forEach((item, i) => {
     const b = el('button', { class: 'item' }, el('b', {}, item.label), item.description && el('small', {}, item.description));
-    b.onmouseenter = () => choose(i);
+    // The mouse moving, not a row sliding under a still mouse: scrolling with the arrow keys used to
+    // hand the highlight to whichever row ended up under the pointer.
+    b.onmousemove = () => { if (active !== i) choose(i); };
     b.onclick = () => done(item.value);
     rows.push(b);
   });
