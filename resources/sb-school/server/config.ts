@@ -159,6 +159,13 @@ export const schoolConfigSchema = z.object({
     /** Tell the character when someone pulls their record. */
     notify: z.boolean().default(true),
   }).prefault({}),
+  /** The school planner: the screen with the timetable, the House Cup, your record and the staff page. */
+  planner: z.object({
+    /** Off: no screen and no key. The chat commands answer in chat like they used to. */
+    enabled: z.boolean().default(true),
+    /** The key that opens it. Players can move it under Controls. The game keeps escape, f9 and f12 for itself. */
+    key: z.string().regex(/^[a-z0-9_]{1,24}$/i).refine((k) => !['escape', 'f9', 'f12'].includes(k.toLowerCase()), 'the game keeps escape, f9 and f12 for itself: pick another key').default('f3'),
+  }).prefault({}),
   prefects: z.object({
     /** School roles (set with /schoolrole) that count as prefects. */
     roles: z.array(z.string()).default(['prefect', 'head_student']),

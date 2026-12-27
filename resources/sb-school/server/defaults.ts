@@ -36,6 +36,7 @@ export const defaultSchool = {
   hourglasses: { enabled: true, gameAwards: 'refuse' },
   transcripts: { readers: ['auror', 'mlep', 'ministry'], notify: true },
   prefects: { roles: ['prefect', 'head_student'], maxPoints: 5 },
+  planner: { enabled: true, key: 'f3' },
 };
 
 type Lesson = { id: string; label: string; year: number; grantsSpell?: string; theory?: string[] };

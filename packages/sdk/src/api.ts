@@ -570,6 +570,21 @@ export interface SpellBoxSchoolApi {
     end(endedBy: string): Promise<{ winners: string[]; standings: Record<string, number>; endedAt: string }>;
     history(limit?: number): Promise<{ winners: string[]; standings: Record<string, number>; endedAt: string }[]>;
   };
+
+  /* ---------------------------------------------------------------------------------
+   * The school planner (0.2.37)
+   * --------------------------------------------------------------------------------- */
+
+  planner: {
+    /**
+     * Opens the school planner on this player's screen: "timetable", "cup", "record" or "staff"
+     * (staff falls back to the timetable for anyone who isn't). Resolves false when they have no
+     * planner (it's switched off, or their page hasn't loaded), so you can say it in chat instead.
+     */
+    open(player: SpellBoxPlayer, tab?: 'timetable' | 'cup' | 'record' | 'staff'): Promise<boolean>;
+  };
+  /** This term's latest awards and deductions, newest first (what the House Cup page lists). `points` is negative for points taken. */
+  pointsLog(limit?: number): { house: string; citizenId: string; name: string; points: number; reason: string; at: string }[];
 }
 
 /* =====================================================================================

@@ -1,25 +1,25 @@
 import {
-  GRADE_ORDER, PASSING_GRADES, type ExamGrade, type House, type Result, type SpellBoxPlayer,
-  type SpellBoxSchoolApi, type SpellBoxServerApi, type SubjectDefinition, type TranslationVars,
+  getThirdEye, GRADE_ORDER, PASSING_GRADES, type ExamGrade, type EyeOption, type House, type Result, type SpellBoxPlayer,
+  type SpellBoxSchoolApi, type SpellBoxServerApi, type SpellBoxThirdEyeApi, type SubjectDefinition, type TranslationVars,
 } from '@spellbox/sdk';
 import { loadConfig } from '@spellbox/sdk/config';
 import { placesSchema, schoolConfigSchema, subjectsSchema, type Places, type SchoolConfig } from './config.js';
-import { commonRoomOf, defaultPlaces, defaultSchool, defaultSubjects, SPECIAL_PLACES } from './defaults.js';
+import { defaultPlaces, defaultSchool, defaultSubjects, SPECIAL_PLACES } from './defaults.js';
 import { createClasses, fromNow, GUIDANCE_KEY, type Classes, type SchoolWorld } from './classes.js';
 import { locales } from '../locales/index.js';
 import { clockText, createDay } from './day.js';
-import { createHouseCup, houseCupMigration, type HouseCup } from './housecup.js';
+import { createHouseCup, createPointsLog, houseCupMigration, pointsLogMigration, type HouseCup } from './housecup.js';
+import { createActions, DETENTION_KEY, type Actions, type Actor, type Detention, type Done } from './actions.js';
+import { createPlanner, TERM_POINTS_KEY, YEAR_CLASSES_KEY, type Planner } from './planner.js';
 import { createPlaces, fillFromDefaults, type PlacesApi } from './places.js';
 import { findGameLocation, HOGWARTS_LOCATIONS } from './hogwarts.js';
 import { createTranscripts, transcriptMigration, type Transcripts } from './transcript.js';
 
 export type { SchoolWorld } from './classes.js';
 
-/** Where an active detention lives on the character. */
-export const DETENTION_KEY = 'school:detention';
-/** Classes attended so far this school year (for moving up automatically). */
-export const YEAR_CLASSES_KEY = 'school:yearClasses';
-interface Detention { reason: string; by: string; at: string }
+export { DETENTION_KEY } from './actions.js';
+export { YEAR_CLASSES_KEY } from './planner.js';
+export type { PlannerView } from './planner-view.js';
 
 export const HOUSES: Exclude<House, 'Unaffiliated'>[] = ['Gryffindor', 'Hufflepuff', 'Ravenclaw', 'Slytherin'];
 const fail = (reason: string): { ok: false; reason: string } => ({ ok: false, reason });
@@ -37,6 +37,8 @@ export interface SchoolOptions {
   now?: () => Date;
   /** The game: where players stand, the hourglasses, the clock. Left out in tests that don't need it. */
   world?: SchoolWorld;
+  /** sb-3rdeye, when the server runs it (tests hand in their own). */
+  eye?: () => SpellBoxThirdEyeApi | undefined;
 }
 
 export interface School {
@@ -48,6 +50,10 @@ export interface School {
   remind(): void;
   /** One step of the school day: bells, who's in which room, curfew. Normally every few seconds. */
   tick(): void;
+  /** The school planner screen. */
+  planner: Planner;
+  /** Puts the school's options on the 3rd eye. False when sb-3rdeye isn't running. Safe to call again. */
+  attachEye(): boolean;
 }
 
 /**
@@ -111,6 +117,7 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
       },
     },
     '0004_transcripts': transcriptMigration,
+    '0005_points_log': pointsLogMigration,
   });
 
   /* ---- the hourglasses in the Reception Hall follow our points ---- */
@@ -227,6 +234,11 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
       standings[house] = (standings[house] ?? 0) + points;
       unsaved.set(house, (unsaved.get(house) ?? 0) + points);
       savePoints();
+      // What they've earned this term, for their own line on the House Cup page.
+      const mine = player.metadata.get<{ term: string; points: number }>(TERM_POINTS_KEY);
+      player.metadata.set(TERM_POINTS_KEY, { term, points: (mine && mine.term === term ? mine.points : 0) + points });
+      pointsLog.add(house, player.citizenId, `${player.data.charinfo.firstName} ${player.data.charinfo.lastName}`, points, reason);
+      planner.refreshAll();
       player.notify(player.t(points > 0 ? 'school.points.awarded' : 'school.points.taken', { count: Math.abs(points), house: houseName(player, house), reason }), points > 0 ? 'success' : 'error');
       return { ok: true };
     },
@@ -311,6 +323,12 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
       end: (by) => cup.end(by),
       history: (limit) => cup.history(limit),
     },
+
+    /* ---- the school planner (0.2.37) ---- */
+    planner: {
+      open: (player, tab) => planner.open(player, tab ?? 'timetable'),
+    },
+    pointsLog: (limit) => pointsLog.recent(limit),
   };
 
   const now = options.now ?? (() => new Date());
@@ -326,11 +344,21 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
     },
   });
   const transcripts = createTranscripts(sb, subjects, now);
+  const pointsLog = createPointsLog(sb, now);
+  await pointsLog.load();
   const cup = createHouseCup(sb, () => api.housePoints(), (winners) => {
     for (const h of HOUSES) standings[h] = 0;
+    // A new term: the list of awards starts again, and so does everyone's own tally.
+    term = now().toISOString();
+    pointsLog.clear().catch((e: unknown) => log.error('clearing the house points log failed', e));
     syncHourglasses();
     if (world && winners.length === 1) { try { world.setBanners(winners[0]!); } catch { /* not in this build */ } }
   });
+
+  /** Which term of the House Cup this is: when the last one ended. */
+  let term = (await cup.history(1))[0]?.endedAt ?? '';
+  const actions = createActions({ sb, school: api, config, subjects, classes, places, world });
+  const planner = createPlanner({ sb, school: api, config, subjects, classes, day: schoolDay, cup, places, actions, pointsLog, term: () => term, now });
 
   // The game's own awards (quests, the single-player classes) don't count unless the server says so.
   if (config.hourglasses.enabled) world?.onGameAward((source, house, delta) => {
@@ -399,7 +427,10 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
   };
   sb.every(config.allowanceMinutes * 60_000, allowance);
   sb.every(60_000, () => classes.remind());
-  const tick = () => { try { classes.tick(); } catch (e) { log.error('school day tick failed', e); } };
+  const tick = () => {
+    try { classes.tick(); } catch (e) { log.error('school day tick failed', e); }
+    try { planner.tick(); } catch (e) { log.error('school planner tick failed', e); }
+  };
   sb.every(5_000, tick);
   tick();
 
@@ -407,6 +438,7 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
   // Left school: the school day comes off their HUD.
   sb.on('player:stageChanged', (player) => classes.hud(player));
   sb.on('player:loaded', (player) => {
+    planner.hello(player);
     classes.hud(player);
     if (player.data.stage !== 'student') return;
     const next = classes.nextClass(player);
@@ -416,9 +448,10 @@ export async function register(sb: SpellBoxServerApi, options: SchoolOptions): P
     if (next.now && player.metadata.get(GUIDANCE_KEY) !== false && config.guidance.auto && places.known(next.place)) classes.guide.to(player, next.place, next.label);
   });
 
-  registerCommands(sb, api, config, subjects, classes, cup, places, transcripts, world, now);
+  registerCommands(sb, api, config, subjects, classes, cup, places, transcripts, world, now, actions, planner);
+  const attachEye = eyeOptions(sb, options.eye ?? (() => getThirdEye()), actions, planner, log);
   log.info(`Hogwarts is open: ${Object.keys(subjects).length} subjects, sorting is ${config.sorting}, school day ${config.day.enabled ? `on (${schoolDay.classesPerCycle} classes a day, ${schoolDay.sections.length} sections)` : 'off'}`);
-  return { api, config, allowance, remind: () => classes.remind(), tick };
+  return { api, config, allowance, remind: () => classes.remind(), tick, planner, attachEye };
 }
 
 /** The names in our config that we ship translations for (they stay translated until a server owner renames them). */
@@ -464,7 +497,7 @@ function checkSubjects(subjects: Record<string, SubjectDefinition>, sb: SpellBox
   return problems;
 }
 
-function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, config: SchoolConfig, subjects: Record<string, SubjectDefinition>, classes: Classes, cup: HouseCup, places: PlacesApi, transcripts: Transcripts, world: SchoolWorld | undefined, now: () => Date): void {
+function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, config: SchoolConfig, subjects: Record<string, SubjectDefinition>, classes: Classes, cup: HouseCup, places: PlacesApi, transcripts: Transcripts, world: SchoolWorld | undefined, now: () => Date, actions: Actions, planner: Planner): void {
   const say = (source: number, msg: string) => sb.sendChat(source, msg);
   const house = (s: string | undefined) => HOUSES.find((h) => h.toLowerCase() === s?.toLowerCase());
   const report = (source: number, r: Result, okMsg: string) => say(source, r.ok ? okMsg : r.reason);
@@ -486,17 +519,26 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
     if (!p) say(source, tx(source, 'cmd.nobody', { id: id ?? '?' }));
     return p;
   };
+  const actor = (source: number, player?: SpellBoxPlayer): Actor => ({ source, player });
+  /** Says how a shared action went. */
+  const tell = (source: number, r: Done) => say(source, r.ok ? r.message : r.reason);
+  /** Info commands open the planner on the right page for players who have it; everyone else reads chat. */
+  const screen = async (p: SpellBoxPlayer | undefined, tab: string) => !!p && planner.open(p, tab);
 
   /* ---- everyone ---- */
 
-  sb.commands.register('housepoints', { help: 'school.help.housepoints', preLogin: true }, async (_p, _a, source) => {
+  sb.commands.register('housepoints', { help: 'school.help.housepoints', preLogin: true }, async (p, _a, source) => {
+    if (await screen(p, 'cup')) return;
     const pts = await school.housePoints();
     say(source, standingsLine(source, pts));
   });
 
   /* ---- students ---- */
 
-  sb.commands.register('school', { help: 'school.help.school', studentsOnly: true }, async (p, _a, source) => {
+  sb.commands.register('school', { help: 'school.help.school' }, async (p, args, source) => {
+    // /school [timetable|cup|record|staff]: the planner. Without the screen, students get their record in chat.
+    if (await screen(p, args[0]?.toLowerCase() ?? 'timetable')) return;
+    if (p!.data.stage !== 'student') return say(source, sb.i18n.t(source, 'core.commands.studentsOnly'));
     const s = p!.data.school;
     say(source, tx(source, 'record.summary', { house: s.house === 'Unaffiliated' ? tx(source, 'record.unsorted') : houseIn(source, s.house), year: s.year, points: s.housePoints }));
     say(source, tx(source, 'record.classes', { classes: s.enrolled.map((id) => subj(source, id)).join(', ') || tx(source, 'record.none') }));
@@ -537,7 +579,8 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
     p!.notify(tx(source, 'leave.done'), 'success');
   });
 
-  sb.commands.register('subjects', { help: 'school.help.subjects', studentsOnly: true }, (p, _a, source) => {
+  sb.commands.register('subjects', { help: 'school.help.subjects', studentsOnly: true }, async (p, _a, source) => {
+    if (await screen(p, 'record')) return;
     const year = p!.data.school.year;
     for (const [id, s] of Object.entries(subjects)) {
       if (s.years.includes(year)) say(source, `${id}: ${subj(source, id)}${s.core ? ` ${tx(source, 'subjects.core')}` : ''}${p!.data.school.enrolled.includes(id) ? ` - ${tx(source, 'subjects.enrolled')}` : ''}`);
@@ -550,14 +593,15 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
 
   /* ---- staff ---- */
 
-  sb.commands.register('points', { help: '/points <id> <+/-n> <reason>', permission: 'school.points' }, (_p, args, source) => {
+  sb.commands.register('points', { help: '/points <id> <+/-n> <reason>', permission: 'school.points' }, async (p, args, source) => {
+    // On its own: the House Cup page (or the standings in chat).
+    if (!args.length) {
+      if (await screen(p, 'cup')) return;
+      return say(source, standingsLine(source, await school.housePoints()));
+    }
     const t = target(source, args[0]);
-    const n = Number(args[1]);
     if (!t) return;
-    if (!Number.isInteger(n) || n === 0) return say(source, 'Usage: /points <id> <+/-n> <reason>');
-    if (Math.abs(n) > config.maxPointsPerAward) return say(source, `At most ${config.maxPointsPerAward} points at a time.`);
-    const r = school.awardPoints(t, n, args.slice(2).join(' ') || t.t('school.points.noReason'));
-    report(source, r, `Done. ${t.data.school.house} ${n > 0 ? '+' : ''}${n}.`);
+    tell(source, actions.staffPoints(actor(source, p), t, Number(args[1]), args.slice(2).join(' ')));
   });
 
   sb.commands.register('sortplayer', { help: '/sortplayer <id> <house>', permission: 'school.teach' }, (_p, args, source) => {
@@ -572,11 +616,7 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
   sb.commands.register('passlesson', { help: '/passlesson <id> <subject> <lesson>', permission: 'school.teach' }, (_p, args, source) => {
     const t = target(source, args[0]);
     if (!t) return;
-    const r = school.passLesson(t, args[1] ?? '', args[2] ?? '');
-    if (!r.ok) return say(source, r.reason);
-    say(source, 'Lesson passed.');
-    const lesson = subjects[args[1] ?? '']?.lessons.find((l) => l.id === args[2]);
-    t.notify(t.t('school.learn.lessonPassed', { lesson: lesson ? sb.i18n.label(t.source, `school.lesson.${args[1]}.${lesson.id}`, lesson.label) : args[2] }), 'success');
+    tell(source, actions.passLesson(actor(source), t, args[1] ?? '', args[2] ?? ''));
   });
 
   sb.commands.register('exam', { help: '/exam <id> owl|newt <subject> <O|E|A|P|D|T>', permission: 'school.exam' }, (_p, args, source) => {
@@ -613,7 +653,8 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
 
   /* ---- classes & timetable ---- */
 
-  sb.commands.register('timetable', { help: 'school.help.timetable' }, (p, _a, source) => {
+  sb.commands.register('timetable', { help: 'school.help.timetable' }, async (p, _a, source) => {
+    if (await screen(p, 'timetable')) return;
     const d = p!.data;
     const day = school.day();
     if (day.enabled) say(source, tx(source, 'timetable.now', { time: day.gameTime, what: tx(source, `timetable.kind.${day.kind}`), left: duration(source, Date.parse(day.endsAt) - now().getTime()) }));
@@ -632,12 +673,9 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
 
   sb.commands.register('nextclass', { help: 'school.help.nextclass', studentsOnly: true }, (p, args, source) => {
     const arg = args[0]?.toLowerCase();
-    if (arg === 'off') { p!.metadata.set(GUIDANCE_KEY, false); school.clearGuide(p!); return say(source, tx(source, 'route.off')); }
-    if (arg === 'on') { p!.metadata.set(GUIDANCE_KEY, undefined); say(source, tx(source, 'route.on')); }
-    if (arg && arg !== 'on') {
-      const id = arg === 'common' ? commonRoomOf(p!.data.school.house) : arg;
-      return report(source, school.guide(p!, id), tx(source, 'route.to', { place: room(source, id) }));
-    }
+    if (arg === 'off') return tell(source, actions.guidance(p!, false));
+    if (arg === 'on') tell(source, actions.guidance(p!, true));
+    if (arg && arg !== 'on') return tell(source, actions.route(p!, arg));
     const next = classes.nextClass(p!);
     if (!next) return say(source, tx(source, 'route.nothing'));
     const when = next.now ? tx(source, 'route.onNow') : fromNow(p!, next.start - now().getTime());
@@ -648,10 +686,9 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
   });
 
   sb.commands.register('pointme', { help: 'school.help.pointme', studentsOnly: true }, (p, _a, source) => {
-    const target = classes.guide.target(p!)?.place ?? classes.nextClass(p!)?.place;
-    const spot = target ? places.get(target) : undefined;
-    if (!spot?.position) return say(source, target ? tx(source, 'pointme.unmarked', { place: room(source, target) }) : tx(source, 'pointme.nowhere'));
-    p!.push('sb-school:pointme', { ...spot.position, label: room(source, target!) });
+    const r = actions.pointMe(p!);
+    if (!r.ok) return say(source, r.reason);
+    p!.push('sb-school:pointme', { x: r.x, y: r.y, z: r.z, label: r.label });
   });
 
   sb.commands.register('practice', { help: 'school.help.practice', studentsOnly: true }, (p, args, source) => {
@@ -666,9 +703,10 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
   });
 
   sb.commands.register('outofbed', { help: 'school.help.outofbed', preLogin: true }, (p, _a, source) => {
-    if (!sb.permissions.has(source, 'school.teach') && !(p && school.isPrefect(p))) return say(source, tx(source, 'patrol.notAllowed'));
-    const out = classes.outOfBed().map((id) => sb.getPlayerByCitizenId(id)).filter((x): x is SpellBoxPlayer => !!x);
-    if (!out.length) return say(source, tx(source, school.day().kind === 'curfew' ? 'patrol.allInBed' : 'patrol.notCurfew'));
+    const r = actions.outOfBed(actor(source, p));
+    if (!r.ok) return say(source, r.reason);
+    const out = r.students;
+    if (!out.length) return say(source, tx(source, r.curfew ? 'patrol.allInBed' : 'patrol.notCurfew'));
     say(source, tx(source, 'patrol.outOfBed', { names: out.map((x) => `${x.data.charinfo.firstName} ${x.data.charinfo.lastName} (${houseIn(source, x.data.school.house)}, ${sb.accounts.get(x.source)?.sessionId ?? x.source})`).join(', ') }));
   });
 
@@ -695,6 +733,8 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
   };
 
   sb.commands.register('transcript', { help: 'school.help.transcript', preLogin: true }, async (p, args, source) => {
+    // On its own: your own record, on the planner.
+    if (!args[0] && await screen(p, 'record')) return;
     if (!mayRead(p, source)) return say(source, tx(source, 'transcript.notAllowed'));
     const who = args[0];
     if (!who) return say(source, tx(source, 'transcript.usage'));
@@ -764,15 +804,17 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
     if (!r.ok) say(source, r.reason);
   });
 
-  sb.commands.register('class', { help: '/class start <subject> [lesson] | end <subject> [pass] | list', permission: 'school.teach' }, (_p, args, source) => {
+  sb.commands.register('class', { help: '/class start <subject> [lesson] | end <subject> [pass] | present <id> <subject> | list', permission: 'school.teach' }, async (p, args, source) => {
     const [action, subject, extra] = args;
-    if (action === 'start' && subject) {
-      const r = classes.start(source, subject, extra);
-      return say(source, r.ok ? `${subjects[subject]!.label} has started. Students in the room are seated as they arrive, or can /attend.` : r.reason);
-    }
-    if (action === 'end' && subject) {
-      const r = classes.end(subject, extra === 'pass');
-      return say(source, r.ok ? `Class dismissed. ${r.present} attended${extra === 'pass' ? `, ${r.passed} passed the lesson` : ''}.` : r.reason);
+    // On its own: the staff page, for those who have the planner.
+    if (!action && await screen(p, 'staff')) return;
+    if (action === 'start' && subject) return tell(source, actions.startClass(actor(source, p), subject, extra));
+    if (action === 'end' && subject) return tell(source, actions.endClass(actor(source, p), subject, extra === 'pass'));
+    if (action === 'present' && subject) {
+      const t = target(source, subject);
+      if (!t) return;
+      const which = extra ?? actions.classFor(actor(source, p), t);
+      return which ? tell(source, actions.markPresent(actor(source, p), t, which)) : say(source, tx(source, 'attend.noneRunning'));
     }
     if (action === 'list') {
       const running = classes.sessions();
@@ -780,7 +822,7 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
       for (const c of running) say(source, `${subjects[c.subject]?.label ?? c.subject}${c.lesson ? ` (${c.lesson})` : ''}: ${c.kind === 'auto' ? `self-run for ${c.sections?.join(', ') ?? `year ${c.year}`}` : c.teacher}, ${c.seats.size} attending`);
       return;
     }
-    say(source, 'Usage: /class start <subject> [lesson] | /class end <subject> [pass] | /class list');
+    say(source, 'Usage: /class start <subject> [lesson] | /class end <subject> [pass] | /class present <id> [subject] | /class list');
   });
 
   /* ---- the House Cup ---- */
@@ -791,6 +833,7 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
       const r = await cup.end(`player ${source}`);
       return say(source, `Term over. Winner${r.winners.length > 1 ? 's' : ''}: ${r.winners.join(', ')}. Points are back to zero.`);
     }
+    if (await screen(_p, 'cup')) return;
     const pts = await school.housePoints();
     say(source, tx(source, 'cup.thisTerm', { standings: standingsLine(source, pts) }));
     const past = await cup.history(3);
@@ -802,35 +845,67 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
   sb.commands.register('prefect', { help: 'school.help.prefect', studentsOnly: true }, (p, args, source) => {
     if (!school.isPrefect(p!)) return say(source, tx(source, 'prefect.only'));
     const t = target(source, args[0]);
-    const n = Number(args[1]);
     if (!t) return;
-    if (t.citizenId === p!.citizenId) return say(source, tx(source, 'prefect.self'));
-    if (!Number.isInteger(n) || n === 0) return say(source, tx(source, 'prefect.usage'));
-    if (Math.abs(n) > config.prefects.maxPoints) return say(source, tx(source, 'prefect.max', { count: config.prefects.maxPoints }));
-    const reason = args.slice(2).join(' ') || t.t('school.points.noReason');
-    const r = school.awardPoints(t, n, t.t('school.points.byPrefect', { reason, name: `${p!.data.charinfo.firstName} ${p!.data.charinfo.lastName}` }));
-    report(source, r, tx(source, 'prefect.done', { house: houseIn(source, t.data.school.house), points: `${n > 0 ? '+' : ''}${n}` }));
+    tell(source, actions.prefectPoints(actor(source, p), t, Number(args[1]), args.slice(2).join(' ')));
   });
 
   sb.commands.register('detention', { help: 'school.help.detention', preLogin: true }, (p, args, source) => {
-    const staff = sb.permissions.has(source, 'school.teach');
     if (args[0] === 'clear') {
-      if (!staff) return say(source, tx(source, 'detention.staffClear'));
+      if (!actions.can.teach(actor(source, p))) return say(source, tx(source, 'detention.staffClear'));
       const t = target(source, args[1]);
       if (!t) return;
-      t.metadata.set(DETENTION_KEY, undefined);
-      t.notify(t.t('school.detention.over'), 'success');
-      return say(source, tx(source, 'detention.cleared'));
+      return tell(source, actions.clearDetention(actor(source, p), t));
     }
-    if (!staff && !(p && school.isPrefect(p))) return say(source, tx(source, 'detention.notAllowed'));
+    if (!actions.can.patrol(actor(source, p))) return say(source, tx(source, 'detention.notAllowed'));
     const t = target(source, args[0]);
-    const reason = args.slice(1).join(' ');
     if (!t) return;
-    if (!reason) return say(source, tx(source, 'detention.usage'));
-    if (t.data.stage !== 'student') return say(source, tx(source, 'detention.studentsOnly'));
-    const by = p ? `${p.data.charinfo.firstName} ${p.data.charinfo.lastName}` : 'staff';
-    t.metadata.set(DETENTION_KEY, { reason, by, at: new Date().toISOString() } satisfies Detention);
-    t.notify(t.t('school.detention.given', { reason }), 'error');
-    say(source, tx(source, 'detention.done', { name: t.data.charinfo.firstName }));
+    tell(source, actions.detention(actor(source, p), t, args.slice(1).join(' ')));
   });
+}
+
+/**
+ * The school's own options on the 3rd eye, for staff and prefects looking at a student: mark them
+ * present, hand out or lift a detention, open them on the staff page. (Giving and taking house
+ * points is one of sb-3rdeye's built-in options.) Every pick runs the same action as the command.
+ * Returns the function that attaches them: false while sb-3rdeye isn't there.
+ */
+function eyeOptions(sb: SpellBoxServerApi, eye: () => SpellBoxThirdEyeApi | undefined, actions: Actions, planner: Planner, log: ReturnType<SpellBoxServerApi['logger']>): () => boolean {
+  const actor = (p: SpellBoxPlayer): Actor => ({ source: p.source, player: p });
+  const student = (t: SpellBoxPlayer | null): t is SpellBoxPlayer => !!t && t.data.stage === 'student';
+  const inDetention = (t: SpellBoxPlayer) => !!t.metadata.get<Detention>(DETENTION_KEY);
+  const tell = (p: SpellBoxPlayer, r: Done) => p.notify(r.ok ? r.message : r.reason, r.ok ? 'success' : 'error');
+  const options: EyeOption[] = [
+    { name: 'present', label: 'school.eye.present', icon: 'check', order: 40,
+      canInteract: ({ player, target }) => student(target) && actions.can.teach(actor(player)) && !!actions.classFor(actor(player), target),
+      onSelect: ({ player, target }) => {
+        const subject = target && actions.classFor(actor(player), target);
+        if (target && subject) tell(player, actions.markPresent(actor(player), target, subject));
+      } },
+    { name: 'detention', label: 'school.eye.detention', icon: 'gavel', order: 41,
+      canInteract: ({ player, target }) => student(target) && actions.can.patrol(actor(player)) && !inDetention(target),
+      onSelect: async ({ player, target }) => {
+        if (!target) return;
+        const reason = await player.ui.input(player.t('school.eye.detention'), player.t('school.eye.detentionWhy', { name: target.data.charinfo.firstName }));
+        if (!reason?.trim()) return;
+        const them = sb.getPlayerByCitizenId(target.citizenId);
+        if (them) tell(player, actions.detention(actor(player), them, reason));
+      } },
+    { name: 'liftDetention', label: 'school.eye.liftDetention', icon: 'check', order: 41,
+      canInteract: ({ player, target }) => student(target) && actions.can.teach(actor(player)) && inDetention(target),
+      onSelect: ({ player, target }) => { if (target) tell(player, actions.clearDetention(actor(player), target)); } },
+    { name: 'planner', label: 'school.eye.planner', icon: 'mortarboard', order: 42,
+      canInteract: ({ player, target }) => student(target) && actions.can.staff(actor(player)) && planner.hasScreen(player.source),
+      onSelect: ({ player, target }) => { if (target) void planner.open(player, 'staff', { student: target.citizenId }); } },
+  ];
+  return () => {
+    try {
+      const api = eye();
+      if (!api) return false;
+      api.addGlobalPlayer(options, { resource: 'sb-school', id: 'sb-school:staff' });
+      return true;
+    } catch (e) {
+      log.warn(`couldn't add the school's options to the 3rd eye: ${(e as Error).message}`);
+      return false;
+    }
+  };
 }
