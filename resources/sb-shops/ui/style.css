@@ -31,7 +31,7 @@
 .wallet { display: flex; }
 .purse { text-align: right; padding: 0 16px; border-left: 1px solid rgba(212,175,55,.18); }
 .purse .coins { font-size: 17px; }
-.purse > span { display: block; font-family: var(--display); font-size: 10px; letter-spacing: .22em; text-transform: uppercase; color: var(--text-dim); }
+.purse > span:not(.coins) { display: block; font-family: var(--display); font-size: 10px; letter-spacing: .22em; text-transform: uppercase; color: var(--text-dim); }
 .purse b { font-family: var(--display); font-weight: 600; font-size: 18px; color: var(--gold-hi); font-variant-numeric: lining-nums tabular-nums; }
 .x { width: 38px; height: 38px; flex: none; display: grid; place-items: center; cursor: pointer; border-radius: 50%; background: transparent; border: 1px solid var(--hairline); color: var(--text-dim); font-size: 16px; transition: color .2s, border-color .2s; }
 .x:hover { color: var(--gold-hi); border-color: var(--gold); }
@@ -55,7 +55,8 @@
 
 /* ---------- shelves ---------- */
 .split { display: grid; grid-template-columns: 1fr 350px; gap: 22px; height: 100%; min-height: 0; }
-.split .main { overflow: auto; min-height: 0; padding-right: 4px; }
+.split .main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.shelf { flex: 1; min-height: 0; overflow: auto; padding: 4px 6px 4px 0; }
 .wares { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
 .ware {
   position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 10px 12px; text-align: center;
@@ -88,6 +89,10 @@
   display: flex; flex-direction: column; gap: 12px; padding: 18px; min-height: 0;
   border: 1px solid rgba(212,175,55,.22); border-radius: 4px; background: linear-gradient(180deg, rgba(23,26,51,.7), rgba(10,11,24,.8));
 }
+.bhd { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; }
+.bhd .step.drop { min-width: 26px; height: 26px; font-size: 13px; border-color: var(--hairline); }
+.bfoot .beach { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bfoot .bsum { flex: none; }
 .basket h3, .block h3 { margin: 0; font-family: var(--display); font-weight: 500; font-size: 13px; letter-spacing: .22em; text-transform: uppercase; color: var(--gold); }
 .blines { display: flex; flex-direction: column; gap: 8px; overflow: auto; min-height: 0; flex: 1; }
 .bline { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid rgba(212,175,55,.12); border-radius: 4px; background: rgba(10,11,24,.45); animation: fade-in .18s var(--ease); }
@@ -232,7 +237,7 @@
 .coinbox .reads .bad { color: #ffcbc3; font-family: var(--display); font-size: 12px; }
 
 /* ---------- shelf search, quiet states ---------- */
-.toolbar { position: sticky; top: 0; z-index: 2; display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; padding: 6px 12px 8px; border: 1px solid rgba(212,175,55,.18); border-radius: 4px; background: rgba(8,9,20,.96); }
+.toolbar { flex: none; display: flex; flex-direction: column; gap: 8px; margin: 0 6px 8px 0; padding: 6px 12px 8px; border: 1px solid rgba(212,175,55,.18); border-radius: 4px; background: rgba(8,9,20,.96); }
 .toolbar .find { display: flex; align-items: center; gap: 10px; }
 .toolbar .sicon { color: var(--gold); font-size: 16px; display: grid; }
 .toolbar .search { flex: 1; min-width: 0; font-size: 17px; padding: 4px 2px; border: 0; background: transparent; }
@@ -265,6 +270,7 @@
 /* ---------- bigger screens get a bigger counter ---------- */
 @media (min-width: 2200px) {
   .counter { width: min(1480px, 90vw); height: min(980px, 88vh); }
+  #shop.fitting { --glass-h: calc(min(980px, 88vh) - 136px); }
   .split { grid-template-columns: 1fr 380px; }
   .wares { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
   .ware .pic { width: 88px; height: 88px; }
@@ -300,10 +306,11 @@
 .coins.each { font-size: 15px; }
 .intill { font-style: normal; white-space: nowrap; }
 .intill .coins { font-size: 14px; }
-.supplyrow .doit .btn { min-width: 170px; }
+.supplyrow .doit .btn { min-width: 214px; }
+.purse .coins { justify-content: flex-end; }
 
 /* ---------- the looking glass: a clothier's counter stands beside a mirror ---------- */
-#shop.fitting { grid-template-columns: auto auto; justify-content: center; gap: clamp(16px, 1.8vw, 34px); --glass-h: min(640px, 72vh); }
+#shop.fitting { grid-template-columns: auto auto; justify-content: center; gap: clamp(16px, 1.8vw, 34px); --glass-h: calc(min(780px, 90vh) - 136px); }
 #shop.fitting .counter { width: min(1180px, calc(94vw - var(--glass-h) * .5 - clamp(16px, 1.8vw, 34px))); }
 /* Dark everywhere but the glass, where the game stands the figure: the veil sits on the glass and its shadow is the dark. */
 #shop.fitting .veil { inset: auto; background: none; box-shadow: 0 0 0 200vmax rgba(5,6,14,.84); }
@@ -326,9 +333,12 @@
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 220'%3E%3Cg fill='%23d4af37' fill-opacity='.16' stroke='%23f4dc8a' stroke-opacity='.4' stroke-width='.6'%3E%3Ccircle cx='50' cy='24' r='11'/%3E%3Cpath d='M50 37c-12 0-20 6-22 16l-7 54c-1 5 6 6 7 1l6-38 2 60-6 76c0 4 7 5 8 1l10-70 2 0 10 70c1 4 8 3 8-1l-6-76 2-60 6 38c1 5 8 4 7-1l-7-54c-2-10-10-16-22-16Z'/%3E%3C/g%3E%3C/svg%3E") 50% 58% / 60% auto no-repeat,
     radial-gradient(ellipse at 50% 30%, rgba(40,46,92,.55), rgba(8,9,20,.9) 75%);
 }
-.wornlist { display: flex; flex-direction: column; gap: 5px; width: 100%; min-height: 26px; justify-content: center; }
+.wornlist { display: grid; grid-template-columns: 1fr; grid-auto-rows: 28px; gap: 5px; width: 100%; height: 94px; align-content: start; }
+.wornlist.many { grid-template-columns: 1fr 1fr; }
+.wornlist.none { display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+.worn { min-width: 0; }
 .worn {
-  display: grid; grid-template-columns: 16px 1fr 12px; align-items: center; gap: 8px; cursor: pointer; padding: 5px 10px; border-radius: 3px; text-align: left;
+  display: grid; grid-template-columns: 14px 1fr 10px; align-items: center; gap: 6px; cursor: pointer; padding: 4px 8px; border-radius: 3px; text-align: left;
   background: rgba(10,11,24,.8); border: 1px solid rgba(212,175,55,.28); color: var(--text);
   font-family: var(--display); font-size: 11px; letter-spacing: .06em; transition: border-color .15s, color .15s;
 }
@@ -340,8 +350,18 @@
 #shop.fitting .split { grid-template-columns: 1fr 300px; gap: 16px; }
 #shop.fitting .wares { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px; }
 @media (min-width: 1600px) {
-  #shop.fitting { --glass-h: min(760px, 74vh); }
   #shop.fitting .split { grid-template-columns: 1fr 340px; gap: 22px; }
   #shop.fitting .wares { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
 }
 @media (prefers-reduced-motion: reduce) { .fitroom { animation: none !important; } }
+
+/* A clothier on a small screen: the glass takes room, so the counter tightens up a little. */
+@media (max-width: 1599px) {
+  #shop.fitting .titles h2 { font-size: 20px; letter-spacing: .1em; }
+  #shop.fitting .chip { padding: 3px 8px 2px; font-size: 10px; letter-spacing: .1em; gap: 5px; }
+  #shop.fitting .chip em { display: none; }
+  #shop.fitting .ware { padding: 12px 8px 10px; gap: 5px; }
+  #shop.fitting .ware .pic { width: 56px; height: 56px; }
+  #shop.fitting .ware .name { font-size: 12px; min-height: 32px; }
+  #shop.fitting .purse { padding: 0 12px; }
+}

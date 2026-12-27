@@ -337,7 +337,11 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
   const atCounter = (p: SpellBoxPlayer, s: Shop) => (near.get(p.source)?.has(s.id) ?? false) && inReach(p, s);
   /** Opened from anywhere (/myshops, a resource): the till, prices, staff and deed can be seen to. */
   const canReach = (p: SpellBoxPlayer, s: Shop) => atCounter(p, s) || (remote.get(p.source)?.has(s.id) ?? false);
-  sb.on('player:unloaded', (_c, source) => { near.delete(source); remote.delete(source); trying.delete(source); });
+  sb.on('player:unloaded', (_c, source) => {
+    near.delete(source); remote.delete(source);
+    // Back to character select with a hat still on from the shelves: it comes off, it isn't theirs.
+    takeOff(source);
+  });
 
   /* ---------------- trying clothes on ---------------- */
 
