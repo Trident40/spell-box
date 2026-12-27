@@ -1,12 +1,12 @@
-import type { GearSlot, ItemDefinition, ItemSlot, LifeStage, SpellBoxPlayer, SpellBoxServerApi } from '@spellbox/sdk';
-import { GEAR_SLOTS } from '@spellbox/sdk';
+import type { GearSlot, ItemDefinition, ItemSlot, LifeStage, SpellBoxPlayer, SpellBoxServerApi, SpellBoxThirdEyeApi } from '@spellbox/sdk';
+import { GEAR_SLOTS, getThirdEye } from '@spellbox/sdk';
 import { loadConfig } from '@spellbox/sdk/config';
 import { inventorySchema, DEFAULTS, type InventoryConfig } from './config.js';
 import { CLOTH_SLOTS, type ClothSlot, type InventoryGame, type Spot } from './game.js';
 import { satchelBox, type Box } from './slots.js';
 import { createGround, createStashes, stashId, stashMigrations, type Pile, type StashDef } from './storage.js';
 import { createWardrobe } from './wardrobe.js';
-import { bareGearId, sameGear } from './gear-names.js';
+import { bareGearId, GEAR_NAMES, sameGear } from './gear-names.js';
 import { locales } from '../locales/index.js';
 import { diffView, snapshot, type Snapshot, type ViewDelta } from './delta.js';
 
@@ -26,6 +26,16 @@ export interface ItemView {
   usable: boolean;
   gear?: GearSlot;
   description?: string;
+  /** One is used up each time it's used (food, drink, potions). */
+  consume?: true;
+  /**
+   * Not something to be caught carrying. Set when the item's definition or the item's own metadata
+   * says `illegal`, `illicit` or `contraband`: whichever resource adds such items decides, the
+   * satchel only shows it.
+   */
+  illicit?: true;
+  /** Small facts from the item's metadata the tooltip can show: [what, value]. */
+  notes?: [string, string | number][];
   /** Pictures to try in order; the screen falls back to its own icon when none loads. */
   icons: string[];
 }
@@ -55,6 +65,8 @@ export interface InventoryView {
   /** Turns the game's own inventory and gear pages off while set. */
   blockGameMenus: boolean;
   mirrorLight: number;
+  /** Staff tools this player may use from the screen. Left out for everyone else. */
+  can?: { stashes?: true; wardrobe?: true };
   /** Counts up with every view sent to a screen that takes changes only (see `delta`). */
   rev?: number;
 }
@@ -70,6 +82,8 @@ export interface InventoryOptions {
   /** The game. Leave out in tests that don't care about clothes, positions or the ground. */
   game?: InventoryGame;
   now?: () => number;
+  /** sb-3rdeye, when it's running. Looked up through the SDK when left out. */
+  eye?: () => SpellBoxThirdEyeApi | undefined;
 }
 
 type Equipment = Partial<Record<GearSlot, { name: string; metadata: Record<string, unknown> }>>;
@@ -80,6 +94,24 @@ const DRESSED = 'inventory:dressed';
 const fail = (reason: string) => ({ ok: false as const, reason });
 type Result = { ok: true } | { ok: false; reason: string };
 const OK: Result = { ok: true };
+
+/* ------------------------------------------------------------------ what an item says about itself */
+
+const FLAGS = ['illegal', 'illicit', 'contraband'];
+/** Is this item flagged as something you shouldn't be caught with, by its definition or its own metadata? */
+export const flaggedIllicit = (d: ItemDefinition | undefined, metadata: Record<string, unknown> | undefined): boolean =>
+  FLAGS.some((k) => (d as Record<string, unknown> | undefined)?.[k] === true || metadata?.[k] === true);
+
+/** Metadata the tooltip knows how to show. Anything else in there is the owning resource's business. */
+const NOTE_NUMBERS = ['durability', 'quality', 'uses'];
+const NOTE_TEXTS = ['note', 'madeBy', 'serial'];
+const notesOf = (metadata: Record<string, unknown> | undefined): [string, string | number][] => {
+  const out: [string, string | number][] = [];
+  if (!metadata) return out;
+  for (const k of NOTE_NUMBERS) { const v = metadata[k]; if (typeof v === 'number' && Number.isFinite(v)) out.push([k, Math.round(v * 10) / 10]); }
+  for (const k of NOTE_TEXTS) { const v = metadata[k]; if (typeof v === 'string' && v.trim()) out.push([k, v.trim().slice(0, 80)]); }
+  return out;
+};
 
 /* ------------------------------------------------------------------ input checks */
 
@@ -98,6 +130,11 @@ const loc = (v: unknown): Loc => {
   if (o?.in === 'gear') return { in: 'gear', slot: gearSlot(o.slot) };
   if (o?.in === 'satchel' || o?.in === 'side') return { in: o.in, slot: int(o.slot, 1, 200, 'slot') };
   throw new Error('bad place');
+};
+const text = (v: unknown, max: number, what: string): string => {
+  if (typeof v !== 'string' || v.length > max) throw new Error(`bad ${what}`);
+  // No control characters, and nothing that could pass for markup if a page ever forgot to escape it.
+  return v.replace(/[\u0000-\u001f<>]/g, '').trim();
 };
 const sideKey = (v: unknown): string | undefined => {
   if (v === undefined || v === null) return undefined;
@@ -123,8 +160,22 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
   await sb.database.migrate('inventory', stashMigrations);
   const stashes = createStashes(sb.database.db, def, log);
   await stashes.loadPlaced();
-  const ground = createGround(def, config.ground.slots, config.ground.minutes, now);
+  const eyeApi = (): SpellBoxThirdEyeApi | undefined => {
+    if (!config.thirdEye) return undefined;
+    try { return (options.eye ?? getThirdEye)(); } catch { return undefined; }
+  };
+  const ground = createGround(def, {
+    slots: config.ground.slots, minutes: config.ground.minutes, maxPiles: config.ground.maxPiles, log,
+    ...(config.ground.persist ? { db: sb.database.db } : {}),
+    onChange: (pile, what) => eyeOnPile(pile, what === 'filled'),
+  }, now);
   const wardrobe = createWardrobe(sb, options.resourceDir, log);
+  if (config.ground.enabled && config.ground.persist) {
+    try {
+      const back = await ground.load();
+      if (back) log.info(`${back} pile(s) of things are still lying on the ground from before the restart`);
+    } catch (e) { log.error('could not read what was left on the ground', e); }
+  }
 
   /* ---------------- helpers ---------------- */
 
@@ -174,6 +225,7 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
 
   const itemView = (s: ItemSlot, viewer?: SpellBoxPlayer): ItemView => {
     const d = def(s.name);
+    const notes = notesOf(s.metadata);
     return {
       icons: iconsFor(s.name, d, viewer),
       slot: s.slot, name: s.name, label: viewer ? itemLabel(viewer, s.name) : d?.label ?? s.name, count: s.count, weight: d?.weight ?? 0,
@@ -181,6 +233,9 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
       usable: !!d?.usable || !!d?.gear,
       ...(d?.gear ? { gear: d.gear.slot } : {}),
       ...(d?.description ? { description: viewer ? sb.i18n.label(viewer.source, `core.item.${s.name}.description`, d.description) : d.description } : {}),
+      ...(d?.consume && d.usable ? { consume: true as const } : {}),
+      ...(flaggedIllicit(d, s.metadata) ? { illicit: true as const } : {}),
+      ...(notes.length ? { notes } : {}),
     };
   };
 
@@ -217,6 +272,7 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     if (!spot) return p.t('inventory.ground.noFeet');
     if (key === 'ground:new') {
       const pile = ground.near(spot, config.ground.reach)[0] ?? (create ? ground.create(spot) : undefined);
+      if (pile === null) return p.t('inventory.ground.covered');
       if (!pile) return 'ground:new';
       return { key: `ground:${pile.id}`, kind: 'ground', label: p.t('inventory.ground.label'), sub: p.t('inventory.ground.sub'), box: pile.list, pile };
     }
@@ -288,7 +344,12 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
       people: people(p, spot),
       blockGameMenus: config.blockGameMenus,
       mirrorLight: config.mirrorLight,
+      ...staffTools(p),
     };
+  };
+  const staffTools = (p: SpellBoxPlayer): { can?: { stashes?: true; wardrobe?: true } } => {
+    const stash = sb.permissions.has(p.source, 'admin.stashes'), wear = sb.permissions.has(p.source, 'admin.items');
+    return stash || wear ? { can: { ...(stash ? { stashes: true as const } : {}), ...(wear ? { wardrobe: true as const } : {}) } } : {};
   };
 
   /* ---------------- clothes on the character ---------------- */
@@ -352,7 +413,7 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
   sb.on('player:loaded', (p) => settle(p));
   sb.on('player:unloaded', (cid, source) => {
     sides.delete(source); granted.delete(source); waitingForGear.delete(source); dressing.delete(source); redressAt.delete(source);
-    sent.delete(source); watching.delete(source); pending.delete(source);
+    sent.delete(source); watching.delete(source); pending.delete(source); turns.delete(source);
     void stashes.release(cid).catch((e) => log.error('saving trunks on logout failed', e));
   });
 
@@ -375,6 +436,34 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
 
   /* ---------------- moving things ---------------- */
 
+  /**
+   * Still the same character on that connection? Anything that had to wait (a trunk loading from
+   * the database) asks again before it touches a satchel: they may have logged off or switched
+   * character meanwhile, and what's put into a satchel nobody holds any more would be lost.
+   */
+  const here = (p: SpellBoxPlayer) => sb.getPlayer(p.source)?.citizenId === p.citizenId;
+
+  /**
+   * One satchel action at a time per player. Two requests from the same screen (a fast double
+   * drag, a macro) run one after the other, each seeing what the one before left behind.
+   */
+  const turns = new Map<number, Promise<unknown>>();
+  const inTurn = <R extends Result>(p: SpellBoxPlayer, fn: () => R | Promise<R>): Promise<R | Result> => {
+    const run = (turns.get(p.source) ?? Promise.resolve()).then(() => (here(p) ? fn() : fail(p.t('inventory.gone'))));
+    const tail = run.then(() => undefined, () => undefined);
+    turns.set(p.source, tail);
+    void tail.then(() => { if (turns.get(p.source) === tail) turns.delete(p.source); });
+    return run;
+  };
+
+  /**
+   * An item the server has no definition for any more (it was taken out of items.json) can't be
+   * put down anywhere, so it isn't picked up in the first place: it stays where it is, safe, until
+   * the definition is back.
+   */
+  const known = (it: { name: string }) => !!def(it.name);
+  const unknown = (p: SpellBoxPlayer) => fail(p.t('inventory.unknownItem'));
+
   /** Can `box` take `extra` grams more? The satchel's limit only counts the satchel itself. */
   const fits = (box: Box, extra: number) => !box.maxWeight || weightOfList(box.list()) + extra <= box.maxWeight;
   const tooHeavy = (p: SpellBoxPlayer, box: Box, isSatchel: boolean) => (isSatchel ? p.t('inventory.tooHeavy') : p.t('inventory.tooHeavyBox'));
@@ -385,6 +474,7 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
       const key = side ?? sides.get(p.source);
       if (!key) return p.t('inventory.side.nothingOpen');
       const s = await openSide(p, key, create);
+      if (!here(p)) return p.t('inventory.gone');
       if (typeof s === 'string') return s === 'ground:new' ? p.t('inventory.ground.nothing') : s;
       sides.set(p.source, s.key);
       return { box: s.box, satchel: false };
@@ -392,6 +482,7 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     return 'bad place';
   };
 
+  const weightOf = (name: string) => def(name)?.weight ?? 0;
   const equip = (p: SpellBoxPlayer, from: { box: Box; satchel: boolean }, slot: number, want?: GearSlot): Result => {
     const it = from.box.at(slot);
     const g = it ? def(it.name)?.gear : undefined;
@@ -399,11 +490,14 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     if (want && g.slot !== want) return fail(p.t('inventory.wrongSlot', { slot: p.t(`inventory.slot.${g.slot}`) }));
     const eq = equipmentOf(p);
     const old = eq[g.slot];
+    // What you had on goes where the new piece came from, so that has to be something that can be put down.
+    if (old && !known(old)) return unknown(p);
     const taken = from.box.take(slot, 1);
     if (!taken) return fail(p.t('inventory.cantWear'));
     if (old) {
-      // What you had on goes where the new piece came from.
-      if (!from.satchel && !fits(from.box, def(old.name)?.weight ?? 0)) { from.box.put(taken, slot); return fail(p.t('inventory.noRoomOld')); }
+      // A heavier piece coming off than the one going on has to fit, in a satchel as much as in a trunk.
+      const oldWeight = def(old.name)?.weight ?? 0;
+      if (oldWeight > weightOf(taken.name) && !fits(from.box, oldWeight)) { from.box.put(taken, slot); return fail(from.satchel ? p.t('inventory.tooHeavy') : p.t('inventory.noRoomOld')); }
       if (from.box.put({ name: old.name, count: 1, metadata: old.metadata }, slot) === null) { from.box.put(taken, slot); return fail(p.t('inventory.noRoomWorn')); }
     }
     eq[g.slot] = { name: taken.name, metadata: taken.metadata };
@@ -448,6 +542,7 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     }
     const it = src.box.at(from.slot);
     if (!it) return fail(p.t('inventory.gone'));
+    if (!known(it)) return unknown(p);
     const n = count ?? it.count;
     if (n < 1 || n > it.count) return fail(p.t('inventory.notThatMany'));
     const w = (def(it.name)?.weight ?? 0) * n;
@@ -456,13 +551,17 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     if (there && !merges) {
       // Swap across boxes: both sides have to fit after the swap.
       if (n !== it.count) return fail(p.t('inventory.wholeStack'));
+      if (!known(there)) return unknown(p);
       const back = (def(there.name)?.weight ?? 0) * there.count;
       if (!fits(dst.box, w - back)) return fail(tooHeavy(p, dst.box, dst.satchel));
       if (!fits(src.box, back - w)) return fail(tooHeavy(p, src.box, src.satchel));
-      const a = src.box.take(from.slot)!;
-      const b = dst.box.take(to.slot)!;
-      dst.box.put(a, to.slot);
-      src.box.put(b, from.slot);
+      const a = src.box.take(from.slot);
+      const b = a ? dst.box.take(to.slot) : null;
+      if (!a || !b) { if (a) src.box.put(a, from.slot); return fail(p.t('inventory.gone')); }
+      // Both slots are empty now and both items are known, so neither put can be refused; if one
+      // ever is, everything goes back exactly where it was.
+      if (dst.box.put(a, to.slot) === null) { src.box.put(a, from.slot); dst.box.put(b, to.slot); return fail(p.t('inventory.wontGo')); }
+      if (src.box.put(b, from.slot) === null) { dst.box.take(to.slot); src.box.put(a, from.slot); dst.box.put(b, to.slot); return fail(p.t('inventory.wontGo')); }
       return OK;
     }
     if (!fits(dst.box, w)) return fail(tooHeavy(p, dst.box, dst.satchel));
@@ -490,6 +589,7 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     // (someone else took from the same chest), so weigh what's there now, not what was there.
     const still = src.box.at(from.slot);
     if (!still || still.name !== it.name) return fail(p.t('inventory.gone'));
+    if (!known(still)) return unknown(p);
     if (!fits(dst.box, (def(still.name)?.weight ?? 0) * still.count)) return fail(tooHeavy(p, dst.box, dst.satchel));
     const taken = src.box.take(from.slot);
     if (!taken) return fail(p.t('inventory.gone'));
@@ -509,6 +609,7 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     const s = p.items.at(slot);
     if (!s || s.count < count) return fail(p.t('inventory.notThatMany'));
     if (to.citizenId === p.citizenId) return fail(p.t('inventory.giveSelf'));
+    if (!known(s)) return unknown(p);
     if (game) {
       const a = where(p), b = where(to);
       if (!a || !b || ground.dist(a, b) > config.giveReach) return fail(p.t('inventory.give.tooFar', { name: to.data.charinfo.firstName }));
@@ -528,20 +629,29 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
 
   const drop = async (p: SpellBoxPlayer, from: Loc, count: number | undefined): Promise<Result> => {
     if (!config.ground.enabled) return fail(p.t('inventory.ground.off'));
+    // Where it comes from first (that can wait on the database), then where it lands, so the pile
+    // is found or made in the same breath as the thing is put on it.
+    const src = from.in === 'gear' ? null : await boxFor(p, from, undefined, false);
+    if (typeof src === 'string') return fail(src);
     const spot = where(p);
     if (!spot) return fail(p.t('inventory.ground.noFeet'));
     const pile = ground.near(spot, config.ground.reach)[0] ?? ground.create(spot);
-    sides.set(p.source, `ground:${pile.id}`);
+    if (!pile) return fail(p.t('inventory.ground.covered'));
     const dst = { box: pile.list, satchel: false };
-    if (from.in === 'gear') return unequip(p, from.slot, dst);
-    const src = await boxFor(p, from, undefined, false);
-    if (typeof src === 'string') return fail(src);
-    const it = src.box.at(from.slot);
-    if (!it) return fail(p.t('inventory.gone'));
-    const taken = src.box.take(from.slot, count ?? it.count);
-    if (!taken) return fail(p.t('inventory.notThatMany'));
-    if (pile.list.put(taken) === null) { src.box.put(taken, from.slot); return fail(p.t('inventory.ground.covered')); }
-    return OK;
+    let r: Result;
+    if (!src) r = unequip(p, (from as { slot: GearSlot }).slot, dst);
+    else {
+      const it = src.box.at(from.slot as number);
+      if (!it) return fail(p.t('inventory.gone'));
+      if (!known(it)) return unknown(p);
+      if (src.box === pile.list) return OK; // already lying there
+      const taken = src.box.take(from.slot as number, count ?? it.count);
+      if (!taken) return fail(p.t('inventory.notThatMany'));
+      r = OK;
+      if (pile.list.put(taken) === null) { src.box.put(taken, from.slot as number); r = fail(p.t('inventory.ground.covered')); }
+    }
+    if (r.ok) sides.set(p.source, `ground:${pile.id}`);
+    return r;
   };
 
   /* ---------------- tidying up ---------------- */
@@ -609,6 +719,7 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     // light things behind it.
     for (const partial of [false, true]) {
       for (const it of src.box.list()) {
+        if (!known(it)) continue;
         const each = def(it.name)?.weight ?? 0;
         let n = it.count;
         if (!fits(bag, each * n)) {
@@ -640,7 +751,7 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     let moved = 0;
     let stopped: string | null = null;
     for (const it of bag.list()) {
-      if (it.slot <= config.hotbar || !there.has(stackKey(it))) continue;
+      if (it.slot <= config.hotbar || !there.has(stackKey(it)) || !known(it)) continue;
       if (!fits(dst.box, (def(it.name)?.weight ?? 0) * it.count)) { stopped ??= p.t('inventory.tooHeavyBox'); continue; }
       const taken = bag.take(it.slot);
       if (!taken) continue;
@@ -748,16 +859,16 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     if (key) sides.set(p.source, key);
     return answer(p, OK);
   }, { validate: sideKey, perSecond: 4 });
-  sb.callbacks.register('sb-inventory:move', async (p, i: { from: Loc; to: Loc; count?: number; side?: string }) => answer(p, tied(p) ?? await move(p, i.from, i.to, i.count, i.side)), {
+  sb.callbacks.register('sb-inventory:move', async (p, i: { from: Loc; to: Loc; count?: number; side?: string }) => answer(p, tied(p) ?? await inTurn(p, () => move(p, i.from, i.to, i.count, i.side))), {
     validate: (v) => { const o = v as Record<string, unknown> | null; return { from: loc(o?.from), to: loc(o?.to), count: optCount(o?.count), side: sideKey(o?.side) }; },
     perSecond: 8,
   });
-  sb.callbacks.register('sb-inventory:quick', async (p, i: { from: Loc; side?: string }) => answer(p, tied(p) ?? await quick(p, i.from, i.side)), {
+  sb.callbacks.register('sb-inventory:quick', async (p, i: { from: Loc; side?: string }) => answer(p, tied(p) ?? await inTurn(p, () => quick(p, i.from, i.side))), {
     validate: (v) => { const o = v as Record<string, unknown> | null; return { from: loc(o?.from), side: sideKey(o?.side) }; },
     perSecond: 8,
   });
   sb.callbacks.register('sb-inventory:use', async (p, slot: number) => answer(p, tied(p) ?? await use(p, slot)), { validate: (v) => int(v, 1, 200, 'slot'), perSecond: 4 });
-  sb.callbacks.register('sb-inventory:unequip', async (p, slot: GearSlot) => answer(p, tied(p) ?? unequip(p, slot, { box: satchelOf(p), satchel: true })), { validate: gearSlot, perSecond: 4 });
+  sb.callbacks.register('sb-inventory:unequip', async (p, slot: GearSlot) => answer(p, tied(p) ?? await inTurn(p, () => unequip(p, slot, { box: satchelOf(p), satchel: true }))), { validate: gearSlot, perSecond: 4 });
   sb.callbacks.register('sb-inventory:hotbar', async (p, n: number) => {
     const it = p.items.at(n);
     const bound = tied(p);
@@ -768,22 +879,22 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
   }, { validate: (v) => int(v, 1, config.hotbar, 'hotbar slot'), perSecond: 4 });
   sb.callbacks.register('sb-inventory:give', async (p, input: { slot: number; count: number; to: number }) => {
     const to = sb.findPlayer(input.to);
-    const r = tied(p) ?? (to ? give(p, input.slot, input.count, to) : fail(p.t('inventory.nobody')));
+    const r = tied(p) ?? (to ? await inTurn(p, () => give(p, input.slot, input.count, to)) : fail(p.t('inventory.nobody')));
     if (r.ok && to) refresh(to.source);
     return answer(p, r);
   }, {
     validate: (i) => { const o = i as Record<string, unknown> | null; return { slot: int(o?.slot, 1, 200, 'slot'), count: countOf(o?.count), to: countOf(o?.to) }; },
     perSecond: 2,
   });
-  sb.callbacks.register('sb-inventory:drop', async (p, i: { from: Loc; count?: number }) => answer(p, tied(p) ?? await drop(p, i.from, i.count)), {
+  sb.callbacks.register('sb-inventory:drop', async (p, i: { from: Loc; count?: number }) => answer(p, tied(p) ?? await inTurn(p, () => drop(p, i.from, i.count))), {
     validate: (v) => { const o = v as Record<string, unknown> | null; return { from: loc(o?.from), count: optCount(o?.count) }; },
     perSecond: 4,
   });
-  sb.callbacks.register('sb-inventory:destroy', async (p, input: { slot: number; count: number }) => answer(p, tied(p) ?? destroy(p, input.slot, input.count)), {
+  sb.callbacks.register('sb-inventory:destroy', async (p, input: { slot: number; count: number }) => answer(p, tied(p) ?? await inTurn(p, () => destroy(p, input.slot, input.count))), {
     validate: (i) => { const o = i as Record<string, unknown> | null; return { slot: int(o?.slot, 1, 200, 'slot'), count: countOf(o?.count) }; },
     perSecond: 2,
   });
-  sb.callbacks.register('sb-inventory:sort', async (p, i: { where: 'satchel' | 'side'; side?: string }) => answer(p, tied(p) ?? await sort(p, i.where, i.side)), {
+  sb.callbacks.register('sb-inventory:sort', async (p, i: { where: 'satchel' | 'side'; side?: string }) => answer(p, tied(p) ?? await inTurn(p, () => sort(p, i.where, i.side))), {
     validate: (v) => {
       const o = v as Record<string, unknown> | null;
       if (o?.where !== 'satchel' && o?.where !== 'side') throw new Error('bad place');
@@ -791,17 +902,209 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     },
     perSecond: 2,
   });
-  sb.callbacks.register('sb-inventory:takeAll', async (p, i: { side?: string }) => answer(p, tied(p) ?? await takeAll(p, i.side)), {
+  sb.callbacks.register('sb-inventory:takeAll', async (p, i: { side?: string }) => answer(p, tied(p) ?? await inTurn(p, () => takeAll(p, i.side))), {
     validate: (v) => ({ side: sideKey((v as Record<string, unknown> | null)?.side) }),
     perSecond: 2,
   });
-  sb.callbacks.register('sb-inventory:stow', async (p, i: { side?: string }) => answer(p, tied(p) ?? await stow(p, i.side)), {
+  sb.callbacks.register('sb-inventory:stow', async (p, i: { side?: string }) => answer(p, tied(p) ?? await inTurn(p, () => stow(p, i.side))), {
     validate: (v) => ({ side: sideKey((v as Record<string, unknown> | null)?.side) }),
     perSecond: 2,
   });
 
   // Money moving while the satchel is open shows in the purse straight away.
   sb.on('player:moneyChanged', (p) => refresh(p.source));
+
+  /* ---------------- the 3rd eye: trunks, chests and the ground, opened by looking at them ---------------- */
+
+  /** Our registrations with sb-3rdeye, by what they're for ("stash:pantry", "ground:g4"). */
+  const eyed = new Map<string, string>();
+  const EYE = { resource: 'sb-inventory' };
+  function eyeOnStash(d: StashDef, on: boolean) {
+    const key = `stash:${d.id}`;
+    const eye = eyeApi();
+    if (!eye) return;
+    try {
+      const had = eyed.get(key);
+      if (had) { eye.remove(had); eyed.delete(key); }
+      if (!on || !d.spot) return;
+      eyed.set(key, eye.addSphereZone({ center: { x: d.spot.x, y: d.spot.y, z: d.spot.z }, radius: Math.min(d.reach, 150), areaId: d.spot.area }, [{
+        name: 'open', label: 'inventory.eye.open', icon: 'satchel', distance: d.reach,
+        // Not yours to open (wrong house, wrong job): the eye doesn't offer it.
+        canInteract: ({ player }) => { const now = stashes.defs.get(d.id); return !!now && canOpenStash(player, now, where(player)) === null; },
+        onSelect: ({ player }) => open(player, key),
+      }], { ...EYE, id: `sb-inventory:${key}` }));
+    } catch (e) { log.warn(`3rd eye: ${key} could not be added (${(e as Error).message})`); }
+  }
+  function eyeOnPile(pile: Pile, on: boolean) {
+    const key = `ground:${pile.id}`;
+    const eye = eyeApi();
+    if (!eye) return;
+    try {
+      const had = eyed.get(key);
+      if (had) { eye.remove(had); eyed.delete(key); }
+      if (!on || !config.ground.enabled) return;
+      eyed.set(key, eye.addSphereZone({ center: { x: pile.spot.x, y: pile.spot.y, z: pile.spot.z }, radius: 90, areaId: pile.spot.area }, [{
+        name: 'look', label: 'inventory.eye.ground', icon: 'satchel', distance: config.ground.reach,
+        canInteract: () => (ground.get(pile.id)?.list.items.length ?? 0) > 0,
+        onSelect: ({ player }) => open(player, key),
+      }], { ...EYE, id: `sb-inventory:${key}` }));
+    } catch (e) { log.warn(`3rd eye: ${key} could not be added (${(e as Error).message})`); }
+  }
+  /**
+   * Puts every trunk, chest and pile on the 3rd eye. sb-3rdeye may start after us, or be restarted
+   * while we run (which drops everything we'd added), so this is checked again whenever a
+   * character loads: cheap when nothing is missing.
+   */
+  const eyeSync = () => {
+    const eye = eyeApi();
+    if (!eye) return;
+    let ours = 0;
+    try { ours = eye.list().filter((r) => r.resource === EYE.resource).length; } catch { return; }
+    const want = [...stashes.defs.values()].filter((d) => d.spot).length + (config.ground.enabled ? [...ground.piles.values()].filter((g) => g.list.items.length).length : 0);
+    if (ours >= want && eyed.size >= want) return;
+    eyed.clear();
+    for (const d of stashes.defs.values()) eyeOnStash(d, true);
+    for (const pile of ground.piles.values()) if (pile.list.items.length) eyeOnPile(pile, true);
+  };
+  sb.on('player:loaded', () => eyeSync());
+  eyeSync();
+
+  /* ---------------- staff tools: placing trunks and naming clothes, from the screen or by command ---------------- */
+
+  const placeStash = async (d: StashDef, source: number) => {
+    await stashes.place(d, sb.accounts.get(source)?.spellboxId ?? String(source));
+    eyeOnStash(d, true);
+    for (const s of watching) refresh(s);
+  };
+  const removeStash = async (id: string) => {
+    const d = stashes.defs.get(id);
+    const done = await stashes.unplace(id);
+    if (d) eyeOnStash(d, false);
+    for (const s of watching) refresh(s);
+    return done;
+  };
+  const HOUSES = ['Gryffindor', 'Hufflepuff', 'Ravenclaw', 'Slytherin'];
+  const mayPlace = (p: SpellBoxPlayer) => sb.permissions.has(p.source, 'admin.stashes');
+  const mayDress = (p: SpellBoxPlayer) => sb.permissions.has(p.source, 'admin.items');
+  const notStaff = (p: SpellBoxPlayer) => fail(p.t('inventory.staff.notAllowed'));
+
+  /** Everything the "Trunks & chests" card shows: what's placed, nearest first, and what can be picked for a new one. */
+  sb.callbacks.register('sb-inventory:stashes', async (p) => {
+    if (!mayPlace(p)) return notStaff(p);
+    const spot = where(p);
+    const list = [...stashes.defs.values()].filter((d) => d.spot).map((d) => ({
+      id: d.id, label: d.label, personal: d.personal, slots: d.slots, maxWeight: d.maxWeight,
+      ...(d.job ? { job: d.job } : {}), ...(d.house ? { house: d.house } : {}), ...(d.stage ? { stage: d.stage } : {}),
+      // Metres away, or null when it's somewhere else altogether.
+      away: spot && d.spot && Number.isFinite(ground.dist(spot, d.spot)) ? Math.round(ground.dist(spot, d.spot) / 100) : null,
+    })).sort((a, b) => (a.away ?? 1e9) - (b.away ?? 1e9) || a.label.localeCompare(b.label));
+    const jobs = Object.entries(sb.jobs.all()).map(([name, j]) => ({ name, label: sb.i18n.label(p.source, `core.job.${name}`, j.label) })).sort((a, b) => a.label.localeCompare(b.label));
+    return { ok: true as const, stashes: list, jobs, houses: HOUSES, standing: !!spot };
+  }, { perSecond: 2 });
+
+  sb.callbacks.register('sb-inventory:stashPlace', async (p, i: { id: string; label: string; slots: number; personal: boolean; maxWeight: number; job?: string; house?: string; stage?: LifeStage }) => {
+    if (!mayPlace(p)) return notStaff(p);
+    const spot = where(p);
+    if (!spot) return fail(p.t('inventory.ground.noFeet'));
+    if (!i.label) return fail(p.t('inventory.staff.needsName'));
+    if (i.job && !sb.jobs.get(i.job)) return fail(p.t('inventory.staff.noJob'));
+    // No id typed: one is made from the name ("Evidence Locker" -> evidence_locker), numbered if taken.
+    let id = i.id;
+    if (!id) {
+      const base = i.label.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'trunk';
+      id = base;
+      for (let n = 2; stashes.defs.has(id) && n < 1000; n++) id = `${base}_${n}`;
+    }
+    if (stashes.defs.has(id)) return fail(p.t('inventory.staff.idTaken', { id }));
+    const d: StashDef = {
+      id, label: i.label, personal: i.personal, slots: i.slots, maxWeight: i.maxWeight, spot, reach: config.stashReach,
+      ...(i.job ? { job: i.job } : {}), ...(i.house ? { house: i.house } : {}), ...(i.stage ? { stage: i.stage } : {}),
+    };
+    await placeStash(d, p.source);
+    log.info(`${p.citizenId} placed the stash ${id} ("${d.label}")`);
+    sides.set(p.source, `stash:${id}`);
+    return answer(p, { ok: true as const, id });
+  }, {
+    validate: (v) => {
+      const o = v as Record<string, unknown> | null;
+      const id = o?.id === undefined || o?.id === null || o?.id === '' ? '' : stashId(o.id);
+      const stage = o?.stage === 'student' || o?.stage === 'graduate' ? o.stage : undefined;
+      const house = typeof o?.house === 'string' && HOUSES.includes(o.house) ? o.house : undefined;
+      const job = typeof o?.job === 'string' && /^[a-z0-9_-]{1,48}$/.test(o.job) ? o.job : undefined;
+      return {
+        id, label: text(o?.label, 64, 'label'), slots: int(o?.slots, 1, 200, 'slots'), personal: o?.personal !== false,
+        maxWeight: o?.maxWeight === undefined || o?.maxWeight === null ? 0 : int(o.maxWeight, 0, 10_000_000, 'weight'),
+        ...(job ? { job } : {}), ...(house ? { house } : {}), ...(stage ? { stage: stage as LifeStage } : {}),
+      };
+    },
+    perSecond: 1,
+  });
+
+  sb.callbacks.register('sb-inventory:stashRemove', async (p, id: string) => {
+    if (!mayPlace(p)) return notStaff(p);
+    if (!stashes.defs.get(id)?.spot) return fail(p.t('inventory.stash.gone'));
+    await removeStash(id);
+    log.info(`${p.citizenId} removed the stash ${id}`);
+    return answer(p, OK);
+  }, { validate: stashId, perSecond: 1 });
+
+  /** Which slot a game gear id is for, going by how the game names them (Head_015, Hand_004...). */
+  const slotOfGear = (id: string): GearSlot | null => {
+    const m = /^(head|face|neck|hand|back|outfit)s?_/i.exec(id)?.[1]?.toLowerCase();
+    return m ? (m === 'hand' ? 'hands' : (m as GearSlot)) : null;
+  };
+  /** The item that already wears this game id, if any. */
+  const itemForGear = (id: string, slot: GearSlot): string | null => {
+    for (const [name, d] of Object.entries(sb.items.all())) if (d.gear?.slot === slot && (slot === 'wand' ? d.gear.id.toLowerCase() === id.toLowerCase() : sameGear(d.gear.id, id))) return name;
+    return null;
+  };
+  let gearList: string[] | null = null;
+
+  /** The "Wardrobe" card: what you have on (as game ids) and the game's clothing list, searched. */
+  sb.callbacks.register('sb-inventory:wardrobe', async (p, filter: string) => {
+    if (!mayDress(p)) return notStaff(p);
+    gearList ??= (() => { const all = game?.gearIds() ?? []; return all.length ? [...new Set(all.map(bareGearId))].sort() : null; })();
+    const all = gearList ?? [];
+    const f = filter.toLowerCase();
+    const named = (id: string) => GEAR_NAMES[bareGearId(id)] ?? '';
+    const hits = f ? all.filter((id) => id.toLowerCase().includes(f) || named(id).toLowerCase().includes(f)) : all;
+    const row = (id: string, slot: GearSlot | null) => {
+      const item = slot ? itemForGear(id, slot) : null;
+      return { id, slot, name: item ? itemLabel(p, item) : named(id), ...(item ? { item } : {}) };
+    };
+    const worn = game?.worn(p.source);
+    return {
+      ok: true as const, total: all.length, found: hits.length,
+      ids: hits.slice(0, 60).map((id) => row(id, slotOfGear(id))),
+      worn: worn ? [...CLOTH_SLOTS.flatMap((c) => (worn.gear[c] ? [row(bareGearId(worn.gear[c]!), c)] : [])), ...(worn.wand ? [row(worn.wand, 'wand' as GearSlot)] : [])] : [],
+    };
+  }, { validate: (v) => (v === undefined || v === null ? '' : text(v, 48, 'filter')), perSecond: 3 });
+
+  sb.callbacks.register('sb-inventory:wardrobeAdd', async (p, i: { slot: GearSlot; id: string; label?: string; give: boolean }) => {
+    if (!mayDress(p)) return notStaff(p);
+    const name = wardrobe.learn(i.id, i.slot, i.label || undefined);
+    if (!name) return fail(p.t('inventory.staff.badGear'));
+    if (i.give && !p.items.add(name, 1)) return answer(p, fail(p.t('inventory.satchelFull')));
+    log.info(`${p.citizenId} made ${i.id} wearable as ${name}${i.give ? ' and took one' : ''}`);
+    return answer(p, { ok: true as const, item: name, label: itemLabel(p, name) });
+  }, {
+    validate: (v) => {
+      const o = v as Record<string, unknown> | null;
+      if (typeof o?.id !== 'string' || !/^[A-Za-z0-9_]{1,96}$/.test(o.id)) throw new Error('bad gear id');
+      const label = o?.label === undefined || o?.label === null ? '' : text(o.label, 64, 'label');
+      return { slot: gearSlot(o.slot), id: o.id, give: o?.give === true, ...(label ? { label } : {}) };
+    },
+    perSecond: 2,
+  });
+
+  /** Dresses them again right now and says what the game refused (the screen's version of /wardrobe check). */
+  sb.callbacks.register('sb-inventory:wardrobeCheck', async (p) => {
+    if (!mayDress(p)) return notStaff(p);
+    if (!game) return fail(p.t('inventory.staff.noGame'));
+    const { gear, wand } = wornIds(equipmentOf(p));
+    const problems = await game.dress(p.source, gear, wand);
+    return { ok: true as const, problems };
+  }, { perSecond: 1 });
 
   /* ---------------- commands ---------------- */
 
@@ -831,7 +1134,7 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     if (what === 'remove') {
       const id = rawId?.toLowerCase();
       if (!id) return sb.sendChat(source, '/stash remove <id>');
-      return sb.sendChat(source, (await stashes.unplace(id)) ? `Removed ${id}. Whatever was in it is kept, put it back with the same id to get it again.` : `No stash called ${id}.`);
+      return sb.sendChat(source, (await removeStash(id)) ? `Removed ${id}. Whatever was in it is kept, put it back with the same id to get it again.` : `No stash called ${id}.`);
     }
     if (what !== 'add' || !rawId || !rawSlots) return sb.sendChat(source, '/stash add <id> <slots> <personal|shared> [label]  (stand where it should be)');
     const id = rawId.toLowerCase();
@@ -857,7 +1160,7 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
       id, label: words.join(' ').slice(0, 64) || (personal ? 'Trunk' : 'Chest'), personal, slots, maxWeight: 0, spot, reach: config.stashReach,
       ...(job ? { job } : {}), ...(house ? { house } : {}), ...(lifeStage ? { stage: lifeStage } : {}),
     };
-    await stashes.place(d, sb.accounts.get(source)?.spellboxId ?? String(source));
+    await placeStash(d, source);
     sb.sendChat(source, `Placed "${d.label}" (${id}) here: ${personal ? 'everyone gets their own' : 'one shared'}, ${slots} slots. Players open it from their satchel when they're close.`);
   });
 
@@ -900,7 +1203,12 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
   /* ---------------- timers ---------------- */
 
   const sweep = setInterval(() => {
-    try { ground.sweep(); } catch (e) { log.error('ground sweep failed', e); }
+    try {
+      const before = ground.piles.size;
+      ground.sweep();
+      // Whoever was looking at a pile that just timed out sees it go.
+      if (ground.piles.size !== before) for (const s of watching) if (sides.get(s)?.startsWith('ground:')) refresh(s);
+    } catch (e) { log.error('ground sweep failed', e); }
   }, 30_000);
   (sweep as { unref?: () => void }).unref?.();
 
@@ -944,8 +1252,14 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
      * took something). Does nothing when it isn't open. Cheap: only what changed is sent.
      */
     refresh: (p: SpellBoxPlayer) => { refresh(p.source); },
-    /** Writes every trunk and chest that's waiting to be saved (the server is stopping). */
-    flush: () => stashes.flush(),
+    /** Clears timed-out piles off the ground right now instead of at the next sweep. Returns how many things vanished. */
+    sweepGround: (): number => {
+      const gone = ground.sweep();
+      for (const s of watching) if (sides.get(s)?.startsWith('ground:')) refresh(s);
+      return gone;
+    },
+    /** Writes every trunk, chest and pile on the ground that's waiting to be saved (the server is stopping). */
+    flush: async () => { await Promise.all([stashes.flush(), ground.flush()]); },
   };
   return api;
 }

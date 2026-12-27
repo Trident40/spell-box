@@ -31,7 +31,16 @@ export interface InventoryConfig {
     /** Things left on the ground vanish after this many minutes untouched. */
     minutes: number;
     slots: number;
+    /** Keep what's on the ground through a restart (saved in the database). false: a restart clears it. */
+    persist: boolean;
+    /** Most piles on the ground at once, server-wide. */
+    maxPiles: number;
   };
+  /**
+   * Adds a 3rd-eye option on every placed trunk and chest ("Open") and on things lying on the
+   * ground ("Look through"), when sb-3rdeye is running.
+   */
+  thirdEye: boolean;
 }
 
 export const DEFAULTS: InventoryConfig = {
@@ -44,7 +53,8 @@ export const DEFAULTS: InventoryConfig = {
   giveReach: 400,
   stashReach: 250,
   icons: { cdn: 'https://cdn.tools.deniz.cyou/icons/' },
-  ground: { enabled: true, reach: 250, minutes: 30, slots: 30 },
+  ground: { enabled: true, reach: 250, minutes: 30, slots: 30, persist: true, maxPiles: 400 },
+  thirdEye: true,
 };
 
 type Issue = { path: string[]; message: string };
@@ -70,6 +80,9 @@ export const inventorySchema: ConfigSchema<InventoryConfig> = {
     num(['ground', 'reach'], c.ground.reach, 50, 5000);
     num(['ground', 'minutes'], c.ground.minutes, 1, 1440);
     num(['ground', 'slots'], c.ground.slots, 1, 200, true);
+    bool(['ground', 'persist'], c.ground.persist);
+    num(['ground', 'maxPiles'], c.ground.maxPiles, 1, 5000, true);
+    bool(['thirdEye'], c.thirdEye);
     if (typeof c.icons.cdn !== 'string' || (c.icons.cdn !== '' && !/^https?:\/\/[^\s"'<>]+\/$/.test(c.icons.cdn))) issues.push({ path: ['icons', 'cdn'], message: 'should be "" or an http(s) address ending in /' });
     if (issues.length) return { success: false, error: { issues } };
     return { success: true, data: c };

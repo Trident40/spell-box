@@ -213,10 +213,9 @@
 #inventory footer { position: absolute; left: clamp(18px, 2.2vw, 42px); right: clamp(18px, 2.2vw, 42px); bottom: 18px; display: flex; align-items: center; gap: 22px; font-size: 15px; color: var(--text-dim); text-shadow: 0 1px 4px rgba(0,0,0,.9); }
 .hints { display: flex; gap: 18px; flex-wrap: wrap; }
 .hints span { display: inline-flex; align-items: center; gap: 6px; font-style: italic; }
-.msg { flex: 1; text-align: center; color: var(--err); font-style: italic; font-size: 17px; opacity: 0; transition: opacity .2s; }
+.msg { text-align: center; color: var(--err); font-style: italic; font-size: 17px; opacity: 0; transition: opacity .2s; }
 .msg.ok { color: var(--gold-hi); }
 .msg.on { opacity: 1; }
-.msg.shake { animation: shake .36s var(--ease); }
 @keyframes shake { 20% { transform: translateX(-5px); } 45% { transform: translateX(4px); } 70% { transform: translateX(-2px); } }
 .credit { font-size: 13px; font-style: italic; color: rgba(169,159,138,.55); white-space: nowrap; }
 .close { position: absolute; top: 14px; right: 14px; width: 34px; height: 34px; cursor: pointer; color: var(--text-dim); background: rgba(8,9,20,.6); border: 1px solid var(--hairline); border-radius: 50%; transition: all .2s; z-index: 3; }
@@ -291,3 +290,109 @@
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes fade-out { to { opacity: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+
+/* ---------------- things you shouldn't be caught with ---------------- */
+/* A wax-red corner, small enough not to shout across the room but there when you look. */
+.cell .illicit { position: absolute; right: 0; top: 0; width: 0; height: 0; border-style: solid; border-width: 0 13px 13px 0; border-color: transparent #b8493c transparent transparent; border-top-right-radius: 2px; filter: drop-shadow(0 0 4px rgba(224,103,90,.55)); pointer-events: none; }
+.cell.flagged.full { border-color: rgba(200,90,76,.42); }
+.tip.illicit { box-shadow: 0 16px 40px rgba(0,0,0,.6), inset 0 0 30px rgba(120,80,20,.25), inset 0 0 0 1px rgba(150,50,38,.6); }
+.tip .ttags { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 7px; }
+.tip .ttag { padding: 1px 7px 0; border-radius: 2px; font-family: var(--display); font-size: 9.5px; letter-spacing: .12em; text-transform: uppercase; color: #5b3a0c; background: rgba(138,90,23,.16); box-shadow: inset 0 0 0 1px rgba(138,90,23,.4); }
+.tip .ttag.quiet { color: #6d5330; background: none; box-shadow: inset 0 0 0 1px rgba(120,80,20,.25); }
+.tip .ttag.bad { color: #f6e6dc; background: #9c3a2e; box-shadow: none; }
+.tip .twarn { color: #8f2f23; font-size: 14.5px; margin-top: -2px; }
+.tip .tnotes { display: grid; gap: 2px; margin: 0 0 8px; font-size: 14.5px; }
+.tip .tnote { display: flex; justify-content: space-between; gap: 12px; color: #5b4120; }
+.tip .tnote b { font-weight: 600; color: var(--parchment-ink); text-align: right; overflow-wrap: anywhere; font-variant-numeric: lining-nums tabular-nums; }
+
+/* ---------------- "no": the slot it was about shakes its head ---------------- */
+.cell.refused { animation: refused .5s var(--ease); border-color: var(--err) !important; }
+@keyframes refused {
+  0% { box-shadow: 0 0 0 1px var(--err), 0 0 22px rgba(224,103,90,.55); transform: translateX(0); }
+  20% { transform: translateX(-4px); } 45% { transform: translateX(3px); } 70% { transform: translateX(-2px); }
+  100% { box-shadow: 0 0 0 1px transparent; transform: none; }
+}
+/* The reason, where the eye already is: a plaque over the footer instead of a line lost among the key hints. */
+.msg { position: fixed; left: 50%; top: clamp(12px, 1.5vw, 28px); transform: translateX(-50%); flex: none; max-width: min(620px, 60vw); padding: 7px 18px 8px; border-radius: 3px; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: linear-gradient(180deg, rgba(40,16,16,.96), rgba(20,8,10,.96)); border: 1px solid rgba(224,103,90,.55); box-shadow: 0 14px 34px rgba(0,0,0,.6); color: #f2b3a8; z-index: 12; }
+.msg.ok { background: linear-gradient(180deg, rgba(30,28,16,.96), rgba(14,13,8,.96)); border-color: rgba(212,175,55,.55); }
+.msg.shake { animation: msg-shake .36s var(--ease); }
+@keyframes msg-shake { 20% { transform: translateX(calc(-50% - 5px)); } 45% { transform: translateX(calc(-50% + 4px)); } 70% { transform: translateX(calc(-50% - 2px)); } }
+.hints { flex: 1; }
+
+/* ---------------- menu rows that can't be used right now ---------------- */
+.ctx .row.off { cursor: default; color: rgba(169,159,138,.55); }
+.ctx .row.off:hover { background: none; color: rgba(169,159,138,.55); }
+.ctx .row.off em { font-size: 13.5px; color: rgba(169,159,138,.7); }
+.qcard .who-hint { margin: 4px 0 0; font-style: italic; font-size: 15px; color: var(--text-dim); }
+.people .nobody { margin: 6px 0; font-style: italic; color: var(--text-dim); }
+.who:hover { border-color: rgba(244,220,138,.5); }
+
+/* ---------------- staff: trunks & chests, the wardrobe ---------------- */
+.tool-btn.staff { margin-left: auto; width: 34px; height: 34px; padding: 0; border-radius: 50%; flex: none; }
+.tool-btn.staff svg { width: 17px; height: 17px; }
+.tool-btn.danger { color: #f2b3a8; border-color: rgba(224,103,90,.6); background: rgba(224,103,90,.1); }
+.tool-btn:disabled { opacity: .45; cursor: default; }
+.scard { position: relative; width: min(780px, calc(100vw - 48px)); height: min(700px, calc(100vh - 40px)); display: flex; flex-direction: column; gap: 12px; padding: 24px 26px 18px; background: linear-gradient(180deg, rgba(24,26,52,.98), rgba(9,10,22,.98)); border: 1px solid rgba(212,175,55,.4); box-shadow: 0 30px 90px rgba(0,0,0,.75); animation: rise .2s var(--ease); --corner: 18px; }
+.scard > h3 { margin: 0; font-family: var(--display); font-weight: 500; font-size: 17px; letter-spacing: .16em; text-transform: uppercase; color: var(--gold-hi); }
+.scard .close { top: 12px; right: 12px; width: 30px; height: 30px; }
+.sbody { display: flex; flex-direction: column; gap: 10px; min-height: 0; flex: 1; }
+.sbody h4 { margin: 4px 0 0; font-family: var(--display); font-weight: 500; font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: var(--gold); }
+.slead { margin: 0; font-style: italic; font-size: 16px; line-height: 1.3; color: var(--text-dim); }
+.shead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.shead .tool-btn { height: 30px; }
+.scount { font-style: italic; font-size: 14px; color: var(--text-dim); }
+.sform { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 14px; align-items: start; }
+.sform.two { align-items: center; }
+.sform .field.go { align-self: end; }
+.seg .fr { height: 44px; }
+.sform.two { grid-template-columns: 1fr 1fr; }
+.sform .field.wide { grid-column: span 2; }
+.sform .field.go { grid-column: 4; }
+.sform .field > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sform .field.go .btn { width: 100%; white-space: nowrap; }
+.sform .input { width: 100%; min-width: 0; }
+.seg { display: flex; border: 1px solid rgba(212,175,55,.25); border-radius: 2px; overflow: hidden; }
+.seg .fr { flex: 1; padding: 7px 10px; white-space: nowrap; }
+.shint { margin: 0; align-self: center; font-style: italic; font-size: 15px; line-height: 1.25; color: var(--text-dim); }
+.slist { display: grid; gap: 6px; align-content: start; overflow-y: auto; flex: 1 1 0; min-height: 58px; padding-right: 4px; }
+.slist.worn { flex: 0 0 auto; max-height: 118px; }
+.srow { display: grid; grid-template-columns: minmax(0, 1fr) 210px 74px 104px; align-items: center; gap: 12px; padding: 7px 10px; background: rgba(0,0,0,.28); border: 1px solid rgba(212,175,55,.14); border-radius: 2px; }
+.srow.gearrow { grid-template-columns: minmax(0, 1fr) 130px 270px; }
+.sacts { display: flex; justify-content: flex-end; gap: 8px; }
+.sacts .tool-btn { flex: 0 1 auto; min-width: 0; }
+.srow .tool-btn { height: 30px; }
+.sname { display: grid; min-width: 0; }
+.sname b { font-weight: 600; font-size: 17px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sname code { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: rgba(169,159,138,.8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.smeta { display: grid; min-width: 0; font-size: 14.5px; color: var(--text-dim); }
+.smeta span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.smeta .swho { color: var(--gold); font-style: italic; }
+.saway { text-align: right; font-family: var(--display); font-size: 11px; letter-spacing: .08em; color: var(--text-dim); white-space: nowrap; font-variant-numeric: lining-nums tabular-nums; }
+.sempty { margin: 8px 2px; font-style: italic; color: var(--text-dim); font-size: 15.5px; }
+.snote { min-height: 22px; font-style: italic; font-size: 16px; color: var(--gold-hi); opacity: 0; transition: opacity .2s; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snote.on { opacity: 1; }
+.snote.err { color: #f2b3a8; }
+
+/* ---------------- smaller screens (720p, 768p, 900p) ---------------- */
+/* Between the two panels there isn't room for a name beside each socket: the sockets become plain
+   round slots (the tooltip still says what's in them) and the mirror keeps its width. */
+@media (max-width: 1500px) {
+  .gear { width: auto; padding: 5px; gap: 0; }
+  .gear .gl { display: none; }
+  .turn > span { display: none; }
+  .turn { gap: 8px; }
+  .framing { margin-left: 4px; }
+  .titles h2 { font-size: 19px; max-width: 100%; }
+  .side .titles h2 { font-size: 16px; }
+  .panel { padding: 18px 18px 16px; gap: 11px; }
+  .hints { gap: 12px; font-size: 14px; }
+  .credit { display: none; }
+}
+@media (max-height: 800px) {
+  .scard { padding: 18px 22px 14px; gap: 9px; }
+  .empty { min-height: 220px; }
+}
+/* Dragging: the slots under the pointer change, nothing else needs repainting. */
+#inventory.dragging .cell { transition: border-color .08s, opacity .12s; }
+.dragghost { contain: layout style; }
