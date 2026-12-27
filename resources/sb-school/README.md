@@ -8,6 +8,21 @@ Leave this resource out and you've got an adults-only server: set `characters.st
 
 The full write-up (every setting and command) is on the docs site, under Modules > sb-school. The short version:
 
+## The school planner
+
+Press **F3** (or type `/school`) and the planner opens: one screen for everything that used to be read out of the chat.
+
+- **Timetable.** The rolling day with the class that's on now and your next one picked out, where each is, a countdown to the bell, lunch and curfew. *Show me the way* puts up the gold route (what `/nextclass` does), *Point Me* casts the Four-Point Spell (`/pointme`), and there are one-click routes to your common room, the library and the Great Hall.
+- **House Cup.** The four hourglasses with this term's points, who leads, the latest awards and deductions with their reasons, and what you've earned for your house this term and over all your years.
+- **My record.** Your year and how far through it you are, every subject with lessons passed and what comes next, O.W.L. and N.E.W.T. grades, spells mastered, and buttons to practise a spell, study a missed lesson or enrol in an elective.
+- **Staff.** Only for those who can already do these by command: professors and staff (`school.teach`, `school.points`, `school.housecup`) and prefects. Start a class from a drop-down of subjects and lessons, see who's seated, mark a student present, dismiss (with or without a pass), give or take house points from a student picked from a list with the nearby ones first, pass a lesson, hand out or lift a detention, and see who's out of bed.
+
+Every button runs the same code as its chat command, checked on the server, so the limits are the same (50 points a go for staff, 5 for prefects, and so on). The chat commands all still work. `/timetable`, `/housecup`, `/housepoints`, `/subjects`, and `/points`, `/class` and `/transcript` typed on their own open the planner on the right page for players who have it, and answer in chat otherwise.
+
+Players can move the key under the game's Controls. `planner.key` in `school.json` changes the default, and `planner.enabled: false` switches the screen off altogether. The planner needs sb-ui.
+
+With sb-3rdeye running, professors and prefects looking at a student also get **Mark present**, **Give detention**, **Lift detention** and **Open in the school planner** (sb-3rdeye's own **Award / Take house points** is still there). Without sb-3rdeye nothing changes.
+
 ## The school day
 
 A 4 hour cycle that repeats around the clock: 5 classes of 15 minutes, lunch, 5 more classes, free time, curfew. The game clock follows it (morning lessons in daylight, curfew at night) and the Great Hall tables are laid to match.
@@ -50,6 +65,8 @@ import { getSchool } from '@spellbox/sdk';
 getSchool()?.awardPoints(player, 10, 'won the duelling club');
 getSchool()?.guide(player, 'library');
 const record = await getSchool()?.transcript(citizenId);
+await getSchool()?.planner.open(player, 'cup');   // false when they have no planner: say it in chat instead
+const latest = getSchool()?.pointsLog(10);        // this term's newest awards and deductions
 ```
 
 It fires `player:sorted`, `player:lessonPassed`, `player:examRecorded`, `player:yearAdvanced`, `player:graduated`, `school:classStarted`, `school:classEnded` and `school:houseCupWon` on the shared bus.
