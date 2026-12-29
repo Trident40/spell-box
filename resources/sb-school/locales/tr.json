@@ -550,5 +550,10 @@
   "school.place.common_gryffindor": "Gryffindor ortak salonu",
   "school.place.common_hufflepuff": "Hufflepuff ortak salonu",
   "school.place.common_ravenclaw": "Ravenclaw ortak salonu",
-  "school.place.common_slytherin": "Slytherin ortak salonu"
+  "school.place.common_slytherin": "Slytherin ortak salonu",
+  "school.usage.exam": "Kullanım: /exam <id> owl|newt <subject> <O|E|A|P|D|T>",
+  "school.usage.schoolrole": "Kullanım: /schoolrole <id> add|remove <role>",
+  "school.usage.placeUse": "Kullanım: /place use <id> <game room>, örneğin /place use potions HOG_Class_Potions. /place rooms odaları listeler.",
+  "school.usage.place": "Kullanım: /place set <id> [radius in metres] | /place use <id> <game room> | /place clear <id> | /place list | /place here | /place rooms [filter]",
+  "school.usage.class": "Kullanım: /class start <subject> [lesson] | /class end <subject> [pass] | /class present <id> [subject] | /class list"
 }

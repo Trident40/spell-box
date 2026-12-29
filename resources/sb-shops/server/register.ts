@@ -1256,7 +1256,7 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
     say(source, `Opened ${describe(s)}`);
   }
 
-  sb.commands.register('shopadmin', { help: 'Shops: create, move, remove, list, open, rename, type, supplier, restock, price, reach, setowner, evict', permission: 'admin.shops' }, async (p, args, source) => {
+  sb.commands.register('shopadmin', { help: 'shops.cmd.shopadmin', permission: 'admin.shops' }, async (p, args, source) => {
     const [sub, id, ...rest] = args;
     const s = id ? shops.get(id) : undefined;
     const need = () => { say(source, id ? `No shop called ${id}. Try /shopadmin list.` : `Which shop? /shopadmin ${sub} <id>`); };

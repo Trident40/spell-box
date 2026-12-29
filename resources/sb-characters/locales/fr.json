@@ -188,5 +188,9 @@
   "characters.spawn.gone": "Ce lieu ne t'est plus ouvert. Choisis-en un autre.",
   "characters.spawn.spot.hogsmeade": "Pré-au-Lard",
   "characters.spawn.spot.great_hall": "La Grande Salle",
-  "characters.chat.spawnHelp": "Tu peux te réveiller à : {list}. Essaie /play <emplacement> <lieu>."
+  "characters.chat.spawnHelp": "Tu peux te réveiller à : {list}. Essaie /play <emplacement> <lieu>.",
+  "characters.cmd.creatorspot": "Utiliser votre position pour la sélection du personnage",
+  "characters.cmd.spawnspot": "Lieux de réveil: /spawnspot add <id> <name> | remove <id> | list",
+  "characters.usage.spawnspotAdd": "Utilisation: /spawnspot add <id> <name>. L’identifiant ne peut contenir que des minuscules, des chiffres et _.",
+  "characters.usage.spawnspot": "Utilisation: /spawnspot add <id> <name> | remove <id> | list"
 }

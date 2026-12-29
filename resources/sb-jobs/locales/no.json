@@ -302,5 +302,7 @@
   "jobs.place.greenhouse_2": "Drivhuset, bed 2",
   "jobs.place.greenhouse_3": "Drivhuset, bed 3",
   "jobs.place.greenhouse_4": "Drivhuset, bed 4",
-  "jobs.place.greenhouse_5": "Drivhuset, bed 5"
+  "jobs.place.greenhouse_5": "Drivhuset, bed 5",
+  "jobs.cmd.jobpoint": "/jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]: Oppgavepunkter for jobbrunder",
+  "jobs.usage.jobpoint": "Bruk: /jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]"
 }

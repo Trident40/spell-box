@@ -188,5 +188,9 @@
   "characters.spawn.gone": "Quel posto non è più disponibile per te. Scegline un altro.",
   "characters.spawn.spot.hogsmeade": "Hogsmeade",
   "characters.spawn.spot.great_hall": "La Sala Grande",
-  "characters.chat.spawnHelp": "Puoi svegliarti a: {list}. Prova /play <slot> <dove>."
+  "characters.chat.spawnHelp": "Puoi svegliarti a: {list}. Prova /play <slot> <dove>.",
+  "characters.cmd.creatorspot": "Usare la posizione attuale per la schermata del personaggio",
+  "characters.cmd.spawnspot": "Luoghi di risveglio: /spawnspot add <id> <name> | remove <id> | list",
+  "characters.usage.spawnspotAdd": "Uso: /spawnspot add <id> <name>. L’ID può contenere solo minuscole, numeri e _.",
+  "characters.usage.spawnspot": "Uso: /spawnspot add <id> <name> | remove <id> | list"
 }

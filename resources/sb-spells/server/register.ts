@@ -199,7 +199,7 @@ export function register(sb: SpellBoxServerApi, options: SpellsOptions): SpellBo
   });
 
   sb.commands.register('teachspell', { help: '/teachspell <id> <spell>', permission: 'school.teach' }, (_p, args, source) => {
-    if (!args[0] || !args[1]) return say(source, 'Usage: /teachspell <id> <spell>, where <id> is their session number from /id');
+    if (!args[0] || !args[1]) return say(source, sb.i18n.t(source, 'spells.usage.teachspell'));
     const t = sb.findPlayer(args[0]);
     if (!t) return say(source, `Nobody with a character in play matches ${args[0] ?? '?'}. Use their session number from /id.`);
     // "accio" teaches Accio, the same spell the lesson teaches, not a second one the game has never heard of.
@@ -208,7 +208,7 @@ export function register(sb: SpellBoxServerApi, options: SpellsOptions): SpellBo
   });
 
   sb.commands.register('forgetspell', { help: '/forgetspell <id> <spell>', permission: 'school.teach' }, (_p, args, source) => {
-    if (!args[0] || !args[1]) return say(source, 'Usage: /forgetspell <id> <spell>, where <id> is their session number from /id');
+    if (!args[0] || !args[1]) return say(source, sb.i18n.t(source, 'spells.usage.forgetspell'));
     const t = sb.findPlayer(args[0]);
     if (!t) return say(source, `Nobody with a character in play matches ${args[0] ?? '?'}. Use their session number from /id.`);
     const spell = canonical(args[1], list(t)) ?? args[1];

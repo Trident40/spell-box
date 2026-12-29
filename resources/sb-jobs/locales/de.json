@@ -302,5 +302,7 @@
   "jobs.place.greenhouse_2": "Gewächshaus, Beet 2",
   "jobs.place.greenhouse_3": "Gewächshaus, Beet 3",
   "jobs.place.greenhouse_4": "Gewächshaus, Beet 4",
-  "jobs.place.greenhouse_5": "Gewächshaus, Beet 5"
+  "jobs.place.greenhouse_5": "Gewächshaus, Beet 5",
+  "jobs.cmd.jobpoint": "/jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]: Aufgabenpunkte für Arbeitsrunden",
+  "jobs.usage.jobpoint": "Verwendung: /jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]"
 }

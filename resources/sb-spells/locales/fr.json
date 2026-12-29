@@ -27,5 +27,7 @@
   "spells.book.keys.chapters": "chapitres",
   "spells.book.keys.filter": "filtre",
   "spells.book.keys.search": "chercher",
-  "spells.book.keys.close": "fermer"
+  "spells.book.keys.close": "fermer",
+  "spells.usage.teachspell": "Utilisation: /teachspell <id> <spell>, <id> est le numéro de session indiqué par /id",
+  "spells.usage.forgetspell": "Utilisation: /forgetspell <id> <spell>, <id> est le numéro de session indiqué par /id"
 }

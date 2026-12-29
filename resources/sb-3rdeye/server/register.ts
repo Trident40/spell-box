@@ -643,7 +643,7 @@ export function register(sb: SpellBoxServerApi, options: EyeOptions): ThirdEye {
     else if (args[0] === 'debug') { config.debug = !config.debug; log.info(`debug ${config.debug ? 'on' : 'off'}`); }
     else log.info('usage: 3rdeye list | 3rdeye debug');
   });
-  sb.commands.register('3rdeye', { help: '/3rdeye list | debug: what the 3rd eye knows about (staff)', permission: 'admin.3rdeye' }, (_p, args, source) => {
+  sb.commands.register('3rdeye', { help: 'eye.cmd.3rdeye', permission: 'admin.3rdeye' }, (_p, args, source) => {
     if (args[0] === 'debug') {
       config.debug = !config.debug;
       for (const p of sb.getPlayers()) p.push(EV.config, hello(p));

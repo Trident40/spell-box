@@ -279,5 +279,6 @@
   "inventory.ui.staff.give": "Geef mij er één",
   "inventory.ui.staff.added": "Nu draagbaar: {name}",
   "inventory.ui.staff.gave": "In je tas: {name}",
-  "inventory.ui.staff.noLimit": "Geen"
+  "inventory.ui.staff.noLimit": "Geen",
+  "inventory.cmd.gearids": "/gearids [filter]: Kleding-ID’s voor wardrobe.json"
 }

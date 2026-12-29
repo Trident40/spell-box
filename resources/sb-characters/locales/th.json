@@ -188,5 +188,9 @@
   "characters.spawn.gone": "ที่นั่นไม่เปิดให้คุณแล้ว เลือกที่อื่นนะ",
   "characters.spawn.spot.hogsmeade": "ฮอกส์มี้ด",
   "characters.spawn.spot.great_hall": "ห้องโถงใหญ่",
-  "characters.chat.spawnHelp": "คุณตื่นได้ที่: {list} ลองพิมพ์ /play <ช่อง> <ที่>"
+  "characters.chat.spawnHelp": "คุณตื่นได้ที่: {list} ลองพิมพ์ /play <ช่อง> <ที่>",
+  "characters.cmd.creatorspot": "ใช้ตำแหน่งปัจจุบันเป็นฉากหน้าตัวละคร",
+  "characters.cmd.spawnspot": "จุดตื่นนอน: /spawnspot add <id> <name> | remove <id> | list",
+  "characters.usage.spawnspotAdd": "วิธีใช้: /spawnspot add <id> <name>. รหัสใช้ได้เฉพาะอักษรอังกฤษตัวเล็ก ตัวเลข และ _",
+  "characters.usage.spawnspot": "วิธีใช้: /spawnspot add <id> <name> | remove <id> | list"
 }

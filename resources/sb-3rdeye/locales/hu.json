@@ -96,5 +96,6 @@
   "eye.ui.hintBack": "<b>Backspace</b>: vissza",
   "eye.ui.hintQuick": "<b>Kattints</b> a végrehajtáshoz",
   "eye.ui.hintPickNumbers": "<b>Kattints</b> vagy <b>1–{n}</b>",
-  "eye.ui.hintLatched": "A szem gombja újra: bezárás"
+  "eye.ui.hintLatched": "A szem gombja újra: bezárás",
+  "eye.cmd.3rdeye": "/3rdeye list | debug: A harmadik szem által felismert célok (személyzet)"
 }

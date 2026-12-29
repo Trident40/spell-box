@@ -550,5 +550,10 @@
   "school.place.common_gryffindor": "de leerlingenkamer van Griffoendor",
   "school.place.common_hufflepuff": "de leerlingenkamer van Huffelpuf",
   "school.place.common_ravenclaw": "de leerlingenkamer van Ravenklauw",
-  "school.place.common_slytherin": "de leerlingenkamer van Zwadderich"
+  "school.place.common_slytherin": "de leerlingenkamer van Zwadderich",
+  "school.usage.exam": "Gebruik: /exam <id> owl|newt <subject> <O|E|A|P|D|T>",
+  "school.usage.schoolrole": "Gebruik: /schoolrole <id> add|remove <role>",
+  "school.usage.placeUse": "Gebruik: /place use <id> <game room>, bijvoorbeeld /place use potions HOG_Class_Potions. /place rooms toont alle kamers.",
+  "school.usage.place": "Gebruik: /place set <id> [radius in metres] | /place use <id> <game room> | /place clear <id> | /place list | /place here | /place rooms [filter]",
+  "school.usage.class": "Gebruik: /class start <subject> [lesson] | /class end <subject> [pass] | /class present <id> [subject] | /class list"
 }

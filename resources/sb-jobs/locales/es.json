@@ -302,5 +302,7 @@
   "jobs.place.greenhouse_2": "Invernadero, bancal 2",
   "jobs.place.greenhouse_3": "Invernadero, bancal 3",
   "jobs.place.greenhouse_4": "Invernadero, bancal 4",
-  "jobs.place.greenhouse_5": "Invernadero, bancal 5"
+  "jobs.place.greenhouse_5": "Invernadero, bancal 5",
+  "jobs.cmd.jobpoint": "/jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]: Puntos de tarea para rondas de trabajo",
+  "jobs.usage.jobpoint": "Uso: /jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]"
 }

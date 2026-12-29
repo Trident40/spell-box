@@ -331,5 +331,7 @@
   "auror.ui.kind.brewing": "ปรุงยาต้องห้าม",
   "auror.ui.kind.trafficking": "ตลาดมืด",
   "auror.ui.kind.contraband": "ของเถื่อน",
-  "auror.ui.kind.report": "รายงาน"
+  "auror.ui.kind.report": "รายงาน",
+  "auror.cmd.release": "/release <id>: แก้มัด ปล่อยตัว และคืนไม้กายสิทธิ์ (ทีมงาน)",
+  "auror.cmd.clearrecord": "/clearrecord <id or citizen id>: อภัยโทษทุกคดีและยกเลิกหมายจับ (ทีมงาน)"
 }

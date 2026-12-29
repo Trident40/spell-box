@@ -602,7 +602,7 @@ export async function register(sb: SpellBoxServerApi, options: LevelingOptions):
     const [target, n, ...why] = args;
     const p = sb.findPlayer(target);
     const amount = Number(n);
-    if (!p || !Number.isFinite(amount) || amount === 0) return say(source, 'Usage: /givexp <id> <amount> [reason] (negative takes XP away)');
+    if (!p || !Number.isFinite(amount) || amount === 0) return say(source, sb.i18n.t(source, 'leveling.usage.givexp'));
     const reason = why.join(' ').slice(0, 60) || 'A gift from the staff';
     if (amount > 0) {
       const r = api.addXp(p, amount, reason, { skipModifiers: true });
@@ -616,12 +616,12 @@ export async function register(sb: SpellBoxServerApi, options: LevelingOptions):
   sb.commands.register('setlevel', { help: '/setlevel <id> <level>', permission: ADMIN }, (_p, args, source) => {
     const p = sb.findPlayer(args[0]);
     const level = Number(args[1]);
-    if (!p || !Number.isInteger(level)) return say(source, `Usage: /setlevel <id> <level 1-${config.maxLevel}>`);
+    if (!p || !Number.isInteger(level)) return say(source, sb.i18n.t(source, 'leveling.usage.setlevel', { maxLevel: config.maxLevel }));
     const r = api.setLevel(p, level, 'Set by staff');
     say(source, `${name(p)} is now level ${r.level}.`);
   });
 
-  sb.commands.register('levelfx', { help: '/levelfx [list | <number> | <path>]: try level-up effects on yourself', permission: ADMIN }, (p, args, source) => {
+  sb.commands.register('levelfx', { help: 'leveling.cmd.levelfx', permission: ADMIN }, (p, args, source) => {
     const list = world ? world.effects() : [];
     const arg = args[0];
     if (arg === 'list') {

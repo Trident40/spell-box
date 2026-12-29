@@ -296,5 +296,6 @@
   "core.item.firewhisky": "Ildwhisky",
   "core.item.cherry_soda": "Kirsebærsirup med soda",
   "core.item.hot_chocolate": "Varm sjokolade",
-  "core.item.tea": "Kopp te"
+  "core.item.tea": "Kopp te",
+  "shops.cmd.shopadmin": "Butikker: create, move, remove, list, open, rename, type, supplier, restock, price, reach, setowner, evict"
 }

@@ -702,11 +702,11 @@ export class Accounts {
       this.raw.getPlayer(source)?.sendChat(`${line}${a.username ? ` | ${a.username}` : ''}`);
     });
 
-    const staff = async (args: string[], say: (m: string) => void, by: string) => {
+    const staff = async (args: string[], say: (m: string) => void, by: string, source?: number) => {
       const [action, ...rest] = args;
       const who = rest.join(' ');
       if (!action || !who || !['info', 'unlock', 'reset', 'unlink'].includes(action)) {
-        say('Usage: sbaccount info|unlock|reset|unlink <SB-id, username, ArcaneMP id or session number>');
+        say(source === undefined ? 'Usage: sbaccount info|unlock|reset|unlink <SB-id, username, ArcaneMP id or session number>' : this.i18n.t(source, 'core.usage.sbaccount'));
         return;
       }
       const user = await this.find(who);
@@ -743,7 +743,7 @@ export class Accounts {
     consoleCmds.register('sbaccount', (args) => staff(args, (m) => this.log.info(m), 'console'));
     cmds.register('sbaccount', { help: '/sbaccount info|unlock|reset|unlink <who>', permission: 'admin.accounts' }, async (_p, args, source) => {
       const p = this.raw.getPlayer(source);
-      await staff(args, (m) => p?.sendChat(m), this.get(source)?.spellboxId ?? `player ${source}`);
+      await staff(args, (m) => p?.sendChat(m), this.get(source)?.spellboxId ?? `player ${source}`, source);
     });
   }
 }

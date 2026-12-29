@@ -188,5 +188,9 @@
   "characters.spawn.gone": "O yer artık sana açık değil. Başka birini seç.",
   "characters.spawn.spot.hogsmeade": "Hogsmeade",
   "characters.spawn.spot.great_hall": "Büyük Salon",
-  "characters.chat.spawnHelp": "Şuralarda uyanabilirsin: {list}. /play <yuva> <yer> dene."
+  "characters.chat.spawnHelp": "Şuralarda uyanabilirsin: {list}. /play <yuva> <yer> dene.",
+  "characters.cmd.creatorspot": "Karakter ekranı için bulunduğun konumu kullan",
+  "characters.cmd.spawnspot": "Uyanma noktaları: /spawnspot add <id> <name> | remove <id> | list",
+  "characters.usage.spawnspotAdd": "Kullanım: /spawnspot add <id> <name>. Kimlik yalnızca küçük harf, rakam ve _ içerebilir.",
+  "characters.usage.spawnspot": "Kullanım: /spawnspot add <id> <name> | remove <id> | list"
 }

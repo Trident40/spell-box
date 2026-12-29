@@ -160,5 +160,8 @@
   "core.job.hogwarts_staff.2": "Diretor da Casa",
   "core.job.hogwarts_staff.3": "Diretor",
   "core.gang.none": "Nenhuma",
-  "core.gang.none.0": "Nenhuma"
+  "core.gang.none.0": "Nenhuma",
+  "core.usage.sbaccount": "Uso: sbaccount info|unlock|reset|unlink <ID SB, nome de usuário, ID ArcaneMP ou número da sessão>",
+  "core.cmd.testerror": "Gerar um erro para testar a caixa vermelha: server, client, page | all",
+  "core.usage.testerror": "Uso: /testerror [server|client|page|all]"
 }

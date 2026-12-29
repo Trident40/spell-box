@@ -296,5 +296,6 @@
   "core.item.firewhisky": "Ateşviskisi",
   "core.item.cherry_soda": "Vişne Şuruplu Soda",
   "core.item.hot_chocolate": "Sıcak Çikolata",
-  "core.item.tea": "Bir Fincan Çay"
+  "core.item.tea": "Bir Fincan Çay",
+  "shops.cmd.shopadmin": "Dükkânlar: create, move, remove, list, open, rename, type, supplier, restock, price, reach, setowner, evict"
 }

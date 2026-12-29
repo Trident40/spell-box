@@ -27,5 +27,7 @@
   "spells.book.keys.chapters": "บท",
   "spells.book.keys.filter": "ตัวกรอง",
   "spells.book.keys.search": "ค้นหา",
-  "spells.book.keys.close": "ปิด"
+  "spells.book.keys.close": "ปิด",
+  "spells.usage.teachspell": "วิธีใช้: /teachspell <id> <spell>, <id> คือหมายเลขเซสชันที่ดูได้จาก /id",
+  "spells.usage.forgetspell": "วิธีใช้: /forgetspell <id> <spell>, <id> คือหมายเลขเซสชันที่ดูได้จาก /id"
 }

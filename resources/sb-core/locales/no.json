@@ -160,5 +160,8 @@
   "core.job.hogwarts_staff.2": "Husleder",
   "core.job.hogwarts_staff.3": "Rektor",
   "core.gang.none": "Ingen",
-  "core.gang.none.0": "Ingen"
+  "core.gang.none.0": "Ingen",
+  "core.usage.sbaccount": "Bruk: sbaccount info|unlock|reset|unlink <SB-ID, brukernavn, ArcaneMP-ID eller øktnummer>",
+  "core.cmd.testerror": "Lag en testfeil for å sjekke den røde feilboksen: server, client, page | all",
+  "core.usage.testerror": "Bruk: /testerror [server|client|page|all]"
 }

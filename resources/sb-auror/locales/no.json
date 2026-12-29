@@ -331,5 +331,7 @@
   "auror.ui.kind.brewing": "Ulovlig brygging",
   "auror.ui.kind.trafficking": "Svartebørs",
   "auror.ui.kind.contraband": "Smuglergods",
-  "auror.ui.kind.report": "Melding"
+  "auror.ui.kind.report": "Melding",
+  "auror.cmd.release": "/release <id>: Løsne bånd, løslate og gi tilbake tryllestaven (stab)",
+  "auror.cmd.clearrecord": "/clearrecord <id or citizen id>: Benåde i alle saker og oppheve arrestordrer (stab)"
 }

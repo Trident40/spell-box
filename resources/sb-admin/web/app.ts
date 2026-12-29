@@ -18,6 +18,12 @@ import type { Activity, Backend, Context, Lists, PlayerPage, PlayerRow, ReportRe
 
 useLocales(locales);
 const tw = (key: string, vars?: Record<string, string | number>) => t(`admin.web.${key}`, vars);
+function permissionTitle(id: string, fallback = '') {
+  const key = 'admin.perm.' + id.slice('admin.'.length);
+  const title = t(key);
+  return id.startsWith('admin.') && title !== key ? title : fallback;
+}
+
 const LANG_KEY = 'sbadmin.lang';
 let offered: { code: string; native: string }[] = Object.keys(locales).map((code) => ({ code, native: LANGUAGES[code]?.native ?? code }));
 let serverLanguage = 'en';
@@ -746,7 +752,7 @@ function staffScreen() {
     holders = r.holders;
     paint();
     roles.replaceChildren(...Object.entries(r.roles).map(([role, perms]) => el('div', { class: 'web-role' },
-      el('b', {}, role), el('div', { class: 'web-perms' }, ...perms.map((p) => el('code', { title: r.permissions[p] ?? '' }, p))))));
+      el('b', {}, role), el('div', { class: 'web-perms' }, ...perms.map((p) => el('code', { title: permissionTitle(p, r.permissions[p]) }, p))))));
   }
   return { root, load };
 }

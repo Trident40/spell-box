@@ -302,5 +302,7 @@
   "jobs.place.greenhouse_2": "Serra, aiuola 2",
   "jobs.place.greenhouse_3": "Serra, aiuola 3",
   "jobs.place.greenhouse_4": "Serra, aiuola 4",
-  "jobs.place.greenhouse_5": "Serra, aiuola 5"
+  "jobs.place.greenhouse_5": "Serra, aiuola 5",
+  "jobs.cmd.jobpoint": "/jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]: Punti attività per i giri di lavoro",
+  "jobs.usage.jobpoint": "Uso: /jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]"
 }

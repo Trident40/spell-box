@@ -160,5 +160,8 @@
   "core.job.hogwarts_staff.2": "Afdelingshoofd",
   "core.job.hogwarts_staff.3": "Schoolhoofd",
   "core.gang.none": "Geen",
-  "core.gang.none.0": "Geen"
+  "core.gang.none.0": "Geen",
+  "core.usage.sbaccount": "Gebruik: sbaccount info|unlock|reset|unlink <SB-ID, gebruikersnaam, ArcaneMP-ID of sessienummer>",
+  "core.cmd.testerror": "Een fout veroorzaken om het rode foutvak te testen: server, client, page | all",
+  "core.usage.testerror": "Gebruik: /testerror [server|client|page|all]"
 }

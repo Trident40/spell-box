@@ -279,5 +279,6 @@
   "inventory.ui.staff.give": "Me dê um",
   "inventory.ui.staff.added": "Agora pode ser vestido: {name}",
   "inventory.ui.staff.gave": "Na sua bolsa: {name}",
-  "inventory.ui.staff.noLimit": "Nenhum"
+  "inventory.ui.staff.noLimit": "Nenhum",
+  "inventory.cmd.gearids": "/gearids [filter]: IDs de roupas para wardrobe.json"
 }

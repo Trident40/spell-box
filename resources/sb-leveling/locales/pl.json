@@ -65,5 +65,8 @@
   "leveling.ui.toSwitch": "aby przełączać karty",
   "leveling.ui.capped": "na razie to wszystko z tego źródła",
   "leveling.ui.cappedTitle": "Tym razem bez PD",
-  "leveling.ui.keyToggle": "otwiera i zamyka ten ekran"
+  "leveling.ui.keyToggle": "otwiera i zamyka ten ekran",
+  "leveling.usage.givexp": "Użycie: /givexp <id> <amount> [reason] (Wartość ujemna odejmuje PD)",
+  "leveling.usage.setlevel": "Użycie: /setlevel <id> <level 1-{maxLevel}>",
+  "leveling.cmd.levelfx": "/levelfx [list | <number> | <path>]: Wypróbuj na sobie efekty awansu"
 }

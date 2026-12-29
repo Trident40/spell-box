@@ -65,5 +65,8 @@
   "leveling.ui.toSwitch": "om van tabblad te wisselen",
   "leveling.ui.capped": "meer levert dit voorlopig niet op",
   "leveling.ui.cappedTitle": "Deze keer geen XP",
-  "leveling.ui.keyToggle": "opent en sluit dit"
+  "leveling.ui.keyToggle": "opent en sluit dit",
+  "leveling.usage.givexp": "Gebruik: /givexp <id> <amount> [reason] (Een negatieve waarde trekt XP af)",
+  "leveling.usage.setlevel": "Gebruik: /setlevel <id> <level 1-{maxLevel}>",
+  "leveling.cmd.levelfx": "/levelfx [list | <number> | <path>]: Effecten van een hoger niveau op jezelf testen"
 }

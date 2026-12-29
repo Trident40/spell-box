@@ -160,5 +160,8 @@
   "core.job.hogwarts_staff.2": "Házvezető tanár",
   "core.job.hogwarts_staff.3": "Igazgató",
   "core.gang.none": "Nincs",
-  "core.gang.none.0": "Nincs"
+  "core.gang.none.0": "Nincs",
+  "core.usage.sbaccount": "Használat: sbaccount info|unlock|reset|unlink <SB-azonosító, felhasználónév, ArcaneMP-azonosító vagy munkamenetszám>",
+  "core.cmd.testerror": "Próbahiba előidézése a piros hibadoboz ellenőrzéséhez: server, client, page | all",
+  "core.usage.testerror": "Használat: /testerror [server|client|page|all]"
 }

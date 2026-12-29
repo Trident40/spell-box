@@ -331,5 +331,7 @@
   "auror.ui.kind.brewing": "Nielegalne warzenie",
   "auror.ui.kind.trafficking": "Czarny rynek",
   "auror.ui.kind.contraband": "Kontrabanda",
-  "auror.ui.kind.report": "Zgłoszenie"
+  "auror.ui.kind.report": "Zgłoszenie",
+  "auror.cmd.release": "/release <id>: Rozwiąż, zwolnij z aresztu i oddaj różdżkę (administracja)",
+  "auror.cmd.clearrecord": "/clearrecord <id or citizen id>: Ułaskaw we wszystkich sprawach i anuluj nakazy aresztowania (administracja)"
 }

@@ -279,5 +279,6 @@
   "inventory.ui.staff.give": "Dammene uno",
   "inventory.ui.staff.added": "Ora indossabile: {name}",
   "inventory.ui.staff.gave": "Nella tua bisaccia: {name}",
-  "inventory.ui.staff.noLimit": "Nessuno"
+  "inventory.ui.staff.noLimit": "Nessuno",
+  "inventory.cmd.gearids": "/gearids [filter]: ID degli abiti per wardrobe.json"
 }

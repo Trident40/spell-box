@@ -331,5 +331,7 @@
   "auror.ui.kind.brewing": "Preparazione illecita",
   "auror.ui.kind.trafficking": "Mercato nero",
   "auror.ui.kind.contraband": "Contrabbando",
-  "auror.ui.kind.report": "Segnalazione"
+  "auror.ui.kind.report": "Segnalazione",
+  "auror.cmd.release": "/release <id>: Slegare, liberare e restituire la bacchetta (staff)",
+  "auror.cmd.clearrecord": "/clearrecord <id or citizen id>: Graziare per tutti i casi e revocare i mandati (staff)"
 }

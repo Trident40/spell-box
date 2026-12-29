@@ -27,5 +27,7 @@
   "spells.book.keys.chapters": "hoofdstukken",
   "spells.book.keys.filter": "filter",
   "spells.book.keys.search": "zoeken",
-  "spells.book.keys.close": "sluiten"
+  "spells.book.keys.close": "sluiten",
+  "spells.usage.teachspell": "Gebruik: /teachspell <id> <spell>, <id> is het sessienummer uit /id",
+  "spells.usage.forgetspell": "Gebruik: /forgetspell <id> <spell>, <id> is het sessienummer uit /id"
 }

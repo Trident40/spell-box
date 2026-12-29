@@ -27,5 +27,7 @@
   "spells.book.keys.chapters": "kapitler",
   "spells.book.keys.filter": "filter",
   "spells.book.keys.search": "søk",
-  "spells.book.keys.close": "lukk"
+  "spells.book.keys.close": "lukk",
+  "spells.usage.teachspell": "Bruk: /teachspell <id> <spell>, <id> er øktnummeret fra /id",
+  "spells.usage.forgetspell": "Bruk: /forgetspell <id> <spell>, <id> er øktnummeret fra /id"
 }

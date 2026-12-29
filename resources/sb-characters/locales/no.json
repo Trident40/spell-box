@@ -188,5 +188,9 @@
   "characters.spawn.gone": "Det stedet er ikke åpent for deg lenger. Velg et annet.",
   "characters.spawn.spot.hogsmeade": "Galtvang",
   "characters.spawn.spot.great_hall": "Storsalen",
-  "characters.chat.spawnHelp": "Du kan våkne her: {list}. Prøv /play <plass> <hvor>."
+  "characters.chat.spawnHelp": "Du kan våkne her: {list}. Prøv /play <plass> <hvor>.",
+  "characters.cmd.creatorspot": "Bruk posisjonen din på skjermen for figurvalg",
+  "characters.cmd.spawnspot": "Oppvåkningssteder: /spawnspot add <id> <name> | remove <id> | list",
+  "characters.usage.spawnspotAdd": "Bruk: /spawnspot add <id> <name>. ID-en kan bare inneholde små bokstaver, tall og _.",
+  "characters.usage.spawnspot": "Bruk: /spawnspot add <id> <name> | remove <id> | list"
 }

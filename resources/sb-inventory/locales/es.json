@@ -279,5 +279,6 @@
   "inventory.ui.staff.give": "Dame una",
   "inventory.ui.staff.added": "Ahora se puede llevar: {name}",
   "inventory.ui.staff.gave": "En tu morral: {name}",
-  "inventory.ui.staff.noLimit": "Ninguno"
+  "inventory.ui.staff.noLimit": "Ninguno",
+  "inventory.cmd.gearids": "/gearids [filter]: Identificadores de ropa para wardrobe.json"
 }

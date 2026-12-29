@@ -331,5 +331,7 @@
   "auror.ui.kind.brewing": "Illicit brewing",
   "auror.ui.kind.trafficking": "Black market",
   "auror.ui.kind.contraband": "Contraband",
-  "auror.ui.kind.report": "Report"
+  "auror.ui.kind.report": "Report",
+  "auror.cmd.release": "/release <id>: untie, let out of custody and give the wand back (staff)",
+  "auror.cmd.clearrecord": "/clearrecord <id or citizen id>: pardon every case and close their warrants (staff)"
 }

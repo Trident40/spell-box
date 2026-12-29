@@ -302,5 +302,7 @@
   "jobs.place.greenhouse_2": "Kas, bed 2",
   "jobs.place.greenhouse_3": "Kas, bed 3",
   "jobs.place.greenhouse_4": "Kas, bed 4",
-  "jobs.place.greenhouse_5": "Kas, bed 5"
+  "jobs.place.greenhouse_5": "Kas, bed 5",
+  "jobs.cmd.jobpoint": "/jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]: Taakpunten voor werkrondes",
+  "jobs.usage.jobpoint": "Gebruik: /jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]"
 }

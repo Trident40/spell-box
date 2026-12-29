@@ -550,5 +550,10 @@
   "school.place.common_gryffindor": "Salão comunal da Grifinória",
   "school.place.common_hufflepuff": "Salão comunal da Lufa-Lufa",
   "school.place.common_ravenclaw": "Salão comunal da Corvinal",
-  "school.place.common_slytherin": "Salão comunal da Sonserina"
+  "school.place.common_slytherin": "Salão comunal da Sonserina",
+  "school.usage.exam": "Uso: /exam <id> owl|newt <subject> <O|E|A|P|D|T>",
+  "school.usage.schoolrole": "Uso: /schoolrole <id> add|remove <role>",
+  "school.usage.placeUse": "Uso: /place use <id> <game room>, por exemplo /place use potions HOG_Class_Potions. /place rooms lista as salas.",
+  "school.usage.place": "Uso: /place set <id> [radius in metres] | /place use <id> <game room> | /place clear <id> | /place list | /place here | /place rooms [filter]",
+  "school.usage.class": "Uso: /class start <subject> [lesson] | /class end <subject> [pass] | /class present <id> [subject] | /class list"
 }

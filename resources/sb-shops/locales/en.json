@@ -296,5 +296,6 @@
   "core.item.firewhisky": "Firewhisky",
   "core.item.cherry_soda": "Cherry Syrup and Soda",
   "core.item.hot_chocolate": "Hot Chocolate",
-  "core.item.tea": "Cup of Tea"
+  "core.item.tea": "Cup of Tea",
+  "shops.cmd.shopadmin": "Shops: create, move, remove, list, open, rename, type, supplier, restock, price, reach, setowner, evict"
 }

@@ -331,5 +331,7 @@
   "auror.ui.kind.brewing": "Elaboración ilícita",
   "auror.ui.kind.trafficking": "Mercado negro",
   "auror.ui.kind.contraband": "Contrabando",
-  "auror.ui.kind.report": "Aviso"
+  "auror.ui.kind.report": "Aviso",
+  "auror.cmd.release": "/release <id>: Desatar, liberar y devolver la varita (equipo)",
+  "auror.cmd.clearrecord": "/clearrecord <id or citizen id>: Indultar en todas las causas y cancelar las órdenes de arresto (equipo)"
 }

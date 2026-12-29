@@ -96,5 +96,6 @@
   "eye.ui.hintBack": "<b>Backspace</b> to go back",
   "eye.ui.hintQuick": "<b>Click</b> to do it",
   "eye.ui.hintPickNumbers": "<b>Click</b> or <b>1–{n}</b>",
-  "eye.ui.hintLatched": "Eye key again to close"
+  "eye.ui.hintLatched": "Eye key again to close",
+  "eye.cmd.3rdeye": "/3rdeye list | debug: what the 3rd eye knows about (staff)"
 }

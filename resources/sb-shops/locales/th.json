@@ -296,5 +296,6 @@
   "core.item.firewhisky": "ไฟร์วิสกี้",
   "core.item.cherry_soda": "น้ำเชื่อมเชอร์รีโซดา",
   "core.item.hot_chocolate": "ช็อกโกแลตร้อน",
-  "core.item.tea": "ชาหนึ่งถ้วย"
+  "core.item.tea": "ชาหนึ่งถ้วย",
+  "shops.cmd.shopadmin": "ร้านค้า: create, move, remove, list, open, rename, type, supplier, restock, price, reach, setowner, evict"
 }

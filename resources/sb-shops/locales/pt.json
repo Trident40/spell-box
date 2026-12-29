@@ -296,5 +296,6 @@
   "core.item.firewhisky": "Uísque de Fogo",
   "core.item.cherry_soda": "Xarope de cereja com soda",
   "core.item.hot_chocolate": "Chocolate quente",
-  "core.item.tea": "Chávena de chá"
+  "core.item.tea": "Chávena de chá",
+  "shops.cmd.shopadmin": "Lojas: create, move, remove, list, open, rename, type, supplier, restock, price, reach, setowner, evict"
 }

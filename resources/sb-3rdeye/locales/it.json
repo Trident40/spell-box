@@ -96,5 +96,6 @@
   "eye.ui.hintBack": "<b>Backspace</b> per tornare indietro",
   "eye.ui.hintQuick": "<b>Clic</b> per farlo",
   "eye.ui.hintPickNumbers": "<b>Clic</b> o <b>1–{n}</b>",
-  "eye.ui.hintLatched": "Di nuovo il tasto dell'occhio per chiudere"
+  "eye.ui.hintLatched": "Di nuovo il tasto dell'occhio per chiudere",
+  "eye.cmd.3rdeye": "/3rdeye list | debug: Bersagli riconosciuti dal terzo occhio (staff)"
 }

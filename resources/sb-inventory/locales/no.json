@@ -279,5 +279,6 @@
   "inventory.ui.staff.give": "Gi meg ett",
   "inventory.ui.staff.added": "Kan nå brukes som plagg: {name}",
   "inventory.ui.staff.gave": "I vesken din: {name}",
-  "inventory.ui.staff.noLimit": "Ingen"
+  "inventory.ui.staff.noLimit": "Ingen",
+  "inventory.cmd.gearids": "/gearids [filter]: Kles-ID-er for wardrobe.json"
 }

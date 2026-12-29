@@ -65,5 +65,8 @@
   "leveling.ui.toSwitch": "sekmeler arasında geçmek için",
   "leveling.ui.capped": "şimdilik bundan bu kadar",
   "leveling.ui.cappedTitle": "Bu sefer XP yok",
-  "leveling.ui.keyToggle": "bunu açar ve kapatır"
+  "leveling.ui.keyToggle": "bunu açar ve kapatır",
+  "leveling.usage.givexp": "Kullanım: /givexp <id> <amount> [reason] (Negatif değer XP düşürür)",
+  "leveling.usage.setlevel": "Kullanım: /setlevel <id> <level 1-{maxLevel}>",
+  "leveling.cmd.levelfx": "/levelfx [list | <number> | <path>]: Seviye atlama efektlerini kendinde dene"
 }

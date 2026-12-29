@@ -65,5 +65,8 @@
   "leveling.ui.toSwitch": "เพื่อสลับแท็บ",
   "leveling.ui.capped": "ตอนนี้ได้จากสิ่งนี้เท่านี้ก่อน",
   "leveling.ui.cappedTitle": "ครั้งนี้ไม่ได้ XP",
-  "leveling.ui.keyToggle": "เปิดและปิดหน้านี้"
+  "leveling.ui.keyToggle": "เปิดและปิดหน้านี้",
+  "leveling.usage.givexp": "วิธีใช้: /givexp <id> <amount> [reason] (ค่าติดลบจะหัก XP)",
+  "leveling.usage.setlevel": "วิธีใช้: /setlevel <id> <level 1-{maxLevel}>",
+  "leveling.cmd.levelfx": "/levelfx [list | <number> | <path>]: ลองเอฟเฟกต์เลเวลอัปกับตัวเอง"
 }

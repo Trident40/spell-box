@@ -323,7 +323,7 @@ export function register(sb: SpellBoxServerApi, options: { resourceDir?: string;
     say(source, ok ? t(source, 'characters.chat.deleted', { name: pick.name }) : t(source, 'characters.chat.deleteFailed'));
   });
 
-  sb.commands.register('creatorspot', { help: 'Use where you stand as the character screen scene', permission: 'admin.creator' }, (_p, _a, source) => {
+  sb.commands.register('creatorspot', { help: 'characters.cmd.creatorspot', permission: 'admin.creator' }, (_p, _a, source) => {
     const here = world?.where(source);
     if (!here) return say(source, "Can't read your position right now.");
     creator.scene = { ...creator.scene, enabled: true, position: { x: Math.round(here.x), y: Math.round(here.y), z: Math.round(here.z) }, yaw: Math.round(here.yaw) };

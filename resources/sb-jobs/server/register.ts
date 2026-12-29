@@ -611,7 +611,7 @@ export function register(sb: SpellBoxServerApi, options: JobsOptions): JobsApi {
     if (!r.ok) say(source, r.reason);
   });
 
-  sb.commands.register('jobpoint', { help: '/jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]: task points for job rounds', permission: 'admin.jobs' }, async (p, args, source) => {
+  sb.commands.register('jobpoint', { help: 'jobs.cmd.jobpoint', permission: 'admin.jobs' }, async (p, args, source) => {
     const [verb, job, poolName, ...rest] = args;
     if (verb === 'list') {
       const which = job ? [job] : Object.keys(tasks.routes());
@@ -624,7 +624,7 @@ export function register(sb: SpellBoxServerApi, options: JobsOptions): JobsApi {
       }
       return say(source, '* comes from config/routes.json');
     }
-    if ((verb !== 'add' && verb !== 'remove') || !job || !poolName) return say(source, 'Usage: /jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]');
+    if ((verb !== 'add' && verb !== 'remove') || !job || !poolName) return say(source, sb.i18n.t(source, 'jobs.usage.jobpoint'));
     if (verb === 'remove') {
       if (!rest[0]) return say(source, 'Which point? /jobpoint list shows their ids.');
       const r = await tasks.removePoint(job, poolName, rest[0]);
