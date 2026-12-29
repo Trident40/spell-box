@@ -93,6 +93,15 @@ export class FakeHost implements Host {
 
 /** Lets queued promise chains settle. A real MySQL needs actual round trips, so give it real time. */
 const SETTLE_MS = process.env.SPELLBOX_TEST_MYSQL ? 15 : 0;
+const turns = async (n: number) => {
+  for (let i = 0; i < n; i++) await new Promise((r) => (SETTLE_MS ? setTimeout(r, SETTLE_MS) : setImmediate(r)));
+};
 export const flush = async () => {
-  for (let i = 0; i < 20; i++) await new Promise((r) => (SETTLE_MS ? setTimeout(r, SETTLE_MS) : setImmediate(r)));
+  await turns(20);
+  if (SETTLE_MS) return;
+  // Some work is put off with a zero-delay timer (sb-school counts a finished class that way), and
+  // setImmediate turns alone can all pass before it is due. One timer of our own queues behind it,
+  // then a few more turns let whatever it started settle too.
+  await new Promise((r) => setTimeout(r, 0));
+  await turns(5);
 };
