@@ -1,0 +1,84 @@
+/* sb-creatures: the key game. A small midnight card low on the screen, so the creature stays in
+   view above it: a gold ring that closes around the key to press. */
+
+#game { position: fixed; inset: 0; z-index: 5; display: grid; justify-items: center; align-items: end; padding-bottom: 9vh; pointer-events: none; animation: fade-in .18s var(--ease); }
+#game::before { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse 46% 52% at 50% 78%, rgba(5,6,14,.62), transparent 72%); }
+
+.tamer {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px;
+  width: min(420px, 92vw); padding: 18px 26px 14px; --corner: 20px;
+  background:
+    radial-gradient(120% 50% at 50% 0%, rgba(212,175,55,.09), transparent 60%),
+    linear-gradient(180deg, rgba(20,22,44,.94), rgba(8,9,20,.97));
+  border: 1px solid rgba(212,175,55,.26);
+  box-shadow: 0 30px 90px rgba(0,0,0,.7), var(--sheen);
+  animation: tamer-in .26s var(--ease) both;
+}
+.tamer::before { content: ''; position: absolute; inset: 5px; border: 1px solid rgba(212,175,55,.08); pointer-events: none; }
+@keyframes tamer-in { from { opacity: 0; transform: translateY(14px) scale(.98); } to { opacity: 1; transform: none; } }
+
+header { display: flex; align-items: center; gap: 12px; align-self: stretch; }
+.disc {
+  width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 50%; font-size: 21px; color: var(--gold-hi);
+  background: radial-gradient(circle at 35% 30%, rgba(212,175,55,.3), rgba(10,11,24,.9) 70%);
+  box-shadow: inset 0 0 0 1px rgba(244,220,138,.45), 0 0 0 4px rgba(212,175,55,.06);
+}
+.titles { min-width: 0; }
+.titles h2 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 17px; letter-spacing: .14em; text-transform: uppercase; color: var(--gold-hi); text-shadow: 0 0 18px rgba(212,175,55,.25); }
+.titles small { display: block; color: var(--text-dim); font-size: 17px; font-style: italic; }
+.tamer > .ornament { margin: -4px 0 0; align-self: stretch; }
+
+/* ---------- the dial ---------- */
+.dial { flex: none; position: relative; width: 190px; height: 190px; margin: 2px 0; }
+.ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.ring circle { fill: none; stroke-width: 5; }
+.ring .track { stroke: rgba(212,175,55,.14); }
+.ring .sweep { stroke: var(--gold); stroke-linecap: round; stroke-dasharray: 578.05; stroke-dashoffset: 0; filter: drop-shadow(0 0 6px rgba(212,175,55,.55)); transition: stroke .15s; }
+.ring .sweep.late { stroke: var(--err); filter: drop-shadow(0 0 7px rgba(224,103,90,.7)); }
+
+.cap {
+  position: absolute; inset: 22px; display: grid; place-items: center; border-radius: 50%;
+  background: radial-gradient(circle at 38% 30%, rgba(40,44,84,.95), rgba(8,9,20,.98) 74%);
+  box-shadow: inset 0 0 0 1px rgba(212,175,55,.28), inset 0 0 30px rgba(0,0,0,.6);
+}
+.cap b { font-family: var(--display); font-weight: 700; font-size: 76px; line-height: 1; color: var(--gold-hi); text-shadow: 0 0 26px rgba(212,175,55,.5); }
+.cap.ready b { font-size: 21px; font-weight: 500; letter-spacing: .2em; text-transform: uppercase; color: var(--text-dim); text-shadow: none; animation: breathe 1s ease-in-out infinite; }
+.cap.live b { animation: key-in .16s var(--ease) both; }
+.cap.hit { animation: hit .34s var(--ease); }
+.cap.miss { animation: miss .36s linear; }
+@keyframes key-in { from { opacity: 0; transform: scale(.7); } to { opacity: 1; transform: none; } }
+@keyframes breathe { 50% { opacity: .45; } }
+@keyframes hit { 0% { box-shadow: inset 0 0 0 2px var(--gold-hi), 0 0 0 0 rgba(244,220,138,.7); } 100% { box-shadow: inset 0 0 0 1px rgba(212,175,55,.28), 0 0 0 26px rgba(244,220,138,0); } }
+@keyframes miss {
+  0%, 100% { transform: none; box-shadow: inset 0 0 0 2px var(--err), inset 0 0 34px rgba(224,103,90,.45); }
+  20% { transform: translateX(-7px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(2px); }
+}
+
+/* ---------- progress ---------- */
+.pips { display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; max-width: 320px; }
+.pips i { width: 11px; height: 11px; transform: rotate(45deg); border: 1px solid rgba(212,175,55,.4); background: rgba(10,11,24,.8); transition: background .15s, border-color .15s, box-shadow .15s; }
+.pips i.now { border-color: var(--gold-hi); box-shadow: 0 0 8px rgba(244,220,138,.6); }
+.pips i.hit { background: var(--gold); border-color: var(--gold-hi); }
+.pips i.miss { background: var(--err); border-color: var(--err); }
+
+.slips { display: flex; align-items: center; gap: 10px; font-family: var(--display); font-size: 10px; letter-spacing: .22em; text-transform: uppercase; color: var(--text-dim); }
+.paws { display: flex; gap: 5px; font-size: 16px; color: var(--gold); }
+.paws i { display: grid; transition: opacity .2s, transform .2s; }
+.paws i.gone { opacity: .18; transform: scale(.8); }
+
+.hint { margin: 0; text-align: center; font-size: 18px; color: var(--text); }
+.esc { margin: -4px 0 0; font-size: 15px; color: var(--text-dim); }
+.esc kbd { font-family: var(--display); font-size: 10px; letter-spacing: .1em; padding: 2px 6px; border: 1px solid var(--hairline); border-radius: 3px; color: var(--gold); }
+
+/* ---------- the ending ---------- */
+.tamer.won .hint { color: var(--gold-hi); font-size: 21px; }
+.tamer.won .cap { box-shadow: inset 0 0 0 2px var(--gold-hi), 0 0 34px rgba(212,175,55,.45); }
+.tamer.won .cap::after { content: '✦'; font-size: 54px; color: var(--gold-hi); position: absolute; animation: key-in .3s var(--ease) both; }
+.tamer.lost .hint { color: var(--err); font-size: 21px; }
+.tamer.lost .cap { box-shadow: inset 0 0 0 2px var(--err), inset 0 0 34px rgba(224,103,90,.4); }
+.tamer.lost .ring .sweep { opacity: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cap.miss, .cap.hit, .cap.live b, .cap.ready b, .tamer { animation: none; }
+}
+.tamer.won .esc, .tamer.lost .esc { visibility: hidden; }

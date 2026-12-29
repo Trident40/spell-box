@@ -28,6 +28,36 @@ waitForSpellBox().then(sb => register(sb, {
       return animal;
     } catch (e) { animal.destroy(); throw e; }
   },
+  spawnWild(wild, roam, preferredOwnerId) {
+    const species = Beast.catalog().find(s => s.id === wild.species);
+    if (!species) throw new Error('Unknown species ' + wild.species);
+    const { x, y, z } = wild;
+    const animal = Beast.create(species.id, { x, y, z, preferredOwnerId });
+    try {
+      animal.capturable = false;
+      animal.wild = true;
+      animal.idle = 'wander';
+      animal.area = { x, y, z, radius: roam };
+    } catch (e) { animal.destroy(); throw e; }
+    return {
+      destroy: () => animal.destroy(),
+      react: name => animal.react(name),
+      where: () => { const at = animal.position; return at ? { x: at.x, y: at.y, z: at.z } : null; },
+      hold(on) { animal.aiPaused = on; },
+      follow(source) {
+        const player = PlayerManager.getById(source);
+        if (!player) return false;
+        animal.wild = false;
+        animal.area = null;
+        animal.react('groom');
+        return animal.follow(player);
+      },
+      flee() {
+        animal.wild = true;
+        animal.react('upset');
+      },
+    };
+  },
   tasks: () => getJobs()?.tasks,
   eye: getThirdEye,
   leveling: getLeveling,
