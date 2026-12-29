@@ -96,5 +96,6 @@
   "eye.ui.hintBack": "<b>Retour arrière</b> pour revenir",
   "eye.ui.hintQuick": "<b>Clic</b> pour le faire",
   "eye.ui.hintPickNumbers": "<b>Clic</b> ou <b>1–{n}</b>",
-  "eye.ui.hintLatched": "Touche de l'œil à nouveau pour fermer"
+  "eye.ui.hintLatched": "Touche de l'œil à nouveau pour fermer",
+  "eye.cmd.3rdeye": "/3rdeye list | debug: Cibles reconnues par le troisième œil (personnel)"
 }

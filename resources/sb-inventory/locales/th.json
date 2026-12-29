@@ -279,5 +279,6 @@
   "inventory.ui.staff.give": "ขอหนึ่งชิ้น",
   "inventory.ui.staff.added": "สวมได้แล้ว: {name}",
   "inventory.ui.staff.gave": "อยู่ในกระเป๋าของคุณ: {name}",
-  "inventory.ui.staff.noLimit": "ไม่มี"
+  "inventory.ui.staff.noLimit": "ไม่มี",
+  "inventory.cmd.gearids": "/gearids [filter]: รหัสเสื้อผ้าในเกมสำหรับ wardrobe.json"
 }

@@ -302,5 +302,7 @@
   "jobs.place.greenhouse_2": "Szklarnia, grządka 2",
   "jobs.place.greenhouse_3": "Szklarnia, grządka 3",
   "jobs.place.greenhouse_4": "Szklarnia, grządka 4",
-  "jobs.place.greenhouse_5": "Szklarnia, grządka 5"
+  "jobs.place.greenhouse_5": "Szklarnia, grządka 5",
+  "jobs.cmd.jobpoint": "/jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]: Punkty zadań na trasach pracy",
+  "jobs.usage.jobpoint": "Użycie: /jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]"
 }

@@ -160,5 +160,8 @@
   "core.job.hogwarts_staff.2": "Directeur de maison",
   "core.job.hogwarts_staff.3": "Directeur",
   "core.gang.none": "Aucune",
-  "core.gang.none.0": "Aucune"
+  "core.gang.none.0": "Aucune",
+  "core.usage.sbaccount": "Utilisation: sbaccount info|unlock|reset|unlink <identifiant SB, nom d’utilisateur, identifiant ArcaneMP ou numéro de session>",
+  "core.cmd.testerror": "Déclencher une erreur pour tester le cadre rouge: server, client, page | all",
+  "core.usage.testerror": "Utilisation: /testerror [server|client|page|all]"
 }

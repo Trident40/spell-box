@@ -65,5 +65,8 @@
   "leveling.ui.toSwitch": "per cambiare scheda",
   "leveling.ui.capped": "per ora da qui non arriva altro",
   "leveling.ui.cappedTitle": "Niente XP stavolta",
-  "leveling.ui.keyToggle": "apre e chiude questa schermata"
+  "leveling.ui.keyToggle": "apre e chiude questa schermata",
+  "leveling.usage.givexp": "Uso: /givexp <id> <amount> [reason] (Un valore negativo sottrae PE)",
+  "leveling.usage.setlevel": "Uso: /setlevel <id> <level 1-{maxLevel}>",
+  "leveling.cmd.levelfx": "/levelfx [list | <number> | <path>]: Provare su di sé gli effetti del passaggio di livello"
 }

@@ -188,5 +188,9 @@
   "characters.spawn.gone": "Ese lugar ya no está disponible para ti. Elige otro.",
   "characters.spawn.spot.hogsmeade": "Hogsmeade",
   "characters.spawn.spot.great_hall": "El Gran Comedor",
-  "characters.chat.spawnHelp": "Puedes despertar en: {list}. Prueba /play <hueco> <lugar>."
+  "characters.chat.spawnHelp": "Puedes despertar en: {list}. Prueba /play <hueco> <lugar>.",
+  "characters.cmd.creatorspot": "Usar tu posición para la pantalla de personaje",
+  "characters.cmd.spawnspot": "Lugares para despertar: /spawnspot add <id> <name> | remove <id> | list",
+  "characters.usage.spawnspotAdd": "Uso: /spawnspot add <id> <name>. El identificador solo admite minúsculas, números y _.",
+  "characters.usage.spawnspot": "Uso: /spawnspot add <id> <name> | remove <id> | list"
 }

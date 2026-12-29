@@ -65,5 +65,8 @@
   "leveling.ui.toSwitch": "para mudar de separador",
   "leveling.ui.capped": "por agora isto não dá mais",
   "leveling.ui.cappedTitle": "Desta vez sem XP",
-  "leveling.ui.keyToggle": "abre e fecha isto"
+  "leveling.ui.keyToggle": "abre e fecha isto",
+  "leveling.usage.givexp": "Uso: /givexp <id> <amount> [reason] (Valores negativos retiram XP)",
+  "leveling.usage.setlevel": "Uso: /setlevel <id> <level 1-{maxLevel}>",
+  "leveling.cmd.levelfx": "/levelfx [list | <number> | <path>]: Testar em si os efeitos de subir de nível"
 }

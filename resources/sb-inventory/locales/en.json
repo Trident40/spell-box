@@ -279,5 +279,6 @@
   "inventory.ui.staff.give": "Give me one",
   "inventory.ui.staff.added": "Now wearable: {name}",
   "inventory.ui.staff.gave": "In your satchel: {name}",
-  "inventory.ui.staff.noLimit": "None"
+  "inventory.ui.staff.noLimit": "None",
+  "inventory.cmd.gearids": "/gearids [filter]: the game ids for clothing, for wardrobe.json"
 }

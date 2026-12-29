@@ -296,5 +296,6 @@
   "core.item.firewhisky": "Feuerwhisky",
   "core.item.cherry_soda": "Kirschsirup mit Soda",
   "core.item.hot_chocolate": "Heiße Schokolade",
-  "core.item.tea": "Tasse Tee"
+  "core.item.tea": "Tasse Tee",
+  "shops.cmd.shopadmin": "Läden: create, move, remove, list, open, rename, type, supplier, restock, price, reach, setowner, evict"
 }

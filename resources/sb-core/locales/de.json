@@ -160,5 +160,8 @@
   "core.job.hogwarts_staff.2": "Hauslehrer",
   "core.job.hogwarts_staff.3": "Schulleitung",
   "core.gang.none": "Keine",
-  "core.gang.none.0": "Keine"
+  "core.gang.none.0": "Keine",
+  "core.usage.sbaccount": "Verwendung: sbaccount info|unlock|reset|unlink <SB-ID, Benutzername, ArcaneMP-ID oder Sitzungsnummer>",
+  "core.cmd.testerror": "Testfehler für den roten Fehlerkasten auslösen: server, client, page | all",
+  "core.usage.testerror": "Verwendung: /testerror [server|client|page|all]"
 }

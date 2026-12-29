@@ -65,5 +65,8 @@
   "leveling.ui.toSwitch": "pour changer d'onglet",
   "leveling.ui.capped": "c'est tout pour l'instant",
   "leveling.ui.cappedTitle": "Pas d'XP cette fois",
-  "leveling.ui.keyToggle": "ouvre et ferme ceci"
+  "leveling.ui.keyToggle": "ouvre et ferme ceci",
+  "leveling.usage.givexp": "Utilisation: /givexp <id> <amount> [reason] (Une valeur négative retire de l’XP)",
+  "leveling.usage.setlevel": "Utilisation: /setlevel <id> <level 1-{maxLevel}>",
+  "leveling.cmd.levelfx": "/levelfx [list | <number> | <path>]: Tester les effets de montée de niveau sur soi"
 }

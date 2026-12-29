@@ -188,5 +188,9 @@
   "characters.spawn.gone": "To miejsce nie jest już dla ciebie dostępne. Wybierz inne.",
   "characters.spawn.spot.hogsmeade": "Hogsmeade",
   "characters.spawn.spot.great_hall": "Wielka Sala",
-  "characters.chat.spawnHelp": "Możesz obudzić się w: {list}. Spróbuj /play <slot> <gdzie>."
+  "characters.chat.spawnHelp": "Możesz obudzić się w: {list}. Spróbuj /play <slot> <gdzie>.",
+  "characters.cmd.creatorspot": "Użyj swojej pozycji na ekranie postaci",
+  "characters.cmd.spawnspot": "Miejsca przebudzenia: /spawnspot add <id> <name> | remove <id> | list",
+  "characters.usage.spawnspotAdd": "Użycie: /spawnspot add <id> <name>. ID może zawierać tylko małe litery, cyfry i _.",
+  "characters.usage.spawnspot": "Użycie: /spawnspot add <id> <name> | remove <id> | list"
 }

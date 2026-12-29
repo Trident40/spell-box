@@ -186,7 +186,7 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
   registerBuiltinCommands(host, commands, consoleCmds, players, defs, log.child('console'), i18n, (s) => accounts.get(s)?.sessionId, stats);
   accounts.registerCommands(commands, consoleCmds);
   errors.registerConsole(consoleCmds);
-  registerErrorCommands(host, commands);
+  registerErrorCommands(host, commands, i18n);
   registerFocusReports(gameHost, consoleCmds, limiter, log.child('focus'), { session: (s) => accounts.get(s)?.sessionId, resolve: (t) => accounts.resolve(t) });
 
   /* ---- usable items ---- */

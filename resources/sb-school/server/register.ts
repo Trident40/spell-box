@@ -672,7 +672,7 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
     if (!t) return;
     const kind = args[1] === 'owl' || args[1] === 'newt' ? args[1] : undefined;
     const grade = args[3]?.toUpperCase() as ExamGrade | undefined;
-    if (!kind || !grade || !GRADE_ORDER.includes(grade)) return say(source, 'Usage: /exam <id> owl|newt <subject> <O|E|A|P|D|T>');
+    if (!kind || !grade || !GRADE_ORDER.includes(grade)) return say(source, sb.i18n.t(source, 'school.usage.exam'));
     report(source, school.recordExam(t, kind, args[2] ?? '', grade), 'Result recorded.');
   });
 
@@ -694,7 +694,7 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
 
   sb.commands.register('schoolrole', { help: '/schoolrole <id> add|remove <role>', permission: 'school.teach' }, (_p, args, source) => {
     const t = target(source, args[0]);
-    if (!t || !args[2]) return say(source, 'Usage: /schoolrole <id> add|remove <role>');
+    if (!t || !args[2]) return say(source, sb.i18n.t(source, 'school.usage.schoolrole'));
     if (args[1] === 'add') school.addRole(t, args[2]); else school.removeRole(t, args[2]);
     say(source, 'Done.');
   });
@@ -823,7 +823,7 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
     if (action === 'use' && id) {
       if (!places.get(id) && !subjects[id]) return say(source, `There's no place "${id}". Use a subject id, great_hall, library or common_<house> (see /place list).`);
       const found = radiusArg ? findGameLocation(radiusArg) : undefined;
-      if (!found) return say(source, `Usage: /place use <id> <game room>, like /place use potions HOG_Class_Potions. /place rooms lists them.`);
+      if (!found) return say(source, sb.i18n.t(source, 'school.usage.placeUse'));
       const pl = places.use(id, found[0], found[1], places.get(id)?.label ?? subjects[id]?.label);
       return say(source, `${pl.label} is now the game's ${found[0]}. Saved to config/places.json.`);
     }
@@ -844,7 +844,7 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
       if (!places.clear(id)) return say(source, `There's no place "${id}".`);
       return say(source, places.known(id) ? `${places.label(id)} is back to the game's own room.` : `${places.label(id)} is no longer set.`);
     }
-    say(source, 'Usage: /place set <id> [radius in metres] | /place use <id> <game room> | /place clear <id> | /place list | /place here | /place rooms [filter]');
+    say(source, sb.i18n.t(source, 'school.usage.place'));
   });
 
   sb.commands.register('attend', { help: 'school.help.attend', studentsOnly: true }, (p, args, source) => {
@@ -870,7 +870,7 @@ function registerCommands(sb: SpellBoxServerApi, school: SpellBoxSchoolApi, conf
       for (const c of running) say(source, `${subjects[c.subject]?.label ?? c.subject}${c.lesson ? ` (${c.lesson})` : ''}: ${c.kind === 'auto' ? `self-run for ${c.sections?.join(', ') ?? `year ${c.year}`}` : c.teacher}, ${c.seats.size} attending`);
       return;
     }
-    say(source, 'Usage: /class start <subject> [lesson] | /class end <subject> [pass] | /class present <id> [subject] | /class list');
+    say(source, sb.i18n.t(source, 'school.usage.class'));
   });
 
   /* ---- the House Cup ---- */

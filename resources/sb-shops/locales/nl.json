@@ -296,5 +296,6 @@
   "core.item.firewhisky": "Vuurwhisky",
   "core.item.cherry_soda": "Kersensiroop met soda",
   "core.item.hot_chocolate": "Warme chocolademelk",
-  "core.item.tea": "Kopje thee"
+  "core.item.tea": "Kopje thee",
+  "shops.cmd.shopadmin": "Winkels: create, move, remove, list, open, rename, type, supplier, restock, price, reach, setowner, evict"
 }

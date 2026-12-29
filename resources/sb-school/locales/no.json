@@ -550,5 +550,10 @@
   "school.place.common_gryffindor": "Griffings oppholdsrom",
   "school.place.common_hufflepuff": "Håsblås' oppholdsrom",
   "school.place.common_ravenclaw": "Ravnklos oppholdsrom",
-  "school.place.common_slytherin": "Smygards oppholdsrom"
+  "school.place.common_slytherin": "Smygards oppholdsrom",
+  "school.usage.exam": "Bruk: /exam <id> owl|newt <subject> <O|E|A|P|D|T>",
+  "school.usage.schoolrole": "Bruk: /schoolrole <id> add|remove <role>",
+  "school.usage.placeUse": "Bruk: /place use <id> <game room>, for eksempel /place use potions HOG_Class_Potions. /place rooms viser alle rom.",
+  "school.usage.place": "Bruk: /place set <id> [radius in metres] | /place use <id> <game room> | /place clear <id> | /place list | /place here | /place rooms [filter]",
+  "school.usage.class": "Bruk: /class start <subject> [lesson] | /class end <subject> [pass] | /class present <id> [subject] | /class list"
 }

@@ -279,5 +279,6 @@
   "inventory.ui.staff.give": "Adj egyet",
   "inventory.ui.staff.added": "Mostantól viselhető: {name}",
   "inventory.ui.staff.gave": "A táskádban: {name}",
-  "inventory.ui.staff.noLimit": "Nincs"
+  "inventory.ui.staff.noLimit": "Nincs",
+  "inventory.cmd.gearids": "/gearids [filter]: Ruhák játékbeli azonosítói a wardrobe.json fájlhoz"
 }

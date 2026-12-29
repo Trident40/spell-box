@@ -331,5 +331,7 @@
   "auror.ui.kind.brewing": "Verbotenes Brauen",
   "auror.ui.kind.trafficking": "Schwarzmarkt",
   "auror.ui.kind.contraband": "Schmuggelware",
-  "auror.ui.kind.report": "Meldung"
+  "auror.ui.kind.report": "Meldung",
+  "auror.cmd.release": "/release <id>: Fesseln lösen, freilassen und Zauberstab zurückgeben (Team)",
+  "auror.cmd.clearrecord": "/clearrecord <id or citizen id>: Alle Fälle begnadigen und Haftbefehle aufheben (Team)"
 }

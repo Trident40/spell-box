@@ -96,5 +96,6 @@
   "eye.ui.hintBack": "<b>Retroceso</b> para volver",
   "eye.ui.hintQuick": "<b>Clic</b> para hacerlo",
   "eye.ui.hintPickNumbers": "<b>Clic</b> o <b>1–{n}</b>",
-  "eye.ui.hintLatched": "Tecla del ojo otra vez para cerrar"
+  "eye.ui.hintLatched": "Tecla del ojo otra vez para cerrar",
+  "eye.cmd.3rdeye": "/3rdeye list | debug: Objetivos que reconoce el tercer ojo (equipo)"
 }

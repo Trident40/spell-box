@@ -302,5 +302,7 @@
   "jobs.place.greenhouse_2": "Greenhouse, bed 2",
   "jobs.place.greenhouse_3": "Greenhouse, bed 3",
   "jobs.place.greenhouse_4": "Greenhouse, bed 4",
-  "jobs.place.greenhouse_5": "Greenhouse, bed 5"
+  "jobs.place.greenhouse_5": "Greenhouse, bed 5",
+  "jobs.cmd.jobpoint": "/jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]: task points for job rounds",
+  "jobs.usage.jobpoint": "Usage: /jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]"
 }

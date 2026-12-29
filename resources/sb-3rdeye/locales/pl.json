@@ -96,5 +96,6 @@
   "eye.ui.hintBack": "<b>Backspace</b>, by wrócić",
   "eye.ui.hintQuick": "<b>Kliknij</b>, by to zrobić",
   "eye.ui.hintPickNumbers": "<b>Kliknij</b> lub <b>1–{n}</b>",
-  "eye.ui.hintLatched": "Klawisz oka ponownie, by zamknąć"
+  "eye.ui.hintLatched": "Klawisz oka ponownie, by zamknąć",
+  "eye.cmd.3rdeye": "/3rdeye list | debug: Co widzi trzecie oko (administracja)"
 }

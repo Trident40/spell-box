@@ -65,5 +65,8 @@
   "leveling.ui.toSwitch": "zum Wechseln der Reiter",
   "leveling.ui.capped": "mehr gibt es hierfür vorerst nicht",
   "leveling.ui.cappedTitle": "Diesmal keine EP",
-  "leveling.ui.keyToggle": "öffnet und schließt das hier"
+  "leveling.ui.keyToggle": "öffnet und schließt das hier",
+  "leveling.usage.givexp": "Verwendung: /givexp <id> <amount> [reason] (Negative Werte ziehen EP ab)",
+  "leveling.usage.setlevel": "Verwendung: /setlevel <id> <level 1-{maxLevel}>",
+  "leveling.cmd.levelfx": "/levelfx [list | <number> | <path>]: Effekte eines Stufenaufstiegs selbst testen"
 }

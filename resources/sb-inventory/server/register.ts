@@ -1164,7 +1164,7 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     sb.sendChat(source, `Placed "${d.label}" (${id}) here: ${personal ? 'everyone gets their own' : 'one shared'}, ${slots} slots. Players open it from their satchel when they're close.`);
   });
 
-  sb.commands.register('gearids', { help: '/gearids [filter]: the game ids for clothing, for wardrobe.json', permission: 'admin.items' }, (_p, args, source) => {
+  sb.commands.register('gearids', { help: 'inventory.cmd.gearids', permission: 'admin.items' }, (_p, args, source) => {
     const all = game?.gearIds() ?? [];
     if (!all.length) return sb.sendChat(source, "The game didn't hand over its gear list.");
     const f = (args[0] ?? '').toLowerCase();

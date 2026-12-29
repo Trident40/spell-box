@@ -160,5 +160,8 @@
   "core.job.hogwarts_staff.2": "Opiekun domu",
   "core.job.hogwarts_staff.3": "Dyrektor",
   "core.gang.none": "Brak",
-  "core.gang.none.0": "Brak"
+  "core.gang.none.0": "Brak",
+  "core.usage.sbaccount": "Użycie: sbaccount info|unlock|reset|unlink <ID SB, nazwa użytkownika, ID ArcaneMP lub numer sesji>",
+  "core.cmd.testerror": "Wywołaj błąd, aby sprawdzić czerwone pole błędu: server, client, page | all",
+  "core.usage.testerror": "Użycie: /testerror [server|client|page|all]"
 }

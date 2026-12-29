@@ -331,5 +331,7 @@
   "auror.ui.kind.brewing": "Brassage illicite",
   "auror.ui.kind.trafficking": "Marché noir",
   "auror.ui.kind.contraband": "Contrebande",
-  "auror.ui.kind.report": "Signalement"
+  "auror.ui.kind.report": "Signalement",
+  "auror.cmd.release": "/release <id>: Détacher, libérer et rendre la baguette (personnel)",
+  "auror.cmd.clearrecord": "/clearrecord <id or citizen id>: Gracier pour toutes les affaires et lever les mandats (personnel)"
 }

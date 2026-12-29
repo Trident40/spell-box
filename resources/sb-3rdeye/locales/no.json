@@ -96,5 +96,6 @@
   "eye.ui.hintBack": "<b>Backspace</b> for å gå tilbake",
   "eye.ui.hintQuick": "<b>Klikk</b> for å gjøre det",
   "eye.ui.hintPickNumbers": "<b>Klikk</b> eller <b>1–{n}</b>",
-  "eye.ui.hintLatched": "Øyetasten igjen for å lukke"
+  "eye.ui.hintLatched": "Øyetasten igjen for å lukke",
+  "eye.cmd.3rdeye": "/3rdeye list | debug: Det tredje øyet kjenner igjen (stab)"
 }

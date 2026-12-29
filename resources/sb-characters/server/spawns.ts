@@ -392,7 +392,7 @@ export function createSpawns(sb: SpellBoxServerApi, options: SpawnsOptions = {})
     } catch (e) { log.error('could not save config/spawns.json', e); }
   };
 
-  sb.commands.register('spawnspot', { help: 'Wake-up spots: /spawnspot add <id> <name> | remove <id> | list', permission: 'admin.spawns' }, (_p, args, source) => {
+  sb.commands.register('spawnspot', { help: 'characters.cmd.spawnspot', permission: 'admin.spawns' }, (_p, args, source) => {
     const say = (m: string) => sb.sendChat(source, m);
     const [cmd, id, ...rest] = args;
     if (cmd === 'list') {
@@ -404,7 +404,7 @@ export function createSpawns(sb: SpellBoxServerApi, options: SpawnsOptions = {})
       return;
     }
     if (cmd === 'add') {
-      if (!id || !ID.test(id) || id === 'last' || id === 'common_room') return say('Usage: /spawnspot add <id> <name>. The id is lowercase letters, numbers and _.');
+      if (!id || !ID.test(id) || id === 'last' || id === 'common_room') return say(sb.i18n.t(source, 'characters.usage.spawnspotAdd'));
       const here = world?.where(source);
       if (!here) return say("Can't read your position right now.");
       if (!OPEN_WORLD.has(here.area)) return say('Wake-up spots have to be in the open world, not inside a dungeon or another map.');
@@ -422,7 +422,7 @@ export function createSpawns(sb: SpellBoxServerApi, options: SpawnsOptions = {})
       save();
       return say(`Wake-up spot "${id}" removed. Saved to config/spawns.json.`);
     }
-    say('Usage: /spawnspot add <id> <name> | remove <id> | list');
+    say(sb.i18n.t(source, 'characters.usage.spawnspot'));
   });
 
   return {

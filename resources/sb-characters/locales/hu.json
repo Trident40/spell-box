@@ -188,5 +188,9 @@
   "characters.spawn.gone": "Ez a hely már nem elérhető számodra. Válassz másikat.",
   "characters.spawn.spot.hogsmeade": "Roxmorts",
   "characters.spawn.spot.great_hall": "A nagyterem",
-  "characters.chat.spawnHelp": "Itt ébredhetsz fel: {list}. Próbáld: /play <hely> <hová>."
+  "characters.chat.spawnHelp": "Itt ébredhetsz fel: {list}. Próbáld: /play <hely> <hová>.",
+  "characters.cmd.creatorspot": "A jelenlegi hely használata a karakterképernyőn",
+  "characters.cmd.spawnspot": "Ébredési helyek: /spawnspot add <id> <name> | remove <id> | list",
+  "characters.usage.spawnspotAdd": "Használat: /spawnspot add <id> <name>. Az azonosító csak kisbetűket, számokat és _ jelet tartalmazhat.",
+  "characters.usage.spawnspot": "Használat: /spawnspot add <id> <name> | remove <id> | list"
 }

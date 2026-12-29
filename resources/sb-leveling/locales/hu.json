@@ -65,5 +65,8 @@
   "leveling.ui.toSwitch": "a fülek váltásához",
   "leveling.ui.capped": "ebből most ennyi jár",
   "leveling.ui.cappedTitle": "Ezúttal nincs XP",
-  "leveling.ui.keyToggle": "megnyitás és bezárás"
+  "leveling.ui.keyToggle": "megnyitás és bezárás",
+  "leveling.usage.givexp": "Használat: /givexp <id> <amount> [reason] (Negatív érték esetén TP-t von le)",
+  "leveling.usage.setlevel": "Használat: /setlevel <id> <level 1-{maxLevel}>",
+  "leveling.cmd.levelfx": "/levelfx [list | <number> | <path>]: Szintlépési hatások kipróbálása magadon"
 }

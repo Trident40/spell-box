@@ -27,5 +27,7 @@
   "spells.book.keys.chapters": "fejezetek",
   "spells.book.keys.filter": "szűrő",
   "spells.book.keys.search": "keresés",
-  "spells.book.keys.close": "bezárás"
+  "spells.book.keys.close": "bezárás",
+  "spells.usage.teachspell": "Használat: /teachspell <id> <spell>, Az <id> az /id által mutatott munkamenetszám",
+  "spells.usage.forgetspell": "Használat: /forgetspell <id> <spell>, Az <id> az /id által mutatott munkamenetszám"
 }

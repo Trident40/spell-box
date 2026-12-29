@@ -188,5 +188,9 @@
   "characters.spawn.gone": "Dieser Ort steht dir nicht mehr offen. Wähl einen anderen.",
   "characters.spawn.spot.hogsmeade": "Hogsmeade",
   "characters.spawn.spot.great_hall": "Die Große Halle",
-  "characters.chat.spawnHelp": "Du kannst hier aufwachen: {list}. Versuch /play <Platz> <Ort>."
+  "characters.chat.spawnHelp": "Du kannst hier aufwachen: {list}. Versuch /play <Platz> <Ort>.",
+  "characters.cmd.creatorspot": "Aktuellen Standort für die Charakterauswahl verwenden",
+  "characters.cmd.spawnspot": "Aufwachorte: /spawnspot add <id> <name> | remove <id> | list",
+  "characters.usage.spawnspotAdd": "Verwendung: /spawnspot add <id> <name>. Die ID darf nur Kleinbuchstaben, Ziffern und _ enthalten.",
+  "characters.usage.spawnspot": "Verwendung: /spawnspot add <id> <name> | remove <id> | list"
 }

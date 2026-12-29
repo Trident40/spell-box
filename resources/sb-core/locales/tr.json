@@ -160,5 +160,8 @@
   "core.job.hogwarts_staff.2": "Bina Sorumlusu",
   "core.job.hogwarts_staff.3": "Müdür",
   "core.gang.none": "Yok",
-  "core.gang.none.0": "Yok"
+  "core.gang.none.0": "Yok",
+  "core.usage.sbaccount": "Kullanım: sbaccount info|unlock|reset|unlink <SB kimliği, kullanıcı adı, ArcaneMP kimliği veya oturum numarası>",
+  "core.cmd.testerror": "Kırmızı hata kutusunu denemek için hata oluştur: server, client, page | all",
+  "core.usage.testerror": "Kullanım: /testerror [server|client|page|all]"
 }

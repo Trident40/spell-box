@@ -96,5 +96,6 @@
   "eye.ui.hintBack": "<b>Backspace</b> เพื่อย้อนกลับ",
   "eye.ui.hintQuick": "<b>คลิก</b> เพื่อทำเลย",
   "eye.ui.hintPickNumbers": "<b>คลิก</b> หรือ <b>1–{n}</b>",
-  "eye.ui.hintLatched": "กดปุ่มดวงตาอีกครั้งเพื่อปิด"
+  "eye.ui.hintLatched": "กดปุ่มดวงตาอีกครั้งเพื่อปิด",
+  "eye.cmd.3rdeye": "/3rdeye list | debug: สิ่งที่ตาที่สามมองเห็น (ทีมงาน)"
 }

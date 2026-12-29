@@ -296,5 +296,6 @@
   "core.item.firewhisky": "Lángnyelv whisky",
   "core.item.cherry_soda": "Cseresznyeszörp szódával",
   "core.item.hot_chocolate": "Forró csokoládé",
-  "core.item.tea": "Egy csésze tea"
+  "core.item.tea": "Egy csésze tea",
+  "shops.cmd.shopadmin": "Üzletek: create, move, remove, list, open, rename, type, supplier, restock, price, reach, setowner, evict"
 }

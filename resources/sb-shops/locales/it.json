@@ -296,5 +296,6 @@
   "core.item.firewhisky": "Whisky Incendiario",
   "core.item.cherry_soda": "Sciroppo di ciliegia e soda",
   "core.item.hot_chocolate": "Cioccolata calda",
-  "core.item.tea": "Tazza di tè"
+  "core.item.tea": "Tazza di tè",
+  "shops.cmd.shopadmin": "Negozi: create, move, remove, list, open, rename, type, supplier, restock, price, reach, setowner, evict"
 }

@@ -96,5 +96,6 @@
   "eye.ui.hintBack": "<b>Backspace</b> om terug te gaan",
   "eye.ui.hintQuick": "<b>Klik</b> om het te doen",
   "eye.ui.hintPickNumbers": "<b>Klik</b> of <b>1–{n}</b>",
-  "eye.ui.hintLatched": "Nogmaals de oogtoets om te sluiten"
+  "eye.ui.hintLatched": "Nogmaals de oogtoets om te sluiten",
+  "eye.cmd.3rdeye": "/3rdeye list | debug: Wat het derde oog herkent (team)"
 }

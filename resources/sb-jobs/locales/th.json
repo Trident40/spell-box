@@ -302,5 +302,7 @@
   "jobs.place.greenhouse_2": "เรือนกระจก แปลงที่ 2",
   "jobs.place.greenhouse_3": "เรือนกระจก แปลงที่ 3",
   "jobs.place.greenhouse_4": "เรือนกระจก แปลงที่ 4",
-  "jobs.place.greenhouse_5": "เรือนกระจก แปลงที่ 5"
+  "jobs.place.greenhouse_5": "เรือนกระจก แปลงที่ 5",
+  "jobs.cmd.jobpoint": "/jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]: จุดภารกิจในเส้นทางทำงาน",
+  "jobs.usage.jobpoint": "วิธีใช้: /jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]"
 }

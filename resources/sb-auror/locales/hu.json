@@ -331,5 +331,7 @@
   "auror.ui.kind.brewing": "Tiltott főzés",
   "auror.ui.kind.trafficking": "Feketepiac",
   "auror.ui.kind.contraband": "Csempészáru",
-  "auror.ui.kind.report": "Bejelentés"
+  "auror.ui.kind.report": "Bejelentés",
+  "auror.cmd.release": "/release <id>: Kötelék feloldása, szabadon engedés és a pálca visszaadása (személyzet)",
+  "auror.cmd.clearrecord": "/clearrecord <id or citizen id>: Kegyelem minden ügyben és a körözések törlése (személyzet)"
 }

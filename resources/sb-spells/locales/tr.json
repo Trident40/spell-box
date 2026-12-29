@@ -27,5 +27,7 @@
   "spells.book.keys.chapters": "bölümler",
   "spells.book.keys.filter": "filtre",
   "spells.book.keys.search": "ara",
-  "spells.book.keys.close": "kapat"
+  "spells.book.keys.close": "kapat",
+  "spells.usage.teachspell": "Kullanım: /teachspell <id> <spell>, <id>, /id ile gösterilen oturum numarasıdır",
+  "spells.usage.forgetspell": "Kullanım: /forgetspell <id> <spell>, <id>, /id ile gösterilen oturum numarasıdır"
 }

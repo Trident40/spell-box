@@ -550,5 +550,10 @@
   "school.place.common_gryffindor": "ห้องนั่งเล่นรวมกริฟฟินดอร์",
   "school.place.common_hufflepuff": "ห้องนั่งเล่นรวมฮัฟเฟิลพัฟ",
   "school.place.common_ravenclaw": "ห้องนั่งเล่นรวมเรเวนคลอ",
-  "school.place.common_slytherin": "ห้องนั่งเล่นรวมสลิธีริน"
+  "school.place.common_slytherin": "ห้องนั่งเล่นรวมสลิธีริน",
+  "school.usage.exam": "วิธีใช้: /exam <id> owl|newt <subject> <O|E|A|P|D|T>",
+  "school.usage.schoolrole": "วิธีใช้: /schoolrole <id> add|remove <role>",
+  "school.usage.placeUse": "วิธีใช้: /place use <id> <game room>, เช่น /place use potions HOG_Class_Potions. /place rooms แสดงรายชื่อห้อง.",
+  "school.usage.place": "วิธีใช้: /place set <id> [radius in metres] | /place use <id> <game room> | /place clear <id> | /place list | /place here | /place rooms [filter]",
+  "school.usage.class": "วิธีใช้: /class start <subject> [lesson] | /class end <subject> [pass] | /class present <id> [subject] | /class list"
 }

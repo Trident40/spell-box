@@ -550,5 +550,10 @@
   "school.place.common_gryffindor": "a griffendéles klubhelyiség",
   "school.place.common_hufflepuff": "a hugrabugos klubhelyiség",
   "school.place.common_ravenclaw": "a hollóhátas klubhelyiség",
-  "school.place.common_slytherin": "a mardekáros klubhelyiség"
+  "school.place.common_slytherin": "a mardekáros klubhelyiség",
+  "school.usage.exam": "Használat: /exam <id> owl|newt <subject> <O|E|A|P|D|T>",
+  "school.usage.schoolrole": "Használat: /schoolrole <id> add|remove <role>",
+  "school.usage.placeUse": "Használat: /place use <id> <game room>, például /place use potions HOG_Class_Potions. /place rooms kilistázza a termeket.",
+  "school.usage.place": "Használat: /place set <id> [radius in metres] | /place use <id> <game room> | /place clear <id> | /place list | /place here | /place rooms [filter]",
+  "school.usage.class": "Használat: /class start <subject> [lesson] | /class end <subject> [pass] | /class present <id> [subject] | /class list"
 }

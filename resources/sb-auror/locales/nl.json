@@ -331,5 +331,7 @@
   "auror.ui.kind.brewing": "Illegaal brouwen",
   "auror.ui.kind.trafficking": "Zwarte markt",
   "auror.ui.kind.contraband": "Smokkelwaar",
-  "auror.ui.kind.report": "Melding"
+  "auror.ui.kind.report": "Melding",
+  "auror.cmd.release": "/release <id>: Losmaken, vrijlaten en de toverstok teruggeven (team)",
+  "auror.cmd.clearrecord": "/clearrecord <id or citizen id>: Alle zaken kwijtschelden en arrestatiebevelen intrekken (team)"
 }

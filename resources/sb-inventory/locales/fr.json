@@ -279,5 +279,6 @@
   "inventory.ui.staff.give": "Donne-m'en un",
   "inventory.ui.staff.added": "Désormais portable : {name}",
   "inventory.ui.staff.gave": "Dans ta besace : {name}",
-  "inventory.ui.staff.noLimit": "Aucune"
+  "inventory.ui.staff.noLimit": "Aucune",
+  "inventory.cmd.gearids": "/gearids [filter]: Identifiants des vêtements pour wardrobe.json"
 }

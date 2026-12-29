@@ -174,5 +174,8 @@
   "core.job.hogwarts_staff.2": "Head of House",
   "core.job.hogwarts_staff.3": "Headmaster",
   "core.gang.none": "None",
-  "core.gang.none.0": "None"
+  "core.gang.none.0": "None",
+  "core.usage.sbaccount": "Usage: sbaccount info|unlock|reset|unlink <SB-id, username, ArcaneMP id or session number>",
+  "core.cmd.testerror": "Make a test error to check the red error box: server, client, page or all",
+  "core.usage.testerror": "Usage: /testerror [server|client|page|all]"
 }

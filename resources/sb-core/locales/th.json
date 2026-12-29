@@ -160,5 +160,8 @@
   "core.job.hogwarts_staff.2": "ประมุขบ้าน",
   "core.job.hogwarts_staff.3": "ครูใหญ่",
   "core.gang.none": "ไม่มี",
-  "core.gang.none.0": "ไม่มี"
+  "core.gang.none.0": "ไม่มี",
+  "core.usage.sbaccount": "วิธีใช้: sbaccount info|unlock|reset|unlink <รหัส SB ชื่อผู้ใช้ รหัส ArcaneMP หรือหมายเลขเซสชัน>",
+  "core.cmd.testerror": "สร้างข้อผิดพลาดเพื่อทดสอบกล่องสีแดง: server, client, page / all",
+  "core.usage.testerror": "วิธีใช้: /testerror [server|client|page|all]"
 }

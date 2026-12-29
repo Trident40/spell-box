@@ -96,5 +96,6 @@
   "eye.ui.hintBack": "<b>Rücktaste</b> für zurück",
   "eye.ui.hintQuick": "<b>Klick</b> zum Ausführen",
   "eye.ui.hintPickNumbers": "<b>Klick</b> oder <b>1–{n}</b>",
-  "eye.ui.hintLatched": "Augentaste erneut zum Schließen"
+  "eye.ui.hintLatched": "Augentaste erneut zum Schließen",
+  "eye.cmd.3rdeye": "/3rdeye list | debug: Erfasste Ziele des dritten Auges (Team)"
 }

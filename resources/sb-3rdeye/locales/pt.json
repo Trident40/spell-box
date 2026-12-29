@@ -96,5 +96,6 @@
   "eye.ui.hintBack": "<b>Backspace</b> para voltar",
   "eye.ui.hintQuick": "<b>Clique</b> para o fazer",
   "eye.ui.hintPickNumbers": "<b>Clique</b> ou <b>1–{n}</b>",
-  "eye.ui.hintLatched": "Tecla do olho de novo para fechar"
+  "eye.ui.hintLatched": "Tecla do olho de novo para fechar",
+  "eye.cmd.3rdeye": "/3rdeye list | debug: Alvos reconhecidos pelo terceiro olho (equipe)"
 }

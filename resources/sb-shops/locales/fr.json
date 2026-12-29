@@ -296,5 +296,6 @@
   "core.item.firewhisky": "Whisky Pur Feu",
   "core.item.cherry_soda": "Sirop de cerise soda",
   "core.item.hot_chocolate": "Chocolat chaud",
-  "core.item.tea": "Tasse de thé"
+  "core.item.tea": "Tasse de thé",
+  "shops.cmd.shopadmin": "Boutiques: create, move, remove, list, open, rename, type, supplier, restock, price, reach, setowner, evict"
 }

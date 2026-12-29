@@ -296,5 +296,6 @@
   "core.item.firewhisky": "Ognista Whisky",
   "core.item.cherry_soda": "Syrop wiśniowy z wodą sodową",
   "core.item.hot_chocolate": "Gorąca czekolada",
-  "core.item.tea": "Filiżanka herbaty"
+  "core.item.tea": "Filiżanka herbaty",
+  "shops.cmd.shopadmin": "Sklepy: create, move, remove, list, open, rename, type, supplier, restock, price, reach, setowner, evict"
 }

@@ -96,5 +96,6 @@
   "eye.ui.hintBack": "Geri dönmek için <b>Backspace</b>",
   "eye.ui.hintQuick": "Yapmak için <b>tıkla</b>",
   "eye.ui.hintPickNumbers": "<b>Tıkla</b> ya da <b>1–{n}</b>",
-  "eye.ui.hintLatched": "Kapatmak için göz tuşuna yeniden bas"
+  "eye.ui.hintLatched": "Kapatmak için göz tuşuna yeniden bas",
+  "eye.cmd.3rdeye": "/3rdeye list | debug: Üçüncü gözün tanıdığı hedefler (yetkili)"
 }

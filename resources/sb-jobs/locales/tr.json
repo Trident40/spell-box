@@ -302,5 +302,7 @@
   "jobs.place.greenhouse_2": "Sera, 2. tarh",
   "jobs.place.greenhouse_3": "Sera, 3. tarh",
   "jobs.place.greenhouse_4": "Sera, 4. tarh",
-  "jobs.place.greenhouse_5": "Sera, 5. tarh"
+  "jobs.place.greenhouse_5": "Sera, 5. tarh",
+  "jobs.cmd.jobpoint": "/jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]: İş turlarındaki görev noktaları",
+  "jobs.usage.jobpoint": "Kullanım: /jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]"
 }

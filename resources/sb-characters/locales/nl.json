@@ -188,5 +188,9 @@
   "characters.spawn.gone": "Die plek is niet meer voor je open. Kies een andere.",
   "characters.spawn.spot.hogsmeade": "Zweinsveld",
   "characters.spawn.spot.great_hall": "De Grote Zaal",
-  "characters.chat.spawnHelp": "Je kunt wakker worden bij: {list}. Probeer /play <slot> <waar>."
+  "characters.chat.spawnHelp": "Je kunt wakker worden bij: {list}. Probeer /play <slot> <waar>.",
+  "characters.cmd.creatorspot": "Je locatie gebruiken voor het personagescherm",
+  "characters.cmd.spawnspot": "Ontwaakplekken: /spawnspot add <id> <name> | remove <id> | list",
+  "characters.usage.spawnspotAdd": "Gebruik: /spawnspot add <id> <name>. De ID mag alleen kleine letters, cijfers en _ bevatten.",
+  "characters.usage.spawnspot": "Gebruik: /spawnspot add <id> <name> | remove <id> | list"
 }

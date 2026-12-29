@@ -197,5 +197,9 @@
   "characters.chat.welcomeBack": "Welcome back, {name}.",
   "characters.chat.deleteConfirm": "This cannot be undone. Type /deletechar <slot> confirm",
   "characters.chat.deleted": "{name} was deleted.",
-  "characters.chat.deleteFailed": "Couldn't delete that character (is it in play?)."
+  "characters.chat.deleteFailed": "Couldn't delete that character (is it in play?).",
+  "characters.cmd.creatorspot": "Use where you stand as the character screen scene",
+  "characters.cmd.spawnspot": "Wake-up spots: /spawnspot add <id> <name> | remove <id> | list",
+  "characters.usage.spawnspotAdd": "Usage: /spawnspot add <id> <name>. The id is lowercase letters, numbers and _.",
+  "characters.usage.spawnspot": "Usage: /spawnspot add <id> <name> | remove <id> | list"
 }

@@ -302,5 +302,7 @@
   "jobs.place.greenhouse_2": "Estufa, canteiro 2",
   "jobs.place.greenhouse_3": "Estufa, canteiro 3",
   "jobs.place.greenhouse_4": "Estufa, canteiro 4",
-  "jobs.place.greenhouse_5": "Estufa, canteiro 5"
+  "jobs.place.greenhouse_5": "Estufa, canteiro 5",
+  "jobs.cmd.jobpoint": "/jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]: Pontos de tarefa das rondas de trabalho",
+  "jobs.usage.jobpoint": "Uso: /jobpoint add <job> <pool> [name] | remove <job> <pool> <id> | list [job] [pool]"
 }

@@ -1185,7 +1185,7 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
     chat(source, `Saved ${kind} "${label}" where you're standing.`);
   });
 
-  sb.commands.register('release', { help: '/release <id>: untie, let out of custody and give the wand back (staff)', permission: 'admin.auror' }, async (p, args, source) => {
+  sb.commands.register('release', { help: 'auror.cmd.release', permission: 'admin.auror' }, async (p, args, source) => {
     const t = sb.findPlayer(args[0]);
     if (!t) return chat(source, `Nobody in play matches ${args[0] ?? '?'}.`);
     if (isRestrained(t)) { untie(t); sb.emit('auror:released', t, null, 'staff'); }
@@ -1196,7 +1196,7 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
     chat(source, `${fullName(t)} is free, with their wand.`);
   });
 
-  sb.commands.register('clearrecord', { help: '/clearrecord <id or citizen id>: pardon every case and close their warrants (staff)', permission: 'admin.auror' }, async (p, args, source) => {
+  sb.commands.register('clearrecord', { help: 'auror.cmd.clearrecord', permission: 'admin.auror' }, async (p, args, source) => {
     const online = sb.findPlayer(args[0]);
     const who = online ? { citizenId: online.citizenId, name: fullName(online) } : await lookup(String(args[0] ?? ''));
     if (!who) return chat(source, `Nobody matches ${args[0] ?? '?'}.`);

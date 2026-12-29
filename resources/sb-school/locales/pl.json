@@ -550,5 +550,10 @@
   "school.place.common_gryffindor": "pokój wspólny Gryffindoru",
   "school.place.common_hufflepuff": "pokój wspólny Hufflepuffu",
   "school.place.common_ravenclaw": "pokój wspólny Ravenclawu",
-  "school.place.common_slytherin": "pokój wspólny Slytherinu"
+  "school.place.common_slytherin": "pokój wspólny Slytherinu",
+  "school.usage.exam": "Użycie: /exam <id> owl|newt <subject> <O|E|A|P|D|T>",
+  "school.usage.schoolrole": "Użycie: /schoolrole <id> add|remove <role>",
+  "school.usage.placeUse": "Użycie: /place use <id> <game room>, np. /place use potions HOG_Class_Potions. /place rooms wyświetla listę sal.",
+  "school.usage.place": "Użycie: /place set <id> [radius in metres] | /place use <id> <game room> | /place clear <id> | /place list | /place here | /place rooms [filter]",
+  "school.usage.class": "Użycie: /class start <subject> [lesson] | /class end <subject> [pass] | /class present <id> [subject] | /class list"
 }

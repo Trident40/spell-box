@@ -65,5 +65,8 @@
   "leveling.ui.toSwitch": "para cambiar de pestaña",
   "leveling.ui.capped": "por ahora esto no da más",
   "leveling.ui.cappedTitle": "Esta vez sin XP",
-  "leveling.ui.keyToggle": "abre y cierra esto"
+  "leveling.ui.keyToggle": "abre y cierra esto",
+  "leveling.usage.givexp": "Uso: /givexp <id> <amount> [reason] (Un valor negativo resta XP)",
+  "leveling.usage.setlevel": "Uso: /setlevel <id> <level 1-{maxLevel}>",
+  "leveling.cmd.levelfx": "/levelfx [list | <number> | <path>]: Probar los efectos de subir de nivel en tu personaje"
 }

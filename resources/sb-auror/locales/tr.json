@@ -331,5 +331,7 @@
   "auror.ui.kind.brewing": "Yasa dışı iksir",
   "auror.ui.kind.trafficking": "Karaborsa",
   "auror.ui.kind.contraband": "Kaçak mal",
-  "auror.ui.kind.report": "İhbar"
+  "auror.ui.kind.report": "İhbar",
+  "auror.cmd.release": "/release <id>: Bağları çöz, serbest bırak ve asayı geri ver (yetkili)",
+  "auror.cmd.clearrecord": "/clearrecord <id or citizen id>: Tüm davaları affet ve yakalama kararlarını kaldır (yetkili)"
 }

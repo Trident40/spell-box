@@ -331,5 +331,7 @@
   "auror.ui.kind.brewing": "Preparação ilícita",
   "auror.ui.kind.trafficking": "Mercado negro",
   "auror.ui.kind.contraband": "Contrabando",
-  "auror.ui.kind.report": "Denúncia"
+  "auror.ui.kind.report": "Denúncia",
+  "auror.cmd.release": "/release <id>: Desamarrar, soltar e devolver a varinha (equipe)",
+  "auror.cmd.clearrecord": "/clearrecord <id or citizen id>: Perdoar todos os casos e cancelar mandados (equipe)"
 }
