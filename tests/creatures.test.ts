@@ -158,7 +158,7 @@ describe('creature pens', () => {
     await answer();
     assert.equal(player.items.count('creature_feed'), 1);
     assert.equal(pens()[0]!.hunger, 100);
-    assert.equal((await (await createStore(sb)).list())[0]!.feed, state.now);
+    assert.equal(((await (await createStore(sb)).list())[0] as { feed: number }).feed, state.now);
     await w.host.command(1, '/creature groom');
     await answer();
     assert.equal(pens()[0]!.grooming, 100);
@@ -174,7 +174,7 @@ describe('creature pens', () => {
     const { state, place, player, owner, answer, pens } = await start({ eye: true });
     await place();
     const zone = getThirdEye()!.list().find(z => z.resource === 'sb-creatures');
-    assert.deepEqual(zone?.options, ['feed', 'groom', 'muck']);
+    assert.deepEqual(zone?.options, ['feed', 'groom', 'muck', 'calm']);
     state.now += 3600000;
     const before = owner.pushed('ui').length;
     await w.host.command(1, '/creature feed');

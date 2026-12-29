@@ -680,7 +680,7 @@ export interface SpellBoxJobsApi {
   nextPayday(): number;
 }
 
-/** sb-creatures: a snapshot of a pen. Both care meters run from 0 (needs care) to 100. */
+/** sb-creatures: a snapshot of a pen. The meters run from 0 (needs care) to 100. */
 export interface CreaturePen {
   id: string;
   species: string;
@@ -691,10 +691,35 @@ export interface CreaturePen {
   world: number;
   hunger: number;
   grooming: number;
+  /** How settled the creature is, 0 (restless) to 100. Calming it is the key game. */
+  calm: number;
 }
+
+/** sb-creatures: a wild ground, where one wild creature roams until somebody tames it. */
+export interface CreatureWild {
+  id: string;
+  species: string;
+  x: number;
+  y: number;
+  z: number;
+  area: string;
+  world: number;
+  /** roaming: there to be tamed. following: walking with its tamer. away: bolted or gone home, back later. */
+  state: 'roaming' | 'following' | 'away';
+}
+
+/** How a round of the key game ended. cancelled: they backed away, left, or the game is switched off. */
+export type CreatureGameOutcome = 'won' | 'lost' | 'cancelled';
 
 export interface SpellBoxCreaturesApi {
   pens(): CreaturePen[];
+  wilds(): CreatureWild[];
+  /**
+   * Runs the key game (press the key shown before the ring closes) on a player's screen, for your
+   * own resource: shearing, milking, a lesson. `level` is a level name from creatures.json;
+   * leave it out and `species` picks one. Resolves once the run is decided.
+   */
+  play(player: SpellBoxPlayer, options: { title: string; species?: string; level?: string }): Promise<CreatureGameOutcome>;
 }
 
 /* =====================================================================================

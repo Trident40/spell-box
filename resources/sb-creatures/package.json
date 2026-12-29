@@ -1,12 +1,12 @@
 {
   "name": "sb-creatures",
-  "version": "0.2.37",
+  "version": "0.2.38",
   "private": true,
-  "description": "Creature pens, care and keeper rounds for Spell-Box.",
+  "description": "Creature pens, care, taming and the key game for Spell-Box.",
   "license": "MIT",
   "scripts": {
     "build": "node build.mjs",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p client/tsconfig.json && tsc -p ui/tsconfig.json"
   },
   "dependencies": {
     "@spellbox/sdk": "workspace:*"
@@ -15,12 +15,20 @@
     "@hogwartsmp/types": "1.20.0",
     "@types/node": "22.20.8",
     "esbuild": "0.28.2",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "@spellbox/ui-kit": "workspace:*"
   },
   "main": "dist/server.js",
   "mafiahub": {
     "serverScripts": [
       "dist/server.js"
+    ],
+    "clientScripts": [
+      "dist/client.js"
+    ],
+    "files": [
+      "dist/client.js",
+      "dist/ui/**"
     ],
     "exports": [
       "creatures"
