@@ -34,6 +34,8 @@
   "creatures.home": "{species} rusler hjem.",
   "creatures.wildPlaced": "Plasserte villmark {id} for {species}.",
   "creatures.wildEntry": "Vill {id} · {species} · {area} ({x}, {y}, {z})",
+  "creatures.game.trust": "Tillit",
+  "creatures.game.streak": "Rekke ×{count}",
   "creatures.game.ready": "Klar",
   "creatures.game.slips": "Bom igjen",
   "creatures.game.hint": "Trykk på tasten som vises før ringen lukker seg.",

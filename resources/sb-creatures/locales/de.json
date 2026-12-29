@@ -34,6 +34,8 @@
   "creatures.home": "{species} trottet nach Hause.",
   "creatures.wildPlaced": "Wildgebiet {id} platziert. Art: {species}.",
   "creatures.wildEntry": "Wild {id} · {species} · {area} ({x}, {y}, {z})",
+  "creatures.game.trust": "Vertrauen",
+  "creatures.game.streak": "Serie ×{count}",
   "creatures.game.ready": "Bereit",
   "creatures.game.slips": "Fehler übrig",
   "creatures.game.hint": "Drücke die gezeigte Taste, bevor sich der Ring schließt.",

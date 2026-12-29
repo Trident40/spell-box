@@ -34,6 +34,8 @@
   "creatures.home": "{species} เดินกลับบ้านไปแล้ว",
   "creatures.wildPlaced": "ตั้งถิ่นสัตว์ป่า {id} สำหรับ {species} แล้ว",
   "creatures.wildEntry": "สัตว์ป่า {id} · {species} · {area} ({x}, {y}, {z})",
+  "creatures.game.trust": "ความไว้ใจ",
+  "creatures.game.streak": "ต่อเนื่อง ×{count}",
   "creatures.game.ready": "เตรียมตัว",
   "creatures.game.slips": "พลาดได้อีก",
   "creatures.game.hint": "กดปุ่มที่แสดงก่อนวงแหวนจะปิด",

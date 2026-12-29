@@ -3,9 +3,10 @@
    The client script sends 'start' with a run and 'stop'. The page sends 'done' with every key press
    (or quit). The rules live in shared/run.ts and the server marks the run again from the presses. */
 
-import { $, el, glyph, on, onLanguage, ornament, send, t, useLocales } from '@spellbox/ui-kit';
+import { $, createMotes, el, glyph, on, ornament, send, t, useLocales } from '@spellbox/ui-kit';
 import { locales } from '../locales/index.js';
-import { score, type Press, type Run, type Score } from '../shared/run.js';
+import { astrolabe } from './engraving.js';
+import { LEAD_MS, score, type Press, type Run, type Score } from '../shared/run.js';
 
 useLocales(locales);
 
@@ -13,7 +14,7 @@ interface KeyCap { key: string; label: string }
 interface Game extends Run { id: string; title: string; species: string; keys: KeyCap[] }
 
 const root = $('#game');
-const CIRC = 2 * Math.PI * 92;
+
 /** How long the ending stays up before the result goes back. */
 const ENDING_MS = 1300;
 
@@ -23,7 +24,7 @@ let began = 0;
 let frame = 0;
 let ending = 0;
 /** What is on screen, so a frame only touches what changed. */
-let drawn = { marks: 0, prompt: -2, over: false };
+let over = false;
 
 const CODES: Record<string, string> = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', space: 'Space' };
 /** Which of the run's keys a key press is, by where the key sits (so W is W on any layout), or -1. */
@@ -36,91 +37,105 @@ function keyIndex(e: KeyboardEvent): number {
 }
 
 const now = () => performance.now() - began;
-const part = <T extends Element = HTMLElement>(sel: string) => root.querySelector<T>(sel);
+const motes = createMotes($<HTMLCanvasElement>('#motes'));
 
 function build(g: Game) {
-  const ring = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  ring.setAttribute('viewBox', '0 0 200 200');
-  ring.setAttribute('class', 'ring');
-  for (const cls of ['track', 'sweep']) {
-    const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-    c.setAttribute('cx', '100'); c.setAttribute('cy', '100'); c.setAttribute('r', '92'); c.setAttribute('class', cls);
-    ring.append(c);
-  }
-  root.replaceChildren(el('div', { class: 'tamer' },
+  const face = el('b');
+  const dial = el('div', { class: 'dial' }, astrolabe(),
+    el('div', { class: 'burst' }),
+    ...['right', 'left'].map(side => el('div', { class: 'half ' + side }, el('i'))),
+    el('div', { class: 'needle' }, el('i')),
+    el('div', { class: 'cap' }, face),
+    el('div', { class: 'seal' }, glyph('check', 'positive'), glyph('paw', 'bond', true),
+      el('span', { class: 'negative' }, '\u00d7')));
+  const pips = g.seq.map(() => el('i'));
+  const paws = Array.from({ length: Math.min(5, g.misses + 1) }, () => el('i', {}, glyph('paw')));
+  const count = el('span', { class: 'remaining' });
+  const trust = el('i');
+  const hint = el('p', { class: 'hint' });
+  const scoreline = el('div', { class: 'rhythm' });
+  const panel = el('main', { class: 'tamer' },
     el('header', {},
-      el('span', { class: 'disc' }, glyph('paw')),
-      el('div', { class: 'titles' }, el('h2', {}, g.title), g.species ? el('small', {}, g.species) : null)),
-    ornament(),
-    el('div', { class: 'dial' }, ring, el('div', { class: 'cap' }, el('b', {}, ''))),
-    el('div', { class: 'pips' }, ...g.seq.map(() => el('i', {}))),
-    el('div', { class: 'slips' }, el('span', {}, t('creatures.game.slips')), el('span', { class: 'paws' }, ...Array.from({ length: g.misses + 1 }, () => el('i', {}, glyph('paw'))))),
-    el('p', { class: 'hint' }, t('creatures.game.hint')),
-    el('p', { class: 'esc' }, el('kbd', {}, 'Esc'), ' ', t('creatures.game.esc'))));
+      el('div', { class: 'species' }, glyph('paw'), el('span', {}, g.species)),
+      el('h1', { class: g.title.length > 36 ? 'long' : '' }, g.title), ornament()),
+    dial, scoreline, hint,
+    el('div', { class: 'pips' }, ...pips),
+    el('footer', {},
+      el('section', {}, el('span', {}, t('creatures.game.trust')), el('div', { class: 'meter' }, trust)),
+      glyph('heart', 'heart', true),
+      el('section', {}, el('span', {}, t('creatures.game.slips')), el('div', { class: 'paws' }, ...paws, count))),
+    el('div', { class: 'esc' }, el('kbd', {}, 'Esc'), t('creatures.game.esc')));
+  root.replaceChildren(panel);
+  const right = dial.querySelector<HTMLElement>('.right i')!;
+  const left = dial.querySelector<HTMLElement>('.left i')!;
+  const needle = panel.querySelector<HTMLElement>('.needle')!;
+  const ready = t('creatures.game.ready');
+  const instruction = t('creatures.game.hint');
+  let last = -1, streak = 0, bond = 0, phase = '', numeral = 0;
+
+  return (s: Score, at: number) => {
+    const n = s.marks.length;
+    const state = s.over ? (s.won ? 'won' : 'lost') : at >= s.promptAt ? 'live' : n ? s.marks[n - 1]! : 'ready';
+    const changed = last !== n;
+    if (changed) {
+      for (let i = Math.max(0, last); i < n; i++) {
+        const mark = s.marks[i]!;
+        pips[i]!.className = mark;
+        streak = mark === 'hit' ? streak + 1 : 0;
+        bond = Math.max(0, bond + (mark === 'hit' ? 1 : -1));
+      }
+      last = n;
+      if (!s.over) pips[n]!.className = 'current';
+      const remaining = g.misses + 1 - s.misses;
+      paws.forEach((paw, i) => paw.classList.toggle('gone', i >= remaining));
+      if (g.misses >= 5) count.textContent = String(remaining);
+      // Cosmetic only: marks and the shared score are the only inputs to this meter.
+      hint.classList.toggle('quiet', n >= 2 && !s.over);
+      trust.style.transform = 'scaleX(' + (s.over ? Number(s.won) : bond / g.seq.length) + ')';
+      scoreline.textContent = streak > 1 && !s.over ? t('creatures.game.streak', { count: streak }) : '';
+    }
+    if (phase !== state || changed) {
+      phase = state;
+      panel.dataset.phase = phase;
+      if (s.over || !n) hint.textContent = s.over ? t('creatures.game.' + phase) : phase === 'ready' ? ready : instruction;
+      if (phase === 'live') face.textContent = g.keys[g.seq[n]!]!.label;
+    }
+    if (state === 'ready') {
+      const digit = Math.ceil(3 * (LEAD_MS - at) / LEAD_MS);
+      if (digit !== numeral) face.textContent = String(numeral = digit);
+    }
+    // Two clipped semicircles empty clockwise without painting an SVG stroke every frame.
+    const elapsed = state === 'live' ? (at - s.promptAt) / g.ms : state === 'ready' ? at / LEAD_MS : 0;
+    const angle = Math.min(360, elapsed * 360);
+    right.style.transform = 'rotate(' + Math.min(180, angle) + 'deg)';
+    left.style.transform = 'rotate(' + Math.max(0, angle - 180) + 'deg)';
+    needle.style.transform = 'rotate(' + angle + 'deg)';
+  };
 }
 
-function draw(s: Score, at: number) {
-  if (!game) return;
-  const cap = part('.cap')!;
-  const letter = part('.cap b')!;
-  const sweep = part<SVGCircleElement>('.sweep')!;
-  const pips = root.querySelectorAll('.pips i');
-
-  // Marks that came in since the last frame: colour the pip, flash the dial.
-  for (let i = drawn.marks; i < s.marks.length; i++) {
-    const mark = s.marks[i]!;
-    pips[i]?.classList.add(mark);
-    cap.classList.remove('hit', 'miss');
-    void cap.offsetWidth; // restart the animation
-    cap.classList.add(mark);
-  }
-  if (s.marks.length !== drawn.marks) {
-    drawn.marks = s.marks.length;
-    root.querySelectorAll('.paws i').forEach((paw, i) => paw.classList.toggle('gone', i < s.misses));
-  }
-  if (s.over) return;
-
-  // Which prompt is up: -1 while waiting (the lead-in, or the breath between two).
-  const up = at >= s.promptAt ? s.marks.length : -1;
-  if (up !== drawn.prompt) {
-    drawn.prompt = up;
-    letter.textContent = up >= 0 ? game.keys[game.seq[up]!]?.label ?? '' : s.marks.length ? '' : t('creatures.game.ready');
-    cap.classList.toggle('ready', up < 0 && !s.marks.length);
-    cap.classList.toggle('live', up >= 0);
-    pips.forEach((pip, i) => pip.classList.toggle('now', i === up));
-  }
-  const left = up >= 0 ? Math.max(0, 1 - (at - s.promptAt) / game.ms) : 1;
-  sweep.style.strokeDashoffset = String(CIRC * (1 - left));
-  sweep.classList.toggle('late', up >= 0 && left < 0.3);
-}
-
-function finish(s: Score) {
+let draw: ReturnType<typeof build> | undefined;
+function finish() {
   if (!game || ending) return;
   const g = game;
-  drawn.over = true;
-  const cap = part('.cap')!;
-  cap.classList.remove('live', 'ready');
-  part('.cap b')!.textContent = '';
-  part('.tamer')!.classList.add(s.won ? 'won' : 'lost');
-  part('.hint')!.textContent = t(s.won ? 'creatures.game.won' : 'creatures.game.lost');
-  part<SVGCircleElement>('.sweep')!.style.strokeDashoffset = s.won ? '0' : String(CIRC);
+  over = true;
   ending = window.setTimeout(() => { ending = 0; send('done', { id: g.id, quit: false, presses }); }, ENDING_MS);
 }
 
 function tick() {
   frame = 0;
-  if (!game || drawn.over) return;
+  if (!game || !draw || over) return;
   const at = now();
   const s = score(game, presses, at);
   draw(s, at);
-  if (s.over) finish(s);
+  if (s.over) finish();
   else frame = requestAnimationFrame(tick);
 }
 
 function close() {
   if (frame) cancelAnimationFrame(frame);
   if (ending) clearTimeout(ending);
-  frame = 0; ending = 0; game = null; presses = [];
+  frame = 0; ending = 0; game = null; presses = []; draw = undefined;
+  motes.stop();
   root.hidden = true;
   root.replaceChildren();
 }
@@ -135,8 +150,9 @@ on('start', (g: Game) => {
   if (!valid(g)) { if (g && typeof g.id === 'string') send('done', { id: g.id, quit: true, presses: [] }); return; }
   game = g;
   began = performance.now();
-  drawn = { marks: 0, prompt: -2, over: false };
-  build(g);
+  over = false;
+  draw = build(g);
+  motes.start();
   root.hidden = false;
   frame = requestAnimationFrame(tick);
 });
@@ -145,7 +161,7 @@ on('stop', close);
 window.addEventListener('keydown', (e) => {
   if (!game) return;
   e.preventDefault();
-  if (drawn.over || e.repeat) return;
+  if (over || e.repeat) return;
   if (e.key === 'Escape') {
     const id = game.id;
     close();
@@ -160,7 +176,5 @@ window.addEventListener('keydown', (e) => {
   if (frame) cancelAnimationFrame(frame);
   tick();
 });
-
-onLanguage(() => { /* a run is seconds long: the next one is in the new language */ });
 
 send('ready');

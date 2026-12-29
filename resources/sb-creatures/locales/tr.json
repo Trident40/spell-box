@@ -34,6 +34,8 @@
   "creatures.home": "{species} yuvasına dönüyor.",
   "creatures.wildPlaced": "Yaban alanı {id} kuruldu. Tür: {species}.",
   "creatures.wildEntry": "Yaban {id} · {species} · {area} ({x}, {y}, {z})",
+  "creatures.game.trust": "Güven",
+  "creatures.game.streak": "Seri ×{count}",
   "creatures.game.ready": "Hazır",
   "creatures.game.slips": "Kalan hata",
   "creatures.game.hint": "Halka kapanmadan gösterilen tuşa bas.",

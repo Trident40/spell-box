@@ -34,6 +34,8 @@
   "creatures.home": "The {species} wanders off home.",
   "creatures.wildPlaced": "Placed wild ground {id} for {species}.",
   "creatures.wildEntry": "Wild {id} · {species} · {area} ({x}, {y}, {z})",
+  "creatures.game.trust": "Trust",
+  "creatures.game.streak": "Streak ×{count}",
   "creatures.game.ready": "Ready",
   "creatures.game.slips": "Slips left",
   "creatures.game.hint": "Press the key shown before the ring closes.",

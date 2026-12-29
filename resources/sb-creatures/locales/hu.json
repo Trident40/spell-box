@@ -34,6 +34,8 @@
   "creatures.home": "{species} hazaballag.",
   "creatures.wildPlaced": "Vadon elhelyezve. Azonosító: {id}. Faj: {species}.",
   "creatures.wildEntry": "Vad {id} · {species} · {area} ({x}, {y}, {z})",
+  "creatures.game.trust": "Bizalom",
+  "creatures.game.streak": "Sorozat ×{count}",
   "creatures.game.ready": "Készülj",
   "creatures.game.slips": "Hátralévő hibák",
   "creatures.game.hint": "Nyomd meg a mutatott billentyűt, mielőtt a gyűrű bezárul.",

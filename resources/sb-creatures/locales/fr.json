@@ -34,6 +34,8 @@
   "creatures.home": "{species} rentre chez elle.",
   "creatures.wildPlaced": "Territoire sauvage {id} placé. Espèce : {species}.",
   "creatures.wildEntry": "Sauvage {id} · {species} · {area} ({x}, {y}, {z})",
+  "creatures.game.trust": "Confiance",
+  "creatures.game.streak": "Série ×{count}",
   "creatures.game.ready": "Prêt",
   "creatures.game.slips": "Erreurs restantes",
   "creatures.game.hint": "Appuie sur la touche affichée avant que l’anneau ne se referme.",

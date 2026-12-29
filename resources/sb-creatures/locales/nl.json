@@ -34,6 +34,8 @@
   "creatures.home": "{species} sjokt naar huis.",
   "creatures.wildPlaced": "Wildgebied {id} geplaatst. Soort: {species}.",
   "creatures.wildEntry": "Wild {id} · {species} · {area} ({x}, {y}, {z})",
+  "creatures.game.trust": "Vertrouwen",
+  "creatures.game.streak": "Reeks ×{count}",
   "creatures.game.ready": "Klaar",
   "creatures.game.slips": "Missers over",
   "creatures.game.hint": "Druk op de getoonde toets voordat de ring sluit.",

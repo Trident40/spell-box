@@ -34,6 +34,8 @@
   "creatures.home": "{species} volta para casa.",
   "creatures.wildPlaced": "Área selvagem {id} criada. Espécie: {species}.",
   "creatures.wildEntry": "Selvagem {id} · {species} · {area} ({x}, {y}, {z})",
+  "creatures.game.trust": "Confiança",
+  "creatures.game.streak": "Sequência ×{count}",
   "creatures.game.ready": "Pronto",
   "creatures.game.slips": "Erros restantes",
   "creatures.game.hint": "Aperte a tecla mostrada antes que o anel se feche.",

@@ -34,6 +34,8 @@
   "creatures.home": "{species} wraca do siebie.",
   "creatures.wildPlaced": "Dodano dzikie tereny {id}. Gatunek: {species}.",
   "creatures.wildEntry": "Dzikie {id} · {species} · {area} ({x}, {y}, {z})",
+  "creatures.game.trust": "Zaufanie",
+  "creatures.game.streak": "Seria ×{count}",
   "creatures.game.ready": "Gotów",
   "creatures.game.slips": "Pozostałe pomyłki",
   "creatures.game.hint": "Naciśnij pokazany klawisz, zanim pierścień się zamknie.",

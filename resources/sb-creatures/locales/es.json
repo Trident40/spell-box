@@ -34,6 +34,8 @@
   "creatures.home": "{species} se marcha a casa.",
   "creatures.wildPlaced": "Zona salvaje {id} colocada. Especie: {species}.",
   "creatures.wildEntry": "Salvaje {id} · {species} · {area} ({x}, {y}, {z})",
+  "creatures.game.trust": "Confianza",
+  "creatures.game.streak": "Racha ×{count}",
   "creatures.game.ready": "Listo",
   "creatures.game.slips": "Fallos restantes",
   "creatures.game.hint": "Pulsa la tecla que aparece antes de que se cierre el anillo.",
