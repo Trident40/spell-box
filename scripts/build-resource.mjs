@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
+import { expansions } from './expansions.mjs';
 
 const uiKit = path.resolve(import.meta.dirname, '..', 'packages', 'ui-kit');
 const common = { bundle: true, legalComments: 'inline', logLevel: 'warning', sourcemap: false };
@@ -16,7 +17,19 @@ const common = { bundle: true, legalComments: 'inline', logLevel: 'warning', sou
 export async function buildResource({ server, client, ui, external = [] }) {
   fs.rmSync('dist', { recursive: true, force: true });
   if (server) {
-    await build({ ...common, entryPoints: [server], outfile: 'dist/server.js', platform: 'node', target: 'node22', format: 'cjs', external: ['node:*', ...external] });
+    const name = path.basename(process.cwd());
+    // Only expansions use the version-checked SDK entry. Leave SDK subpaths alone.
+    const guard = expansions.has(name)
+      ? {
+          define: { __SPELLBOX_EXPANSION__: JSON.stringify(name) },
+          plugins: [{ name: 'expansion-sdk', setup(builder) {
+            builder.onResolve({ filter: /^@spellbox\/sdk$/ }, () => ({
+              path: path.resolve(import.meta.dirname, '../packages/sdk/src/expansion-version.ts'),
+            }));
+          } }],
+        }
+      : {};
+    await build({ ...common, ...guard, entryPoints: [server], outfile: 'dist/server.js', platform: 'node', target: 'node22', format: 'cjs', external: ['node:*', ...external] });
   }
   if (client) {
     await build({ ...common, entryPoints: [client], outfile: 'dist/client.js', platform: 'neutral', target: 'es2022', format: 'iife' });
