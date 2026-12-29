@@ -22,7 +22,7 @@ export const defaults = {
     } as Record<string, string>,
   },
   calm: { hours: 6, xp: 4 },
-  wild: { roam: 1500, reach: 800, followMinutes: 10, respawnMinutes: 5, xp: 10 },
+  wild: { roam: 1500, reach: 800, followMinutes: 10, respawnMinutes: 5, xp: 10, maxAlive: 20 },
 };
 export interface Level { prompts: number; ms: number; misses: number }
 export type Config = typeof defaults;
@@ -60,9 +60,9 @@ const schema: ConfigSchema<Config> = {
       ['careSeconds', data.careSeconds, 1, 120], ['cooldownSeconds', data.cooldownSeconds, 0, 86400],
       ['xp.amount', data.xp.amount, 0, 10000], ['xp.hourlyCap', data.xp.hourlyCap, 1, 100000],
       ['calm.hours', data.calm.hours, 1, 8760], ['calm.xp', data.calm.xp, 0, 10000],
-      ['wild.roam', data.wild.roam, 100, 20000], ['wild.reach', data.wild.reach, 100, 5000],
+      ['wild.roam', data.wild.roam, 100, Math.min(20000, data.spawnRadius)], ['wild.reach', data.wild.reach, 100, 5000],
       ['wild.followMinutes', data.wild.followMinutes, 0, 1440], ['wild.respawnMinutes', data.wild.respawnMinutes, 0, 10080],
-      ['wild.xp', data.wild.xp, 0, 10000],
+      ['wild.xp', data.wild.xp, 0, 10000], ['wild.maxAlive', data.wild.maxAlive, 1, 200],
     ] as const) {
       const bad = whole(key, value, min, max);
       if (bad) return bad;
@@ -82,10 +82,12 @@ const schema: ConfigSchema<Config> = {
       const bad = whole(at + '.prompts', level.prompts, 1, 40) ?? whole(at + '.ms', level.ms, 300, 10000)
         ?? whole(at + '.misses', level.misses, 0, 40);
       if (bad) return bad;
+      // A run that forgives every key could be won without touching the keyboard.
+      if (level.misses >= level.prompts) return fail(at + '.misses', 'expected fewer misses than prompts');
     }
-    if (typeof g.default !== 'string' || !g.levels[g.default]) return fail('minigame.default', 'expected the name of one of the levels');
+    if (typeof g.default !== 'string' || !Object.hasOwn(g.levels, g.default)) return fail('minigame.default', 'expected the name of one of the levels');
     for (const [species, level] of Object.entries(g.species)) {
-      if (typeof level !== 'string' || !g.levels[level]) return fail('minigame.species.' + species, 'expected the name of one of the levels');
+      if (typeof level !== 'string' || !Object.hasOwn(g.levels, level)) return fail('minigame.species.' + species, 'expected the name of one of the levels');
     }
     return { success: true, data };
   },
@@ -98,6 +100,12 @@ export function settings(dir: string, log: (msg: string) => void) {
 /** How hard a species is. Young ones take their parent's level unless they have their own. */
 export function levelFor(cfg: Config, species: string): Level {
   const g = cfg.minigame;
-  const name = g.species[species] ?? g.species[species.replace(/Offspring$/, '')] ?? g.default;
-  return g.levels[name] ?? g.levels[g.default]!;
+  const adult = species.replace(/Offspring$/, '');
+  const name = Object.hasOwn(g.species, species) ? g.species[species]! : Object.hasOwn(g.species, adult) ? g.species[adult]! : g.default;
+  return namedLevel(cfg, name) ?? g.levels[g.default]!;
+}
+
+/** A level by its name in creatures.json, or undefined. Own names only: "constructor" is not a level. */
+export function namedLevel(cfg: Config, name: string | undefined): Level | undefined {
+  return typeof name === 'string' && Object.hasOwn(cfg.minigame.levels, name) ? cfg.minigame.levels[name] : undefined;
 }

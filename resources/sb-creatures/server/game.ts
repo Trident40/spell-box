@@ -78,10 +78,16 @@ export function games(sb: SpellBoxServerApi, cfg: Config, now: () => number, ran
           },
         };
         open.set(p.citizenId, game);
-        p.push('creatures:game', {
-          id, ...run, title: view.title, species: view.species,
-          keys: keys.map(k => ({ key: k, label: LABELS[k] ?? k.toUpperCase() })),
-        });
+        try {
+          p.push('creatures:game', {
+            id, ...run, title: view.title, species: view.species,
+            keys: keys.map(k => ({ key: k, label: LABELS[k] ?? k.toUpperCase() })),
+          });
+        } catch (e) {
+          // They never saw a run, so there is nothing to wait for.
+          log.error('Starting a creature game', e);
+          game.finish('cancelled');
+        }
       });
     },
     playing: (p: SpellBoxPlayer) => open.has(p.citizenId),

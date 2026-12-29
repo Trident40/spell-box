@@ -255,6 +255,48 @@ describe('calming and taming', () => {
     assert.match(toasts().at(-1)!, /no wild creature/);
   });
 
+  it('walking away mid-run changes nothing, win or lose, and the creature is let go', async () => {
+    const { state, win, lose, command, player, toasts } = await start();
+    await command('/creatureplace wild Puffskein');
+    const [beast] = state.beasts;
+    await command('/creature tame');
+    state.pos.x = 5000;
+    await win();
+    assert.deepEqual([beast!.held, beast!.following, beast!.fled], [false, null, false]);
+    assert.equal(player.metadata.get('creaturesTamed'), undefined);
+    assert.deepEqual(state.xp, []);
+    assert.equal(getCreatures()!.wilds()[0]!.state, 'roaming');
+    state.pos.x = 0;
+    await command('/creature tame');
+    state.pos.x = 5000;
+    await lose();
+    assert.equal(beast!.fled, false);
+    assert.equal(getCreatures()!.wilds()[0]!.state, 'roaming');
+    // The same at a pen: no "unsettled" wait for somebody who left.
+    state.pos.x = 0;
+    await command('/creatureplace pen Puffskein');
+    state.now += 3600000;
+    await command('/creature calm');
+    state.pos.x = 5000;
+    await lose();
+    state.pos.x = 0;
+    assert.deepEqual(state.reactions, []);
+    const before = toasts().length;
+    await command('/creature calm');
+    assert.equal(toasts().length, before, 'straight back into a run, no refusal');
+  });
+
+  it('caps how many wild creatures are out at once, and a made-up level name falls back to the species', async () => {
+    const { state, command, asked, player } = await start({ wild: { maxAlive: 1 } });
+    await command('/creatureplace wild Puffskein');
+    await command('/creatureplace wild Graphorn');
+    instance.tick();
+    assert.equal(state.beasts.length, 1);
+    void getCreatures()!.play(player, { title: 'Odd', species: 'Graphorn', level: 'constructor' });
+    await flush();
+    assert.equal(asked().seq.length, 12);
+  });
+
   it('removes a wild ground with its creature, and keeps grounds across a restart', async () => {
     const { state, command, owner, sb } = await start();
     await command('/creatureplace wild Puffskein');
@@ -311,9 +353,13 @@ describe('calming and taming', () => {
     assert.deepEqual(levelFor(cfg, 'GraphornOffspring'), defaults.minigame.levels.fierce, 'young take after their parents');
     assert.deepEqual(levelFor(cfg, 'Cow'), defaults.minigame.levels.steady);
     assert.equal(cfg.minigame.enabled, true);
+    writeFileSync(file, JSON.stringify({ minigame: { levels: { steady: { prompts: 3, ms: 1000, misses: 2 } } } }));
+    assert.equal(load().minigame.levels.steady!.misses, 2, 'one fewer than the prompts is the most a level forgives');
     for (const bad of [{ minigame: { keys: ['w'] } }, { minigame: { keys: ['w', 'w'] } }, { minigame: { keys: ['w', 'F1'] } },
       { minigame: { default: 'missing' } }, { minigame: { species: { Cow: 'missing' } } }, { minigame: { enabled: 'yes' } },
-      { minigame: { levels: { steady: { prompts: 0, ms: 1000, misses: 1 } } } }, { wild: { reach: 1 } }, { calm: { hours: 0 } }, { minigame: [] }]) {
+      { minigame: { levels: { steady: { prompts: 0, ms: 1000, misses: 1 } } } }, { wild: { reach: 1 } }, { calm: { hours: 0 } }, { minigame: [] },
+      { minigame: { levels: { steady: { prompts: 3, ms: 1000, misses: 3 } } } }, { minigame: { default: 'constructor' } },
+      { minigame: { species: { Cow: 'toString' } } }, { wild: { roam: 5001 } }, { wild: { maxAlive: 0 } }]) {
       writeFileSync(file, JSON.stringify(bad));
       assert.throws(load, /creatures.json is invalid/, JSON.stringify(bad));
     }

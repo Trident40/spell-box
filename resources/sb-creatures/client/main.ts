@@ -62,4 +62,15 @@ view.on('done', ({ id, quit, presses }: { id?: string; quit?: boolean; presses?:
 // Character select (logout) ends it.
 core.on('characters', abandon);
 
+// The resource stopping (a restart, an update) must never leave the keyboard with a dead page.
+if (typeof Events !== 'undefined') {
+  try {
+    Events.on('resourceStop', (name: string) => {
+      if (name !== 'sb-creatures') return;
+      playing = null;
+      view.destroy();
+    });
+  } catch { /* an older client without the event */ }
+}
+
 Exports.register('creatures', { isPlaying: () => playing !== null });

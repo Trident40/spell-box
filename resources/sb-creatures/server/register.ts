@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { SpellBoxServerApi, SpellBoxPlayer, SpellBoxCreaturesApi, SpellBoxJobTasksApi,
   SpellBoxThirdEyeApi, SpellBoxLevelingApi, CreatureGameOutcome } from '@spellbox/sdk';
 import { locales } from '../locales/index.js';
-import { levelFor, settings } from './config.js';
+import { levelFor, namedLevel, settings } from './config.js';
 import { games } from './game.js';
 import { rounds } from './rounds.js';
 import { createStore, isWild, snapshot, type Pen, type Position, type Wild } from './store.js';
@@ -105,7 +105,8 @@ export async function register(sb: SpellBoxServerApi, game: Options) {
       }
       const owner = visitors.find(v => distance(wild, v.pos) <= cfg.spawnRadius);
       if (!owner) dismissWild(wild.id);
-      else if (!r.animal && now >= r.awayUntil && now >= (retryAfter.get(wild.id) ?? 0)) {
+      else if (!r.animal && now >= r.awayUntil && now >= (retryAfter.get(wild.id) ?? 0)
+        && [...roamers.values()].filter(o => o.animal).length < cfg.wild.maxAlive) {
         try {
           r.animal = game.spawnWild!(wild, cfg.wild.roam, owner.source);
           retryAfter.delete(wild.id);
@@ -188,7 +189,7 @@ export async function register(sb: SpellBoxServerApi, game: Options) {
       const filled = await p.ui.progress(title, cfg.careSeconds * 1000);
       return filled && game.now() - began >= cfg.careSeconds * 1000 ? 'won' : 'cancelled';
     }
-    return minigame.play(p, (level && cfg.minigame.levels[level]) || levelFor(cfg, species), { title, species });
+    return minigame.play(p, namedLevel(cfg, level) ?? levelFor(cfg, species), { title, species });
   }
 
   async function calm(p: SpellBoxPlayer, id: string) {
@@ -203,13 +204,13 @@ export async function register(sb: SpellBoxServerApi, game: Options) {
     try {
       const outcome = await challenge(p, pen.species, p.t('creatures.calm'));
       const current = pens.get(id);
-      if (outcome === 'cancelled' || !current || !here(p)) return false;
+      // Walked off (or was moved) while the game was up: nothing happened, either way.
+      if (outcome === 'cancelled' || !current || !near(p, current)) return false;
       if (outcome === 'lost') {
         spooked.set(id, game.now() + Math.max(30, cfg.cooldownSeconds) * 1000);
         try { animals.get(id)?.react?.('upset'); } catch (e) { log.error('Creature reaction', e); }
         return fail('restless');
       }
-      if (!near(p, current)) return fail('far');
       const updated = { ...current, calm: game.now() };
       try { await store.save(updated); }
       catch (e) { log.error('Saving creature care', e); return fail('error'); }
@@ -244,17 +245,25 @@ export async function register(sb: SpellBoxServerApi, game: Options) {
     if (!wild || !nearWild(p, wild)) return fail('nowild');
     const r = roamer(id);
     const animal = r.animal!;
-    if (r.busy || working.has(p.citizenId)) return fail('busy');
+    if (r.busy || busy.has(id) || working.has(p.citizenId)) return fail('busy');
     if (following(p)) return fail('already');
     r.busy = true;
     working.add(p.citizenId);
     const quiet = (what: string, fn: () => unknown) => { try { return fn(); } catch (e) { log.error(what, e); return undefined; } };
+    let held = false;
+    const release = () => {
+      if (!held) return;
+      held = false;
+      if (r.animal === animal) quiet('Releasing a wild creature', () => animal.hold(false));
+    };
     try {
+      held = true;
       quiet('Holding a wild creature', () => animal.hold(true));
       const outcome = await challenge(p, wild.species, p.t('creatures.tame'));
       if (stopped || r.animal !== animal || !wilds.has(id)) return false;
-      quiet('Releasing a wild creature', () => animal.hold(false));
-      if (outcome === 'cancelled' || !here(p)) return false;
+      release();
+      // Gone, or no longer beside it (it was held, so it didn't move: they did): nothing happened.
+      if (outcome === 'cancelled' || !here(p) || distance(spot(wild), where(p.source)) > cfg.wild.reach) return false;
       const now = game.now();
       if (outcome === 'lost') {
         quiet('Creature bolting', () => animal.flee());
@@ -278,7 +287,7 @@ export async function register(sb: SpellBoxServerApi, game: Options) {
       xp(p, cfg.wild.xp, 'creatures.tame', 'sb-creatures:tame');
       sb.emit('creatures:tamed', p, { id, species: wild.species, count });
       return true;
-    } finally { r.busy = false; working.delete(p.citizenId); }
+    } finally { release(); r.busy = false; working.delete(p.citizenId); }
   }
 
   function zones() {

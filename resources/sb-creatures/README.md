@@ -23,7 +23,7 @@ Calming and taming are a little game of nerve. A ring closes around a key (W, A,
 - The order is rolled fresh every time, and never the same key three times running, so there is nothing to memorise or macro.
 - Your character stands still while the game is up. The keys go to the game, not to your legs.
 - Each species has a level. A Puffskein is `gentle` (5 keys, plenty of time, 2 slips allowed). A Graphorn is `fierce` (12 keys, fast, 1 slip). Young creatures take after their parents.
-- The page plays the run, and the server marks it again from the key presses before anything is handed out.
+- The page plays the run and the server marks it again from the key presses before anything is handed out. Walk away mid-run and nothing happens, good or bad.
 
 Lose at a pen and the creature stays unsettled for a minute. Calming awards 4 XP with `sb-leveling`.
 
@@ -74,7 +74,7 @@ The first start writes `config/creatures.json`. Missing settings inherit these d
     "species": { "Puffskein": "gentle", "Hippogriff": "wary", "Graphorn": "fierce" }
   },
   "calm": { "hours": 6, "xp": 4 },
-  "wild": { "roam": 1500, "reach": 800, "followMinutes": 10, "respawnMinutes": 5, "xp": 10 }
+  "wild": { "roam": 1500, "reach": 800, "followMinutes": 10, "respawnMinutes": 5, "xp": 10, "maxAlive": 20 }
 }
 ```
 
@@ -84,6 +84,8 @@ The key game:
 - `minigame.keys`: two to eight keys. A lowercase letter, a digit, `up`, `down`, `left`, `right` or `space`. `["up", "down", "left", "right"]` gives you the arrow keys.
 - `minigame.levels`: `prompts` is how many keys a run has, `ms` how long each one waits, `misses` how many slips are forgiven. Add your own levels beside ours, or change ours.
 - `minigame.species`: which level a species plays at. Anything not listed uses `minigame.default`. The full default list is in the file the first start writes.
+- `misses` has to be lower than `prompts`, so a run can't be won without pressing anything.
+- `wild.roam` can't be larger than `spawnRadius`, and `wild.maxAlive` caps how many wild creatures are out at once across the whole server.
 - `wild.followMinutes`: `0` means a tamed creature stays put for a moment instead of walking with you.
 
 A `creatures.json` from before the key game keeps working. The new settings just take their defaults.
