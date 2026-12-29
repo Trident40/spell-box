@@ -21,6 +21,7 @@ Stay by the pen for the four seconds it takes to finish. Only one person can wor
 Calming and taming are a little game of nerve. A ring closes around a key (W, A, S or D by default) and you press that key before the ring shuts. Get through the run and the creature trusts you. Slip too often and it has had enough. Esc backs away with no harm done.
 
 - The order is rolled fresh every time, and never the same key three times running, so there is nothing to memorise or macro.
+- A trust bar fills with every key you get right, a streak counts them while you don't slip, and paw prints show the slips you have left.
 - Your character stands still while the game is up. The keys go to the game, not to your legs.
 - Each species has a level. A Puffskein is `gentle` (5 keys, plenty of time, 2 slips allowed). A Graphorn is `fierce` (12 keys, fast, 1 slip). Young creatures take after their parents.
 - The page plays the run and the server marks it again from the key presses before anything is handed out. Walk away mid-run and nothing happens, good or bad.
