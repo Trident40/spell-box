@@ -2,6 +2,7 @@
 // (build/sdk/) and the example resources (build/examples/) for people writing their own.
 import fs from 'node:fs';
 import path from 'node:path';
+import { packageExpansions } from './expansions.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
@@ -65,5 +66,6 @@ for (const name of fs.readdirSync(path.join(root, 'examples'))) {
   console.log(`packaged example ${name} -> build/examples/${name}`);
 }
 
+packageExpansions(path.join(root, 'build'), version);
 fs.writeFileSync(path.join(root, 'build', 'VERSION'), version + '\n');
 console.log(`Spell-Box ${version} is in build/ (resources/, sdk/, examples/)`);
