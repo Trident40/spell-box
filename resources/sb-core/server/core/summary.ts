@@ -3,7 +3,7 @@ import { installedVersions } from './versions.js';
 /** Every resource Spell-Box ships. The core and the UI are needed; the rest are modules an owner can leave out. */
 export const SHIPPED = [
   'sb-core', 'sb-ui', 'sb-login', 'sb-characters', 'sb-school', 'sb-spells', 'sb-jobs', 'sb-gringotts', 'sb-inventory',
-  'sb-leveling', 'sb-3rdeye', 'sb-billboards', 'sb-auror', 'sb-shops', 'sb-admin',
+  'sb-leveling', 'sb-3rdeye', 'sb-billboards', 'sb-auror', 'sb-shops', 'sb-prophet', 'sb-admin',
 ] as const;
 const NEEDED = new Set(['sb-core', 'sb-ui']);
 

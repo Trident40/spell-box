@@ -4,6 +4,7 @@ export * from './money.js';
 export * from './focus.js';
 export * from './errors.js';
 export * from './i18n.js';
+export * from './prophet.js';
 export { SPELLBOX_VERSION } from './version.js';
 export { createManagedView, type ManagedView, type ManagedViewOptions } from './view.js';
 export { createDatabase, type SpellBoxDatabase, type SqlBridge } from './database.js';
@@ -35,6 +36,7 @@ export const RESOURCES = {
   thirdEye: 'sb-3rdeye',
   auror: 'sb-auror',
   shops: 'sb-shops',
+  prophet: 'sb-prophet',
 } as const;
 
 function required<T>(resource: string, name: string): T {
@@ -196,4 +198,9 @@ export function onMenu(sb: SpellBoxServerApi, add: (menu: import('./api.js').Spe
   const run = () => { const menu = getMenu(); if (menu) add(menu); };
   try { run(); } catch { /* sb-menu isn't up yet: menu:ready brings us back */ }
   sb.on('menu:ready', run);
+}
+
+/** sb-prophet on the server, or undefined when the server doesn't run it. */
+export function getProphet(): import('./prophet.js').SpellBoxProphetApi | undefined {
+  return optional(RESOURCES.prophet, 'prophet');
 }

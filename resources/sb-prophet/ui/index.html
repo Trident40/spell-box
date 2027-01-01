@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>The Daily Prophet</title>
+  <link rel="stylesheet" href="fonts/fonts.css" />
+  <link rel="stylesheet" href="type/type.css" />
+  <link rel="stylesheet" href="theme.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- The Daily Prophet: the paper itself (a newsstand or a copy from the satchel) and the newsroom. Drawn by app.ts. -->
+  <div id="prophet" hidden>
+    <div class="veil"></div>
+
+    <!-- The paper -->
+    <section class="reader" hidden>
+      <article class="sheet" aria-live="polite"></article>
+      <footer class="counter"></footer>
+      <button class="close on-paper" type="button" aria-label="Close" data-i18n-aria-label="prophet.ui.close">×</button>
+    </section>
+
+    <!-- The newsroom -->
+    <section class="desk frame" hidden>
+      <aside class="rail">
+        <div class="nameplate" data-i18n="prophet.masthead">The Daily Prophet</div>
+        <div class="dept" data-i18n="prophet.ui.newsroom">Newsroom</div>
+        <div class="me"></div>
+        <nav class="tabs"></nav>
+        <div class="keys"></div>
+      </aside>
+      <main class="page" aria-live="polite"></main>
+      <button class="close" type="button" aria-label="Close" data-i18n-aria-label="prophet.ui.close">×</button>
+    </section>
+
+    <div class="toasts"></div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
