@@ -12,7 +12,7 @@ getSpells()?.grant(player, 'Accio');
 
 ## The spellbook
 
-Press **B** (or type `/spells`) and the spellbook opens. One chapter per subject that teaches spells, plus "Learned elsewhere" for anything a book, a quest or a tutor taught. Spells you know are sealed in wax; the rest are still faint, with the lesson that teaches them and where you stand: ready to learn in class, taught in a later year, not one of your subjects, or (once you've left) taught at Hogwarts.
+Press **B** or type `/spells` to open the spellbook. While you’re riding a broom or getting on or off it, the spellbook shortcut stays inactive so **B** can dismount you. You can still type `/spells`. This check does not cover creature mounts. One chapter per subject that teaches spells, plus "Learned elsewhere" for anything a book, a quest or a tutor taught. Spells you know are sealed in wax; the rest are still faint, with the lesson that teaches them and where you stand: ready to learn in class, taught in a later year, not one of your subjects, or (once you've left) taught at Hogwarts.
 
 Inside: ↑ ↓ change chapter, ← → switch between all / learned / to learn, any letter starts a search, Esc closes.
 

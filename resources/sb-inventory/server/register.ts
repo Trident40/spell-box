@@ -433,7 +433,12 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     if (takeWorn(p)) { waitingForGear.delete(p.source); void dress(p, true); } else waitingForGear.add(p.source);
   };
 
-  sb.on('player:loaded', (p) => settle(p));
+  const blockLoadoutKeys = config.hotbar > 0 && config.blockLoadoutKeys;
+  sb.callbacks.register('sb-inventory:loadoutKeys', () => blockLoadoutKeys);
+  sb.on('player:loaded', (p) => {
+    p.push('inventory:loadoutKeys', blockLoadoutKeys);
+    settle(p);
+  });
   sb.on('player:unloaded', (cid, source) => {
     sides.delete(source); granted.delete(source); waitingForGear.delete(source); dressing.delete(source); redressAt.delete(source);
     sent.delete(source); watching.delete(source); pending.delete(source); turns.delete(source);

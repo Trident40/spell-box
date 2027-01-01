@@ -10,6 +10,10 @@ The screen has three parts:
 
 Under the mirror is the **hotbar**: the first five satchel slots, bound to **5 6 7 8 9** by default (1 to 4 already cast your spells). Tap a key to use whatever's in that slot without opening anything.
 
+The game normally uses both **5–8** and **F1–F4** to switch spell sets. With the hotbar enabled, **5–8** use items without switching sets. Use **F1–F4** or the mouse wheel to switch sets. If you rebound the game's spell-set shortcuts, those custom keys are inactive while the hotbar holds the set keys. Your saved bindings stay in place.
+
+Server owners can set `blockLoadoutKeys` to `false` in `inventory.json` to keep the game's own shortcuts active. With the original bindings, **5–8** can then both use an item and switch sets. Setting `hotbar` to `0` also leaves spell-set keys alone.
+
 ## Moving things around
 
 | Do this | And |
@@ -127,6 +131,7 @@ The pictures come from **[hogwarts-icons](https://github.com/denizwp/hogwarts-ic
 | --- | --- | --- |
 | `maxWeight` | `25000` | How much a character can carry, in grams. `0` means no limit. Worn clothes don't count. |
 | `hotbar` | `5` | How many of the first satchel slots are the hotbar (0 to 10). |
+| `blockLoadoutKeys` | `true` | Reserve the hotbar keys for items and switch spell sets with F1–F4 or the wheel. |
 | `gearStats` | `false` | `false`: clothes are looks only. `true`: they keep the game's stats and traits. |
 | `blockGameMenus` | `true` | Grey out the game's own Inventory and Gear pages. |
 | `mirrorLight` | `1.8` | How brightly your character is lit in the Looking Glass. `1` is the game's own studio light. |
