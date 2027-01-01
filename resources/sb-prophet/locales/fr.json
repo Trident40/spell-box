@@ -99,7 +99,7 @@
   "prophet.ui.confirm": "Confirmer",
   "prophet.ui.cancel": "Annuler",
   "prophet.ui.back": "Retour",
-  "prophet.ui.keys": "1-6 pages · Échap ferme",
+  "prophet.ui.keys": "1-{count} pages · Échap ferme",
   "prophet.ui.ear.left": "Le quotidien le plus envoûtant du monde des sorciers",
   "prophet.ui.ear.right": "Par hibou jusqu'à ta table du petit-déjeuner",
   "prophet.ui.issue": "Édition n° {number}",

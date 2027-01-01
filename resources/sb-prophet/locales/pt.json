@@ -99,7 +99,7 @@
   "prophet.ui.confirm": "Confirmar",
   "prophet.ui.cancel": "Cancelar",
   "prophet.ui.back": "Voltar",
-  "prophet.ui.keys": "1-6 páginas · Esc fecha",
+  "prophet.ui.keys": "1-{count} páginas · Esc fecha",
   "prophet.ui.ear.left": "O jornal mais encantador do mundo bruxo",
   "prophet.ui.ear.right": "Por coruja até a sua mesa do café da manhã",
   "prophet.ui.issue": "Edição n.º {number}",

@@ -99,7 +99,7 @@
   "prophet.ui.confirm": "Bevestigen",
   "prophet.ui.cancel": "Annuleren",
   "prophet.ui.back": "Terug",
-  "prophet.ui.keys": "1-6 pagina's · Esc sluit",
+  "prophet.ui.keys": "1-{count} pagina's · Esc sluit",
   "prophet.ui.ear.left": "De betoverendste krant van de tovenaarswereld",
   "prophet.ui.ear.right": "Per uil op je ontbijttafel",
   "prophet.ui.issue": "Editie nr. {number}",

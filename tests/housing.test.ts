@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { coins, getHousing, withOwnDatabase, type OwlLetter, type SpellBoxPlayer } from '@spellbox/sdk';
@@ -52,7 +53,9 @@ describe('sb-housing', () => {
 
   const at = (id: number, home: 'rose' | 'flat' | 'attic' | 'away') => pos.set(id, { ...DOOR, x: { rose: 1000, flat: 5000, attic: 9000, away: 500_000 }[home], world: 0 });
 
+  let failWrite = '';
   async function start(config: Record<string, unknown> = {}, extra: Parameters<typeof boot>[0] = {}) {
+    failWrite = '';
     now = Date.parse('2027-01-01T10:00:00Z');
     pos.clear(); doors.clear(); picks.length = 0; letters.length = 0; events.length = 0;
     w = await boot({ school: { allowMatureStudents: true, day: { enabled: false } }, resources: ['sb-characters', 'sb-school', 'sb-jobs', 'sb-gringotts', 'sb-inventory', 'sb-3rdeye'], ...extra });
@@ -68,7 +71,17 @@ describe('sb-housing', () => {
       allowUnlock: (_s, selector) => { picks.push(selector); return true; },
     };
     const sb = withOwnDatabase(acrossResources(w.sb));
-    housing = await register(sb, {
+    const db = new Proxy(sb.database.db as object, {
+      get(target, key) {
+        const value = Reflect.get(target, key);
+        if (key === 'insertInto' || key === 'updateTable') return (table: string) => {
+          if (table === 'sb_home_state' && failWrite === key) throw new Error('simulated housing write failure');
+          return value.call(target, table);
+        };
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    housing = await register({ ...sb, database: { ...sb.database, db } } as typeof sb, {
       resourceDir: w.dir, config: { homes: HOMES, ...config }, world, now: () => new Date(now),
       eye: () => w.exports['sb-3rdeye']?.eye as never,
       inventory: () => w.exports['sb-inventory']?.inventory as unknown as ChestKeeper,
@@ -103,6 +116,48 @@ describe('sb-housing', () => {
   const home = (id: string) => getHousing()!.get(id)!;
   const fired = (name: string) => events.filter((e) => e[0] === name);
   const week = async (n = 1) => { for (let i = 0; i < n; i++) { now += WEEK + 1000; await housing.tick(); await flush(); } };
+
+  it('never collects more than the last mortgage instalment after repeated misses', async () => {
+    await start({ warnings: 4 });
+    const p = await adult(1, 80);
+    at(1, 'rose');
+    const home = 'rose';
+    await call(1, 'take', { home, how: 'mortgage', amount: coins(80) });
+    p.money.set('gringotts', coins(308), 'test');
+    await week(7);
+    await week(2);
+    const { tenancy } = (await call(1, 'view', { home })).view;
+    assert.equal(tenancy.owed, coins(44));
+    p.money.set('gringotts', coins(100), 'test');
+    assert.ok((await call(1, 'pay', { home, what: 'arrears' })).ok);
+    assert.equal(p.money.get('gringotts'), coins(56));
+    assert.equal(tenancy.arrears, tenancy.owed);
+  });
+
+  it('keeps the deed when the buyback credit is refused', async () => {
+    await start();
+    const p = await adult(1);
+    at(1, 'rose');
+    const home = 'rose';
+    await call(1, 'take', { home, how: 'outright', amount: coins(400) });
+    p.money.add = () => false;
+    assert.equal((await call(1, 'leave', { home })).ok, false);
+    assert.ok((await call(1, 'view', { home })).view.tenancy);
+  });
+
+  it('keeps both former residents’ chest claims after consecutive departures', async () => {
+    await start();
+    const home = 'rose';
+    for (const id of [1, 2]) {
+      await adult(id);
+      at(id, home);
+      assert.ok((await call(id, 'take', { home, how: 'rent', amount: coins(12) })).ok);
+      assert.ok((await call(id, 'leave', { home })).ok);
+    }
+    await housing.flush();
+    await open();
+    for (const id of [1, 2]) assert.ok((await call(id, 'view', { home })).view.you.belongings);
+  });
 
   it('sells a home outright, once, to someone who has left Hogwarts', async () => {
     await start();
@@ -442,6 +497,56 @@ describe('sb-housing', () => {
     assert.equal(fired('housing:vacated').at(-1)![3], 'ended');
   });
 
+  for (const operation of ['insertInto', 'updateTable']) {
+    it(`never replays a purchase after a failed ${operation}`, async () => {
+      await start();
+      const p = await adult(1);
+      at(1, 'rose');
+      const buy = () => call(1, 'take', { home: 'rose', how: 'outright', amount: coins(400) });
+      failWrite = operation;
+      assert.equal((await buy()).ok, false);
+      assert.equal(p.money.get('gringotts'), coins(operation === 'insertInto' ? 1000 : 600));
+      failWrite = '';
+      await housing.flush();
+      await open();
+      assert.equal((await buy()).ok, operation === 'insertInto');
+      assert.equal(p.money.get('gringotts'), coins(600));
+    });
+  }
+
+  it('rechecks the door after a purchase check', async () => {
+    await start();
+    const p = await adult(1);
+    at(1, 'rose');
+    getHousing()!.canBuy(() => { at(1, 'away'); return undefined; });
+    assert.equal((await call(1, 'take', { home: 'rose', how: 'outright', amount: coins(400) })).ok, false);
+    assert.equal(p.money.get('gringotts'), coins(1000));
+  });
+
+  for (const failure of ['walk away', 'credit refused', 'credit uncertain']) {
+    it(`protects the deed when transfer fails: ${failure}`, async () => {
+      await start();
+      const a = await adult(1);
+      const b = await adult(2, 0);
+      b.money.set('purse', coins(250), 'test');
+      at(1, 'rose'); at(2, 'rose');
+      await call(1, 'take', { home: 'rose', how: 'outright', amount: coins(400) });
+      if (failure === 'credit refused') a.money.add = () => false;
+      if (failure === 'credit uncertain') a.money.add = () => { throw new Error('lost reply'); };
+      const pending = call(1, 'transfer', { home: 'rose', target: 2, price: coins(250) });
+      if (failure === 'walk away') at(2, 'away');
+      await answer(2, 'yes');
+      assert.equal((await pending).ok, false);
+      assert.equal(home('rose').resident!.citizenId, a.citizenId);
+      if (failure !== 'credit uncertain') assert.equal(b.money.get('purse'), coins(250));
+      else {
+        await housing.flush();
+        await open();
+        assert.equal((await call(1, 'leave', { home: 'rose' })).ok, false);
+      }
+    });
+  }
+
   it('hands the deed on for an agreed price, only with a yes', async () => {
     await start();
     const a = await adult(1);
@@ -597,4 +702,13 @@ describe('sb-housing', () => {
     assert.equal(mine.tenancy.nearby.length, 1);
     assert.equal(mine.tenancy.history[0].kind, 'deposit');
   });
+});
+
+it('binds deed consent to the displayed terms and ignores old page replies', () => {
+  const source = (file: string) => readFileSync(new URL('../resources/sb-housing/' + file, import.meta.url), 'utf8');
+  const page = source('ui/app.ts');
+  assert.match(page, /target: chosen.id, price: amount/);
+  assert.match(page, /price.addEventListener\('input', disarm\)/);
+  assert.match(page, /amount > funds/);
+  assert.match(source('client/main.ts'), /if \(session !== generation\) return;/);
 });

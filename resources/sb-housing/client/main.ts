@@ -13,22 +13,25 @@ catchErrors('sb-housing');
 const URL = 'fw://resources/sb-housing/dist/ui/index.html';
 const core = getSpellBoxClient();
 
+let generation = 0;
 let home: string | null = null;
 
 const view = createManagedView(core, {
   resource: 'sb-housing', name: 'home', url: URL, zIndex: 16,
   onRevoked: () => hide(),
-  onReset: () => { home = null; },
+  onReset: () => { generation++; home = null; },
 });
 
 function show(data: { home: { id: string } }) {
   if (view.id < 0 || !data?.home?.id) return;
+  generation++;
   home = data.home.id;
   view.emit('open', data);
   view.take('screen', 'home');
 }
 
 function hide() {
+  generation++;
   if (home) void core.callbacks.trigger('sb-housing:close', { home }).catch(() => {});
   home = null;
   view.emit('close');
@@ -44,14 +47,17 @@ const ACTIONS: Record<string, string> = {
 for (const [event, callback] of Object.entries(ACTIONS)) {
   view.on(event, async (input: Record<string, unknown>) => {
     if (!home) return;
+    const session = generation;
     try {
       const r = await core.callbacks.trigger<{ ok: boolean; reason?: string; message?: string; view?: unknown; closed?: boolean }>(callback, { ...input, home });
+      if (session !== generation) return;
       // Walking in, out, or over to the chest: the page has done its job.
       if (r.closed) return hide();
       if (r.view) view.emit('update', r.view);
       if (!r.ok) view.emit('refused', r.reason ? { message: r.reason } : { key: 'housing.ui.didntWork' });
       else if (r.message) view.emit('done', { message: r.message });
     } catch (e) {
+      if (session !== generation) return;
       view.emit('refused', { key: (e as Error).message === 'slow down' ? 'housing.ui.oneAtATime' : 'housing.ui.wentWrong' });
     }
   });

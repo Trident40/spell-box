@@ -73,6 +73,8 @@
 .btn .sb-glyph { font-size: 1.35em; margin: -.2em 0; }
 .btn.wide { width: 100%; padding: 12px 10px; font-size: 12.5px; letter-spacing: .12em; }
 .btn.small { padding: 8px 15px; font-size: 11px; }
+.btn.danger { border-color: var(--err); color: #ffcbc3; }
+.picker .btn.armed, .offer .btn.armed, .loanfoot .btn:disabled, .arrears .btn:disabled { white-space: normal; height: auto; overflow-wrap: anywhere; }
 .btn.danger:hover { border-color: var(--err); color: #ffcbc3; }
 .btn.armed { border-color: var(--err) !important; color: #ffcbc3 !important; background: rgba(224,103,90,.12) !important; }
 .btn-gold.armed { color: #1a1206 !important; background: linear-gradient(180deg, #ffe7a8, #e3b552) !important; border-color: #fff3c4 !important; box-shadow: 0 0 0 1px rgba(0,0,0,.4), 0 0 26px rgba(244,220,138,.55); }
@@ -118,7 +120,7 @@
 .warn .wtext b { font-family: var(--display); font-weight: 600; font-size: 12px; letter-spacing: .2em; text-transform: uppercase; color: #ffcbc3; }
 .warn .wtext .coins { font-size: 17px; vertical-align: baseline; }
 .warn .wfine { font-style: italic; font-size: 15px; color: #e8b3aa; }
-.warn .btn { flex: none; }
+.warn .btn, .loanfoot .btn { flex: none; max-width: 48%; }
 
 /* ---------- somebody else's door, empty states ---------- */
 .plain { display: grid; justify-items: center; gap: 12px; padding: 34px 20px 30px; text-align: center; }

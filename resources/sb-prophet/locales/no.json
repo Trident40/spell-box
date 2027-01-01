@@ -99,7 +99,7 @@
   "prophet.ui.confirm": "Bekreft",
   "prophet.ui.cancel": "Avbryt",
   "prophet.ui.back": "Tilbake",
-  "prophet.ui.keys": "1-6 sider · Esc lukker",
+  "prophet.ui.keys": "1-{count} sider · Esc lukker",
   "prophet.ui.ear.left": "Trollmannsverdenens mest fortryllende avis",
   "prophet.ui.ear.right": "Med ugle til frokostbordet ditt",
   "prophet.ui.issue": "Utgave nr. {number}",

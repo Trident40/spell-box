@@ -99,7 +99,7 @@
   "prophet.ui.confirm": "Megerősítés",
   "prophet.ui.cancel": "Mégse",
   "prophet.ui.back": "Vissza",
-  "prophet.ui.keys": "1-6 oldalak · Esc bezár",
+  "prophet.ui.keys": "1-{count} oldalak · Esc bezár",
   "prophet.ui.ear.left": "A varázsvilág legelbűvölőbb napilapja",
   "prophet.ui.ear.right": "Bagollyal a reggelizőasztalodra",
   "prophet.ui.issue": "{number}. szám",

@@ -99,7 +99,7 @@
   "prophet.ui.confirm": "ยืนยัน",
   "prophet.ui.cancel": "ยกเลิก",
   "prophet.ui.back": "กลับ",
-  "prophet.ui.keys": "1-6 เปลี่ยนหน้า · Esc ปิด",
+  "prophet.ui.keys": "1-{count} เปลี่ยนหน้า · Esc ปิด",
   "prophet.ui.ear.left": "หนังสือพิมพ์ที่ชวนหลงใหลที่สุดของโลกพ่อมดแม่มด",
   "prophet.ui.ear.right": "ส่งทางนกฮูกถึงโต๊ะอาหารเช้าของคุณ",
   "prophet.ui.issue": "ฉบับที่ {number}",

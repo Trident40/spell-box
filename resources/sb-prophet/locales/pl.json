@@ -99,7 +99,7 @@
   "prophet.ui.confirm": "Potwierdź",
   "prophet.ui.cancel": "Anuluj",
   "prophet.ui.back": "Wróć",
-  "prophet.ui.keys": "1-6 strony · Esc zamyka",
+  "prophet.ui.keys": "1-{count} strony · Esc zamyka",
   "prophet.ui.ear.left": "Najbardziej urzekająca gazeta świata czarodziejów",
   "prophet.ui.ear.right": "Sową na twój stół przy śniadaniu",
   "prophet.ui.issue": "Wydanie nr {number}",

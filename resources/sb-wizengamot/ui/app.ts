@@ -38,6 +38,10 @@ let data: State | null = null;
 let tab: Tab = 'docket';
 let file: CaseFile | null = null;
 let busy = false;
+let revision = 0;
+let reading = -1;
+let hideTimer: ReturnType<typeof setTimeout> | undefined;
+const desk = court.querySelector('.desk') as HTMLElement;
 
 /* ---------------- talking to the client ---------------- */
 
@@ -90,15 +94,24 @@ function dialog(opts: { title?: string; body: Kid[]; confirm?: string; input?: b
   return new Promise((resolve) => {
     closeDialog?.(null);
     const box = (opts.input === 'long' ? el('textarea', { class: 'input notes', maxlength: '1000', placeholder: opts.placeholder ?? '' }) : el('input', { class: 'input', maxlength: '200', placeholder: opts.placeholder ?? '' })) as HTMLInputElement;
-    const done = (v: string | null) => { shade.classList.add('out'); setTimeout(() => shade.remove(), 160); closeDialog = null; resolve(v); };
+    const opener = document.activeElement as HTMLElement | null;
+    const done = (v: string | null) => {
+      if (closeDialog !== done) return;
+      closeDialog = null;
+      shade.remove();
+      desk.inert = false;
+      opener?.focus();
+      resolve(v);
+    };
     const yes = button(opts.confirm ?? t('court.ui.confirm'), opts.danger ? 'btn-gold danger' : 'btn-gold', () => { if (!opts.input) done('yes'); else if (box.value.trim() || opts.optional) done(box.value.trim() || ' '); });
     const no = button(t('court.ui.cancel'), 'btn-ghost', () => done(null));
     const shade = el('div', { class: 'ask', role: 'dialog', 'aria-modal': 'true' }, el('div', { class: 'ask-box frame' },
       opts.title ? el('h3', { class: 'ask-title' }, opts.title) : null, ...opts.body, opts.input ? box : null, el('div', { class: 'row end' }, no, yes)));
     shade.addEventListener('mousedown', (e) => { if (e.target === shade) done(null); });
+    desk.inert = true;
     closeDialog = done;
     court.append(shade);
-    (opts.input ? box : yes).focus();
+    (opts.danger ? no : opts.input ? box : yes).focus();
   });
 }
 const ask = (question: string, danger = false) => dialog({ body: [el('p', {}, question)], danger });
@@ -114,19 +127,20 @@ function toast(text: string, kind: 'ok' | 'err' = 'ok') {
 
 /** Sends a request, takes in whatever the server sent back (the screen, the open case) and says how it went. */
 async function act(name: string, input: unknown, success?: (r: any) => string, ms?: number) {
-  if (busy) return null;
+  if (busy || !data) return null;
+  const current = ++revision;
   busy = true;
   court.classList.add('busy');
   try {
     const r = await call(name, input, ms);
-    if (r?.state) data = r.state;
+    if (current !== revision) return null;
+    if (r?.state && !acceptState(r.state)) return null;
     if (r && 'file' in r && r.file) file = r.file;
     if (!r?.ok) { if (!r?.confirmAbsent) toast(r?.reason ?? t('court.ui.failed'), 'err'); return r; }
     if (success) toast(success(r));
     return r;
   } finally {
-    busy = false;
-    court.classList.remove('busy');
+    if (current === revision) { busy = false; court.classList.remove('busy'); }
   }
 }
 
@@ -142,6 +156,8 @@ const TABS: { id: Tab; icon: string; key: string; show: () => boolean }[] = [
 const tabsFor = () => TABS.filter((x) => x.show());
 
 function go(to: Tab) {
+  if (busy) return;
+  revision++;
   if (to === tab && !file) return;
   tab = to;
   file = null;
@@ -172,7 +188,7 @@ function drawRail() {
     b.addEventListener('click', () => { void openCase(s.caseRef); });
     return b;
   }));
-  (court.querySelector('.keys') as HTMLElement).textContent = t('court.ui.keys');
+  (court.querySelector('.keys') as HTMLElement).textContent = t('court.ui.keys', { count: tabsFor().length });
 }
 (court.querySelector('.close') as HTMLElement).addEventListener('click', () => send('close'));
 
@@ -193,8 +209,15 @@ function caseRow(c: CourtCase) {
 }
 
 async function openCase(ref: string) {
-  const r = await act('case', { ref });
-  if (r?.ok) { file = r.file; draw(true); }
+  if (!data || busy) return;
+  const current = ++revision;
+  reading = current;
+  const r = await call('case', { ref });
+  if (reading === current) reading = -1;
+  if (current !== revision || closeDialog) return;
+  if (!r?.ok || r.file?.case.ref !== ref) { toast(r?.reason ?? t('court.ui.failed'), 'err'); return; }
+  file = r.file;
+  draw(true);
 }
 
 function drawDocket() {
@@ -293,7 +316,7 @@ function drawFile() {
   const ready = () => { go.disabled = !draft.who || !draft.charges.size; };
   ready();
   fill(page,
-    heading('gavel', t('court.ui.tab.file'), t('court.ui.fileSub')),
+    heading('gavel', t('court.ui.tab.file'), t('court.ui.fileSub'), ribbon([t('court.ui.draft'), draft.who?.name].filter(Boolean).join(' · '))),
     el('div', { class: 'cols' },
       el('section', { class: 'col' },
         el('h3', {}, t('court.ui.accused')),
@@ -389,11 +412,16 @@ function benchPanel(f: CaseFile) {
     steps, tools, objection, vote, verdictForm(f), people);
 }
 
-const ruling = { convicted: new Set<string>(), outcome: 'fine', fine: '', minutes: '', judgment: '', release: true, warrant: false, forRef: '' };
+const freshRuling = () => ({ convicted: new Set<string>(), outcome: 'fine', fine: '', minutes: '', judgment: '', release: true, warrant: false, forRef: '', owner: '' });
+let ruling = freshRuling();
 
 function verdictForm(f: CaseFile) {
   const c = f.case, s = f.session!, d = data!;
-  if (ruling.forRef !== c.ref) Object.assign(ruling, { convicted: new Set<string>(c.plea === 'guilty' ? c.charges : []), outcome: 'fine', fine: '', minutes: '', judgment: '', release: true, warrant: false, forRef: c.ref });
+  if (ruling.forRef !== c.ref || ruling.owner !== d.me.citizenId) {
+    ruling = { ...freshRuling(), convicted: new Set(c.plea === 'guilty' ? c.charges : []), forRef: c.ref, owner: d.me.citizenId };
+  }
+  const context = [s.roomLabel, c.ref, c.sourceCaseRef, c.accused].filter(Boolean).join(' · ');
+  const editing = el('p', { class: 'hint' }, t('court.ui.draft') + ' · ' + context);
   const judgment = el('textarea', { class: 'input notes', maxlength: '1000', placeholder: t('court.ui.judgmentHint'), 'aria-label': t('court.ui.judgment') }) as HTMLTextAreaElement;
   judgment.value = ruling.judgment;
   judgment.addEventListener('input', () => { ruling.judgment = judgment.value; });
@@ -401,10 +429,10 @@ function verdictForm(f: CaseFile) {
 
   if (c.kind === 'appeal') {
     const decide = (overturn: boolean) => async () => {
-      if (!(await ask(t(overturn ? 'court.ui.overturnSure' : 'court.ui.upholdSure', { ref: c.sourceCaseRef ?? '' }), !overturn))) return;
+      if (!(await ask(t(overturn ? 'court.ui.overturnSure' : 'court.ui.upholdSure', { ref: c.sourceCaseRef ?? '' }) + ' · ' + context, true))) return;
       void act('verdict', { overturn, judgment: ruling.judgment }, () => t('court.ui.verdictDone')).then(done);
     };
-    return el('div', { class: 'verdict' }, el('h3', {}, t('court.ui.decision')), judgment,
+    return el('div', { class: 'verdict' }, el('h3', {}, t('court.ui.decision')), editing, judgment,
       el('div', { class: 'row end' }, button(t('court.ui.uphold'), 'btn-ghost danger', decide(false)), button(t('court.ui.overturn'), 'btn-gold', decide(true), false, 'check')));
   }
 
@@ -459,8 +487,9 @@ function verdictForm(f: CaseFile) {
     const line = (k: string, v: Kid) => el('div', { class: 'sheet-line' }, el('span', {}, k), el('b', {}, v));
     const shownFine = ruling.outcome === 'caution' ? 0 : Math.min(d.limits.maxFine, parsed ?? sum.fine);
     const ok = await dialog({
-      title: t('court.ui.verdictTitle', { name: c.accused }), confirm: t('court.ui.verdictGo'), danger: guilty,
+      title: t('court.ui.verdictTitle', { name: c.accused }), confirm: t('court.ui.verdictGo'), danger: true,
       body: [el('div', { class: 'sheet' },
+        el('p', { class: 'hint' }, context),
         line(t('court.ui.verdictWord'), stamp(t(`court.ui.verdict.${guilty ? 'guilty' : 'not_guilty'}`), guilty ? 'red' : 'green')),
         guilty ? line(t('court.ui.charges'), picked().map((x) => x.label).join(' · ')) : null,
         guilty ? line(t('court.ui.sentence'), t(`court.ui.outcome.${ruling.outcome}`)) : null,
@@ -481,7 +510,7 @@ function verdictForm(f: CaseFile) {
     el('p', { class: 'hint' }, t('court.ui.verdictHint')),
     chargeGrid(c.charges, ruling.convicted, refresh), sums, sentence,
     check(t('court.ui.releaseIfCleared'), 'release'),
-    judgment, el('div', { class: 'row end' }, go));
+    editing, judgment, el('div', { class: 'row end' }, go));
 }
 
 function drawCaseFile() {
@@ -591,7 +620,7 @@ function drawCaseFile() {
     c.judgment ? el('blockquote', {}, c.judgment) : null,
   ) : null;
 
-  const back = button(t('court.ui.back'), 'btn-ghost small', () => { file = null; draw(true); }, false, 'back');
+  const back = button(t('court.ui.back'), 'btn-ghost small', () => { go(tab); }, false, 'back');
   fill(page,
     heading(c.kind === 'appeal' ? 'scroll' : 'gavel', c.ref, t(c.kind === 'appeal' ? 'court.ui.versusAppeal' : 'court.ui.versus', { name: c.accused }), statusStamp(c), back),
     el('section', { class: 'parchment' },
@@ -657,19 +686,58 @@ function draw(top = false) {
 // A hearing moves on while the papers are open: the open case is read again every few seconds.
 let poll: ReturnType<typeof setInterval> | null = null;
 const stopPolling = () => { if (poll) clearInterval(poll); poll = null; };
+function reset() {
+  revision++;
+  clearTimeout(hideTimer);
+  stopPolling();
+  closeDialog?.(null);
+  for (const finish of waiting.values()) finish(null);
+  waiting.clear();
+  busy = false;
+  court.classList.remove('busy');
+  data = null;
+  file = null;
+  tab = 'docket';
+  draft.who = null;
+  draft.summary = draft.filter = '';
+  draft.charges.clear();
+  ruling = freshRuling();
+  court.querySelectorAll('.me, .tabs, .sitting, .page, .toasts, .keys').forEach((node) => node.replaceChildren());
+}
+
+function acceptState(state: State) {
+  if (state.me.citizenId !== data?.me.citizenId) {
+    reset();
+    court.hidden = true;
+    send('close');
+    return false;
+  }
+  data = state;
+  return true;
+}
+
 async function reread() {
-  if (court.hidden || busy || closeDialog || typing({ target: document.activeElement } as unknown as Event)) return;
+  const paused = () => reading === revision || !data || court.hidden || busy || closeDialog || typing({ target: document.activeElement } as unknown as Event);
+  if (paused()) return;
+  const current = ++revision;
   const ref = file?.case.ref;
+  reading = current;
   const r = await call('state');
-  if (court.hidden || busy || closeDialog || !r?.ok) return;
-  data = r.state;
-  if (ref && file?.case.ref === ref) { const c = await call('case', { ref }); if (c?.ok && file?.case.ref === ref && !busy && !closeDialog) file = c.file; }
+  if (reading === current) reading = -1;
+  if (current !== revision || paused() || !r?.ok || !acceptState(r.state)) return;
+  if (ref) {
+    reading = current;
+    const c = await call('case', { ref });
+    if (reading === current) reading = -1;
+    if (current !== revision || paused()) return;
+    file = c?.ok && c.file?.case.ref === ref ? c.file : null;
+  }
   draw();
 }
 
 on('open', ({ state, tab: want, citizenId, name, ref }: { state: State; tab: Tab | null; citizenId: string | null; name: string | null; ref: string | null }) => {
+  reset();
   data = state;
-  file = null;
   if (want) tab = want;
   if (want === 'file' && citizenId) { draft.who = { citizenId, name: name ?? state.people.find((p) => p.citizenId === citizenId)?.name ?? citizenId }; draft.charges.clear(); draft.summary = ''; }
   court.hidden = false;
@@ -683,23 +751,28 @@ on('changed', () => { void reread(); });
 
 on('close', () => {
   if (court.hidden) return;
-  closeDialog?.(null);
-  stopPolling();
+  reset();
   court.classList.add('leaving');
-  setTimeout(() => { court.hidden = true; court.classList.remove('leaving'); }, 260);
+  hideTimer = setTimeout(() => { court.hidden = true; court.classList.remove('leaving'); }, 260);
 });
 
 window.addEventListener('keydown', (e) => {
-  if (court.hidden) return;
+  if (!data || court.hidden) return;
+  if (e.repeat && ['Enter', ' ', 'Escape'].includes(e.key)) { e.preventDefault(); return; }
   if (closeDialog) {
     if (e.key === 'Escape') { e.preventDefault(); closeDialog(null); }
-    else if (e.key === 'Enter' && !typing(e)) { e.preventDefault(); (court.querySelector('.ask .btn-gold') as HTMLButtonElement | null)?.click(); }
+    else if (e.key === 'Tab') {
+      const controls = Array.from(court.querySelectorAll<HTMLElement>('.ask :is(button, input, textarea, select):enabled'));
+      const i = controls.indexOf(document.activeElement as HTMLElement);
+      e.preventDefault();
+      controls[i < 0 ? 0 : (i + (e.shiftKey ? -1 : 1) + controls.length) % controls.length]?.focus();
+    }
     return;
   }
   if (e.key === 'Escape') {
     if (typing(e)) { (e.target as HTMLElement).blur(); return; }
     e.preventDefault();
-    if (file) { file = null; draw(true); } else send('close');
+    if (file) { go(tab); } else send('close');
     return;
   }
   if (typing(e) || e.ctrlKey || e.altKey || e.metaKey) return;

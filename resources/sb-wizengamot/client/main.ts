@@ -21,10 +21,11 @@ const notify = (text: string, kind: 'info' | 'success' | 'error' = 'info') => {
   if (ui) safe('notify', () => ui.notify(text, kind), undefined); else safe('notify', () => Game.notify(text), undefined);
 };
 
+let generation = 0;
 const view = createManagedView(core, {
   resource: 'sb-wizengamot', name: 'court', url: URL, zIndex: 45,
   onRevoked: () => closeCourt(),
-  onReset: () => { /* the page is fresh: it opens closed */ },
+  onReset: () => { generation++; },
 });
 
 // Only court staff and advocates get a key. Everyone else has /court and the quick menu.
@@ -39,8 +40,10 @@ core.on('sb-wizengamot:me', (p: { staff?: boolean; key?: string }) => {
 });
 
 async function openCourt(p: { tab?: string; citizenId?: string; name?: string; ref?: string } = {}) {
+  const opening = ++generation;
   try {
     const r = await core.callbacks.trigger<{ ok: boolean; reason?: string; state?: unknown }>('sb-wizengamot:state');
+    if (opening !== generation) return;
     if (!r?.ok) { if (r?.reason) notify(r.reason, 'error'); return; }
     view.emit('open', { state: r.state, tab: p.tab ?? null, citizenId: p.citizenId ?? null, name: p.name ?? null, ref: p.ref ?? null });
     view.take('screen', 'Wizengamot');
@@ -48,6 +51,7 @@ async function openCourt(p: { tab?: string; citizenId?: string; name?: string; r
 }
 
 function closeCourt() {
+  generation++;
   view.emit('close');
   view.give();
 }
@@ -65,10 +69,11 @@ if (typeof Events !== 'undefined') {
 const ALLOWED = new Set(['state', 'case', 'file', 'appeal', 'take', 'appoint', 'drop', 'schedule', 'summon', 'exhibit', 'rule', 'withdraw', 'dismiss', 'open', 'stage', 'order', 'chains', 'note', 'object', 'objection', 'vote', 'adjourn', 'contempt', 'remove', 'verdict', 'promote', 'discharge', 'recruit']);
 view.on('call', async (p: { id?: number; name?: string; input?: unknown }) => {
   if (typeof p?.id !== 'number' || !ALLOWED.has(String(p.name))) return;
+  const session = generation;
   let result: unknown;
   // A vote waits on every member in court, so that one gets longer than the rest.
   try { result = await core.callbacks.trigger(`sb-wizengamot:${p.name}`, p.input ?? {}, p.name === 'vote' ? 130_000 : undefined); } catch (e) { result = { ok: false, reason: String((e as Error)?.message ?? e) }; }
-  view.emit('reply', { id: p.id, result });
+  if (session === generation) view.emit('reply', { id: p.id, result });
 });
 view.on('close', () => closeCourt());
 

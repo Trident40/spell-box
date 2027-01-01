@@ -6,7 +6,7 @@ import type {
 import { locales } from '../locales/index.js';
 import { RANKS, rankOf, settings } from './config.js';
 import { CATALOGUES, SIZES, type Plant, type PlotSize, type Potion, type Recipe } from './content.js';
-import { createStore, type Brew, type Cauldron, type Forage, type Place, type Plot, type Spot } from './store.js';
+import { createStore, type Brew, type Cauldron, type Forage, type Place, type Plot, type Receipt, type Spot } from './store.js';
 
 /** The game, as sb-potions sees it. Anything left out simply doesn't happen. */
 export interface PotionsWorld {
@@ -286,6 +286,10 @@ export async function register(sb: SpellBoxServerApi, options: Options) {
   const places = new Map<string, Place>();
   const brews = new Map<string, Brew>();
   for (const row of await store.list()) {
+    if (row.kind === 'pending') {
+      log.error(`Reconcile potions ${row.action} ${row.ref} for ${row.by} at ${row.id} before releasing the row`);
+      continue;
+    }
     if (row.kind === 'brew') brews.set(row.id, row); else places.set(row.id, row);
   }
   const busy = new Set<string>();
@@ -359,6 +363,7 @@ export async function register(sb: SpellBoxServerApi, options: Options) {
       planted: plantedBy(p.citizenId), max: cfg.garden.maxPlots,
       crop: s && {
         plant: s.c.plant, label: plantLabel(p.source, s.c.plant), art: s.plant?.art ?? null, stage: s.stage, progress: s.progress, msLeft: s.msLeft,
+        witherLeft: cfg.garden.witherMinutes > 0 ? Math.max(0, s.c.ripeAt + cfg.garden.witherMinutes * 60000 - now()) : 0,
         ripe: s.ripe, withered: s.withered, thirsty: s.thirsty, watered: s.c.watered,
         fertiliser: s.c.fertiliser ? itemLabel(p.source, s.c.fertiliser) : null,
         mine: s.c.by === p.citizenId, byName: s.c.byName, claimLeft: s.c.by === p.citizenId ? 0 : s.claimLeft,
@@ -398,6 +403,7 @@ export async function register(sb: SpellBoxServerApi, options: Options) {
       brews: mine.map((b) => {
         const r = recipes.get(b.recipe);
         return {
+          ingredients: r ? Object.entries(r.inputs).map(([item, n]) => `${itemLabel(p.source, item)} ×${n * b.batches}`).join(', ') : '',
           id: b.id, label: itemLabel(p.source, r?.makes ?? b.recipe), icons: r ? icons(r.makes, p) : [], batches: b.batches,
           msLeft: Math.max(0, b.readyAt - t), total: Math.max(1, b.readyAt - b.started), ready: t >= b.readyAt,
           // A cauldron staff took away: its batches can be bottled at any other.
@@ -418,14 +424,40 @@ export async function register(sb: SpellBoxServerApi, options: Options) {
 
   const no = (p: SpellBoxPlayer, key: string, vars: Record<string, string | number> = {}): Reply => ({ ok: false, reason: p.t(`potions.${key}`, vars) });
 
+  // While a receipt occupies the row, neither a restart nor another worker can
+  // issue the contents again. Unknown inventory outcomes need reconciliation.
+  const receiptFor = (p: SpellBoxPlayer, source: Plot | Brew, action: string, details: unknown): Receipt => ({
+    kind: 'pending', id: source.id, by: p.citizenId, ref: randomBytes(12).toString('hex'), action,
+    source: JSON.parse(JSON.stringify(source)), details,
+  });
+  const pendingError = (p: SpellBoxPlayer, receipt: Receipt, e: unknown) => {
+    log.error(`Check potions ${receipt.action} ${receipt.ref} for ${receipt.by} at ${receipt.id}`, e);
+    return no(p, 'error');
+  };
+  const gardeners = new Set<string>();
+
   async function tend(p: SpellBoxPlayer, plot: Plot, action: string, arg: string): Promise<Reply> {
     if (!near(p, plot)) return no(p, 'far');
-    if (busy.has(plot.id)) return no(p, 'busy');
+    if (busy.has(plot.id) || gardeners.has(p.citizenId)) return no(p, 'busy');
+    gardeners.add(p.citizenId);
+    let receipt: Receipt | undefined;
+    const reserve = async (details: unknown) => {
+      const next = receiptFor(p, plot, action, details);
+      await store.replace(plot, next);
+      receipt = next;
+      return near(p, plot);
+    };
+    const release = async (reply: Reply) => {
+      if (receipt) await store.replace(receipt, receipt.source);
+      return reply;
+    };
     busy.add(plot.id);
     try {
       const done = async (key: string, vars: Record<string, string | number> = {}): Promise<Reply> => {
+        if (!receipt) throw new Error('Plot was not reserved');
+        await store.replace(receipt, plot);
+        receipt = undefined;
         relabel(plot);
-        await store.save(plot).catch((e) => log.error('Saving a plot', e));
         return { ok: true, message: p.t(`potions.${key}`, vars), view: plotView(p, plot) };
       };
       const s = cropState(plot);
@@ -436,12 +468,13 @@ export async function register(sb: SpellBoxServerApi, options: Options) {
         if (!fits(plot, plant)) return no(p, 'plot.tooSmall', { plant: plantLabel(p.source, arg) });
         if (skillOf(p, 'herbology').rank < plant.level) return no(p, 'needRank', { rank: p.t(`potions.rank.${RANKS[plant.level]}`) });
         if (plantedBy(p.citizenId) >= cfg.garden.maxPlots) return no(p, 'plot.tooMany', { max: cfg.garden.maxPlots });
-        if (!p.items.remove(plant.seed, 1)) return no(p, 'need', { item: itemLabel(p.source, plant.seed) });
+        if (!await reserve({ input: plant.seed, plant: arg })) return await release(no(p, 'far'));
+        if (!p.items.remove(plant.seed, 1)) return await release(no(p, 'need', { item: itemLabel(p.source, plant.seed) }));
         const t = now();
         plot.crop = { plant: arg, by: p.citizenId, byName: nameOf(p), planted: t, ripeAt: t + Math.round((plant.minutes * 60000) / cfg.garden.speed), watered: cfg.garden.thirstyAt >= 1, bonus: 0 };
         told.delete(`${plot.id}:${p.citizenId}`);
         track(p, plot);
-        return done('plot.planted', { plant: plantLabel(p.source, arg) });
+        return await done('plot.planted', { plant: plantLabel(p.source, arg) });
       }
       if (!s) return no(p, 'plot.bare');
       const label = plantLabel(p.source, s.c.plant);
@@ -449,15 +482,17 @@ export async function register(sb: SpellBoxServerApi, options: Options) {
         if (s.c.watered) return no(p, 'plot.wet');
         if (s.ripe) return no(p, 'plot.tooLate');
         if (!s.thirsty) return no(p, 'plot.notThirsty');
+        if (!await reserve({})) return await release(no(p, 'far'));
         s.c.watered = true;
-        return done('plot.watered', { plant: label });
+        return await done('plot.watered', { plant: label });
       }
       if (action === 'fertilise') {
         const f = Object.hasOwn(cfg.fertilisers, arg) ? cfg.fertilisers[arg] : undefined;
         if (!f || !def(arg)) return no(p, 'plot.noFertiliser');
         if (s.ripe) return no(p, 'plot.tooLate');
         if (s.c.fertiliser) return no(p, 'plot.fed');
-        if (!p.items.remove(arg, 1)) return no(p, 'need', { item: itemLabel(p.source, arg) });
+        if (!await reserve({ input: arg, plant: arg })) return await release(no(p, 'far'));
+        if (!p.items.remove(arg, 1)) return await release(no(p, 'need', { item: itemLabel(p.source, arg) }));
         const t = now();
         // The time already grown stays as it was; what is left goes by faster.
         const left = Math.round((s.c.ripeAt - t) / f.speed);
@@ -468,16 +503,17 @@ export async function register(sb: SpellBoxServerApi, options: Options) {
         s.c.bonus += f.bonus;
         const owner = sb.getPlayerByCitizenId(s.c.by);
         if (owner) track(owner, plot);
-        return done('plot.fertilised', { plant: label });
+        return await done('plot.fertilised', { plant: label });
       }
       const staff = sb.permissions.has(p.source, 'admin.potions');
       const free = s.c.by === p.citizenId || s.withered || (s.ripe && s.claimLeft <= 0);
       if (action === 'clear') {
         if (!free && !staff) return no(p, 'plot.notYours', { name: s.c.byName });
+        if (!await reserve({})) return await release(no(p, 'far'));
         const owner = sb.getPlayerByCitizenId(s.c.by);
         delete plot.crop;
         if (owner) quiet('clearing the tracker', () => owner.ui.track(`potions:plot:${plot.id}`, null));
-        return done('plot.cleared');
+        return await done('plot.cleared');
       }
       if (action === 'harvest') {
         if (!s.plant) return no(p, 'plot.noPlant');
@@ -486,17 +522,26 @@ export async function register(sb: SpellBoxServerApi, options: Options) {
         if (!free) return no(p, 'plot.notYours', { name: s.c.byName });
         const rank = skillOf(p, 'herbology').rank;
         const count = s.harvest + (random() < rank * 0.1 ? 1 : 0);
-        if (!p.items.add(s.plant.gives, count)) return no(p, 'full');
+        if (!await reserve({ output: s.plant.gives, count })) return await release(no(p, 'far'));
+        if (!p.items.add(s.plant.gives, count)) return await release(no(p, 'full'));
         delete plot.crop;
         const seedBack = random() < cfg.garden.seedBack && p.items.add(s.plant.seed, 1);
         addSkill(p, 'herbology', cfg.skill.harvest);
         xp(p, cfg.xp.harvest, 'potions.xp.harvest', 'sb-potions:harvest');
         quiet('clearing the tracker', () => p.ui.track(`potions:plot:${plot.id}`, null));
         sb.emit('potions:harvested', p, s.c.plant, s.plant.gives, count);
-        return done(seedBack ? 'plot.harvestedSeed' : 'plot.harvested', { count, item: itemLabel(p.source, s.plant.gives), plant: label });
+        return await done(seedBack ? 'plot.harvestedSeed' : 'plot.harvested', { count, item: itemLabel(p.source, s.plant.gives), plant: label });
       }
       return no(p, 'unknown');
-    } finally { busy.delete(plot.id); }
+    } catch (e) {
+      if (receipt) {
+        places.delete(plot.id);
+        unlabel(plot.id);
+        return pendingError(p, receipt, e);
+      }
+      log.error(`Reserving plot ${plot.id}`, e);
+      return no(p, 'error');
+    } finally { busy.delete(plot.id); gardeners.delete(p.citizenId); }
   }
 
   function track(p: SpellBoxPlayer, plot: Plot) {
@@ -547,19 +592,39 @@ export async function register(sb: SpellBoxServerApi, options: Options) {
         if ([...brews.values()].filter((b) => b.by === p.citizenId).length >= cfg.brewing.maxBrews) return no(p, 'brew.tooMany', { max: cfg.brewing.maxBrews });
         const short = Object.entries(r.inputs).find(([item, need]) => p.items.count(item) < need * batches);
         if (short) return no(p, 'need', { item: itemLabel(p.source, short[0]) });
-        const taken: [string, number][] = [];
-        for (const [item, need] of Object.entries(r.inputs)) {
-          if (p.items.remove(item, need * batches)) { taken.push([item, need * batches]); continue; }
-          for (const [back, n] of taken) p.items.add(back, n);
-          return no(p, 'need', { item: itemLabel(p.source, item) });
-        }
+        const stacks = p.items.list().flatMap((slot) => {
+          if (!Object.hasOwn(r.inputs, slot.name)) return [];
+          return [{ ...slot }];
+        });
         const t = now();
         const brew: Brew = { id: randomBytes(8).toString('hex'), kind: 'brew', cauldron: cauldron.id, by: p.citizenId, recipe: input.recipe!, batches, started: t, readyAt: t + brewTime(r, batches) };
-        try { await store.add(brew); } catch (e) {
-          for (const [back, n] of taken) p.items.add(back, n);
-          log.error('Saving a brew', e);
-          return no(p, 'error');
-        }
+        const receipt = receiptFor(p, brew, action, stacks);
+        try {
+          await store.add(receipt);
+          if (!near(p, cauldron)) { await store.finish(receipt); return no(p, 'far'); }
+          const taken: typeof stacks = [];
+          for (const [item, need] of Object.entries(r.inputs)) {
+            let left = need * batches;
+            for (const stack of stacks) {
+              if (stack.name !== item || !left) continue;
+              const current = p.items.at(stack.slot);
+              if (!current || current.name !== item || JSON.stringify(current.metadata) !== JSON.stringify(stack.metadata)) continue;
+              const part = p.items.take(stack.slot, Math.min(current.count, stack.count, left));
+              if (!part) break;
+              taken.push(part);
+              left -= part.count;
+            }
+            if (!left) continue;
+            const missing = taken.filter((part) => p.items.put(part, part.slot) === null && p.items.put(part) === null);
+            if (missing.length) {
+              await store.replace(receipt, { ...receipt, action: 'restore', details: missing });
+              throw new Error('Ingredient return refused');
+            }
+            await store.finish(receipt);
+            return no(p, 'need', { item: itemLabel(p.source, item) });
+          }
+          await store.replace(receipt, brew);
+        } catch (e) { return pendingError(p, receipt, e); }
         brews.set(brew.id, brew);
         trackBrew(p, brew);
         return { ok: true, message: p.t('potions.brew.started', { item: itemLabel(p.source, r.makes) }), view: brewView(p, cauldron) };
@@ -574,9 +639,18 @@ export async function register(sb: SpellBoxServerApi, options: Options) {
           if (now() < brew.readyAt) return no(p, 'brew.notReady');
           const rank = skillOf(p, 'potions').rank;
           const count = r.count * brew.batches + (random() < rank * cfg.brewing.bonusPerRank ? 1 : 0);
-          if (!p.items.add(r.makes, count)) return no(p, 'full');
-          brews.delete(brew.id);
-          await store.remove(brew.id).catch((e) => log.error('Removing a brew', e));
+          const receipt = receiptFor(p, brew, action, { output: r.makes, count });
+          try {
+            await store.replace(brew, receipt);
+            brews.delete(brew.id);
+            const here = near(p, cauldron);
+            if (!here || !p.items.add(r.makes, count)) {
+              await store.replace(receipt, brew);
+              brews.set(brew.id, brew);
+              return no(p, here ? 'full' : 'far');
+            }
+            await store.finish(receipt);
+          } catch (e) { return pendingError(p, receipt, e); }
           quiet('clearing the tracker', () => p.ui.track(`potions:brew:${brew.id}`, null));
           addSkill(p, 'potions', cfg.skill.brew * brew.batches);
           xp(p, cfg.xp.brew * brew.batches, 'potions.xp.brew', 'sb-potions:brew');
@@ -584,8 +658,9 @@ export async function register(sb: SpellBoxServerApi, options: Options) {
           return { ok: true, message: p.t('potions.brew.bottled', { count, item: itemLabel(p.source, r.makes) }), view: brewView(p, cauldron) };
         }
         // Tipped out: the ingredients are gone, the cauldron is free.
+        try { await store.remove(brew.id); }
+        catch (e) { log.error(`Tipping brew ${brew.id}`, e); return no(p, 'error'); }
         brews.delete(brew.id);
-        await store.remove(brew.id).catch((e) => log.error('Removing a brew', e));
         quiet('clearing the tracker', () => p.ui.track(`potions:brew:${brew.id}`, null));
         return { ok: true, message: p.t('potions.brew.tipped'), view: brewView(p, cauldron) };
       }
@@ -749,13 +824,14 @@ export async function register(sb: SpellBoxServerApi, options: Options) {
     } else if (command === 'remove' && value) {
       const place = places.get(value);
       if (!place) return say('missing');
+      if (busy.has(value)) return say('missing');
+      await store.remove(value);
       places.delete(value);
       unlabel(value);
       if (place.kind === 'plot' && place.crop) {
         const owner = sb.getPlayerByCitizenId(place.crop.by);
         if (owner) quiet('clearing the tracker', () => owner.ui.track(`potions:plot:${value}`, null));
       }
-      await store.remove(value);
       zones();
       say('removed', { id: value });
     } else if (command === 'plot') {

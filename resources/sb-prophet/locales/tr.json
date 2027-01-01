@@ -99,7 +99,7 @@
   "prophet.ui.confirm": "Onayla",
   "prophet.ui.cancel": "İptal",
   "prophet.ui.back": "Geri",
-  "prophet.ui.keys": "1-6 sayfalar · Esc kapatır",
+  "prophet.ui.keys": "1-{count} sayfalar · Esc kapatır",
   "prophet.ui.ear.left": "Büyücülük dünyasının en büyüleyici gazetesi",
   "prophet.ui.ear.right": "Baykuşla kahvaltı sofrana",
   "prophet.ui.issue": "{number}. sayı",

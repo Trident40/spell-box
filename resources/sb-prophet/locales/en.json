@@ -99,7 +99,7 @@
   "prophet.ui.confirm": "Confirm",
   "prophet.ui.cancel": "Cancel",
   "prophet.ui.back": "Back",
-  "prophet.ui.keys": "1-6 pages · Esc closes",
+  "prophet.ui.keys": "1-{count} pages · Esc closes",
   "prophet.ui.ear.left": "The wizarding world's beguiling broadsheet of choice",
   "prophet.ui.ear.right": "By owl to your breakfast table",
   "prophet.ui.issue": "Issue No. {number}",

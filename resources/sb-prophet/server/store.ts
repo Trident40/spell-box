@@ -111,6 +111,22 @@ export const prophetMigrations: Record<string, Migration> = {
         .execute();
     },
   },
+  '0002_prophet_operations': {
+    async up(d: any) {
+      await d.schema.createTable('sb_prophet_operations')
+        .addColumn('ref', 'varchar(96)', (c: any) => c.primaryKey())
+        .addColumn('kind', 'varchar(16)', (c: any) => c.notNull())
+        .addColumn('phase', 'varchar(16)', (c: any) => c.notNull())
+        .addColumn('citizen_id', 'varchar(32)', (c: any) => c.notNull())
+        .addColumn('account', 'varchar(16)', (c: any) => c.notNull())
+        .addColumn('amount', 'bigint', (c: any) => c.notNull())
+        .addColumn('edition', 'integer', (c: any) => c.notNull())
+        .addColumn('article', 'integer', (c: any) => c.notNull())
+        .addColumn('updated_at', 'varchar(32)', (c: any) => c.notNull())
+        .execute();
+      await d.schema.createIndex('sb_prophet_phase').on('sb_prophet_operations').column('phase').execute();
+    },
+  },
 };
 
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -137,6 +153,17 @@ const toEdition = (r: any): Edition => ({
 
 export type ArticleDraft = Pick<Article, 'headline' | 'strap' | 'section' | 'body' | 'pictures' | 'authorId' | 'byline' | 'status'>;
 
+export interface Operation {
+  ref: string;
+  kind: 'writer' | 'stand' | 'owl' | 'till';
+  phase: 'owed' | 'credit' | 'debit' | 'fallback' | 'delivery' | 'sold' | 'release' | 'done';
+  citizen_id: string;
+  account: 'gringotts' | 'purse';
+  amount: number;
+  edition: number;
+  article: number;
+}
+
 export function createStore(db: any, now: () => Date, random: () => number = Math.random) {
   const stamp = () => now().toISOString();
   const articleRow = (a: Partial<Article>) => ({
@@ -152,6 +179,18 @@ export function createStore(db: any, now: () => Date, random: () => number = Mat
     ...(a.position !== undefined ? { position: a.position } : {}),
   });
 
+  const check = (result: any, ref: string) => {
+    if (Number(result.numUpdatedRows) !== 1) throw new Error('Prophet operation changed: ' + ref);
+  };
+  const insert = async (d: any, op: Operation) => {
+    if (!Number.isSafeInteger(op.amount) || op.amount < 0) throw new Error('Invalid amount: ' + op.ref);
+    await d.insertInto('sb_prophet_operations').values({ ...op, updated_at: stamp() }).execute();
+  };
+  const move = async (d: any, op: Operation, phase: Operation['phase']) => {
+    check(await d.updateTable('sb_prophet_operations').set({ phase, updated_at: stamp(), account: op.account })
+      .where('ref', '=', op.ref).where('phase', '=', op.phase).executeTakeFirst(), op.ref);
+  };
+
   return {
     /* ---- the paper's own state: the till and the cover price ---- */
     async state(): Promise<{ till: number; price: number | null }> {
@@ -160,8 +199,37 @@ export function createStore(db: any, now: () => Date, random: () => number = Mat
       await db.insertInto('sb_prophet_state').values({ id: 1, till: 0, price: null }).execute();
       return { till: 0, price: null };
     },
-    async saveState(s: { till: number; price: number | null }): Promise<void> {
-      await db.updateTable('sb_prophet_state').set({ till: s.till, price: s.price }).where('id', '=', 1).execute();
+    async savePrice(price: number) {
+      await db.updateTable('sb_prophet_state').set({ price }).where('id', '=', 1).execute();
+    },
+    async pending(citizenId?: string): Promise<Operation[]> {
+      let q = db.selectFrom('sb_prophet_operations').selectAll().where('phase', '!=', 'done');
+      if (citizenId) q = q.where('citizen_id', '=', citizenId);
+      return (await q.execute()).map((r: any) => ({ ...r, amount: Number(r.amount) }));
+    },
+    async begin(op: Operation) {
+      if (op.kind !== 'till') return insert(db, op);
+      await db.transaction().execute(async (trx: any) => {
+        await insert(trx, op);
+        check(await trx.updateTable('sb_prophet_state').set((eb: any) => ({ till: eb('till', '-', op.amount) }))
+          .where('id', '=', 1).where('till', '>=', op.amount).executeTakeFirst(), op.ref);
+      });
+    },
+    async advance(op: Operation, phase: Operation['phase']) {
+      await move(db, op, phase);
+      op.phase = phase;
+    },
+    // Only local writes remain. Claim and post both counters in the same transaction.
+    async post(op: Operation) {
+      if (op.phase !== 'sold' && op.phase !== 'release') throw new Error(op.ref);
+      await db.transaction().execute(async (trx: any) => {
+        await move(trx, op, 'done');
+        if (op.amount) check(await trx.updateTable('sb_prophet_state').set((eb: any) => ({ till: eb('till', '+', op.amount) }))
+          .where('id', '=', 1).where('till', '<=', Number.MAX_SAFE_INTEGER - op.amount).executeTakeFirst(), op.ref);
+        if (op.phase === 'sold') check(await trx.updateTable('sb_prophet_editions').set((eb: any) => ({ sold: eb('sold', '+', 1) }))
+          .where('number', '=', op.edition).executeTakeFirst(), op.ref);
+      });
+      op.phase = 'done';
     },
 
     /* ---- stories ---- */
@@ -218,7 +286,7 @@ export function createStore(db: any, now: () => Date, random: () => number = Mat
       return r ? toEdition(r) : null;
     },
     /** Sends an edition to press: its row and every story's place in it, or nothing at all. */
-    async publish(e: { headline: string; publishedBy: string; price: number }, articleIds: number[]): Promise<Edition> {
+    async publish(e: { headline: string; publishedBy: string; price: number }, stories: Article[], pay: { perArticle: number; leadBonus: number }): Promise<Edition> {
       const at = stamp();
       let number = 0;
       await db.transaction().execute(async (trx: any) => {
@@ -227,14 +295,16 @@ export function createStore(db: any, now: () => Date, random: () => number = Mat
         await trx.insertInto('sb_prophet_editions').values({
           number, headline: e.headline, published_at: at, published_by: e.publishedBy.slice(0, 80), price: e.price, sold: 0, pulled: 0, pulled_reason: '',
         }).execute();
-        for (const [position, id] of articleIds.entries()) {
+        for (const [position, { id, authorId }] of stories.entries()) {
+          const amount = pay.perArticle + (position === 0 ? pay.leadBonus : 0);
+          if (authorId && amount > 0) await insert(trx, {
+            ref: `writer-${number}-${id}`, kind: 'writer', phase: 'owed', citizen_id: authorId,
+            account: 'gringotts', amount, edition: number, article: id,
+          });
           await trx.updateTable('sb_prophet_articles').set({ status: 'published', edition: number, position, updated_at: at }).where('id', '=', id).execute();
         }
       });
       return { number, headline: e.headline, publishedAt: at, publishedBy: e.publishedBy, price: e.price, sold: 0, pulled: false, pulledReason: '' };
-    },
-    async addSold(number: number, count: number): Promise<void> {
-      await db.updateTable('sb_prophet_editions').set((eb: any) => ({ sold: eb('sold', '+', count) })).where('number', '=', number).execute();
     },
     async setPulled(number: number, pulled: boolean, reason: string): Promise<void> {
       await db.updateTable('sb_prophet_editions').set({ pulled: pulled ? 1 : 0, pulled_reason: reason.slice(0, 255) }).where('number', '=', number).execute();

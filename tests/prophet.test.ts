@@ -327,6 +327,41 @@ describe('sb-prophet', () => {
     assert.equal(out.edition.articles[0].authorId, '');
   });
 
+  it('recovers refused writer pay and a purse refund once on reload', async () => {
+    await start({ price: '1s', pay: { perArticle: '3g', leadBonus: '1g' } });
+    await adult(1); await adult(2); await adult(3);
+    const writer = w.sb.getPlayer(1)!;
+    writer.setJob('prophet', 0);
+    w.sb.getPlayer(2)!.setJob('prophet', 4);
+    const reader = w.sb.getPlayer(3)!;
+    reader.money.set('purse', coins(1), 'test');
+    reader.money.set('gringotts', 0, 'test');
+    await call(3, 'subscribe', { on: true });
+    const saved = await call(1, 'save', { ...story('Owls on strike'), submit: true });
+    await call(2, 'review', { id: saved.id, action: 'approve' });
+    const before = writer.money.get('gringotts');
+    const pay = writer.money.add;
+    const refund = reader.money.add;
+    writer.money.add = () => false;
+    reader.money.add = () => false;
+    reader.items.add = () => false;
+    assert.ok((await call(2, 'publish', { order: [saved.id] })).ok);
+    await prophet.flush();
+    assert.equal(writer.money.get('gringotts'), before);
+    assert.equal(reader.money.get('purse'), coins(1) - coins(0, 1));
+    writer.money.add = pay;
+    reader.money.add = refund;
+    for (const player of [reader, writer, reader, writer]) {
+      w.sb.emit('player:loaded', player);
+      await prophet.flush();
+    }
+    assert.equal(writer.money.get('gringotts'), before + coins(4));
+    assert.equal(reader.money.get('purse'), coins(1));
+    assert.equal(reader.money.get('gringotts'), 0);
+    assert.equal(reader.items.count(PAPER_ITEM), 0);
+    assert.equal((await call(2, 'newsroom')).state.till, 0);
+  });
+
   it('brings the new edition to readers who asked for it, and charges their vault', async () => {
     await start({ price: '1s' });
     await adult(1); await adult(2); await adult(3);
@@ -345,6 +380,23 @@ describe('sb-prophet', () => {
     assert.equal(room.state.till, coins(0, 1));
     assert.equal(room.state.subscribers, 1);
     assert.equal(room.state.editions[0].sold, 1);
+
+    const chief = w.sb.getPlayer(2)!;
+    const add = chief.money.add.bind(chief.money);
+    const before = chief.money.get('gringotts');
+    chief.money.add = (...args) => {
+      add(...args);
+      throw new Error('lost reply');
+    };
+    assert.equal((await call(2, 'till', { amount: coins(0, 1) })).ok, false);
+    chief.money.add = add;
+    w.sb.emit('player:loaded', chief);
+    await prophet.flush();
+    assert.equal(chief.money.get('gringotts'), before + coins(0, 1));
+    assert.equal((await call(2, 'newsroom')).state.till, 0);
+    const row = await w.sb.database.db.selectFrom('sb_prophet_operations').selectAll().where('kind', '=', 'till').executeTakeFirstOrThrow();
+    assert.equal(row.phase, 'credit');
+    assert.match(row.ref, /^till-/);
   });
 
   it('keeps the minimum and the cooldown between editions', async () => {

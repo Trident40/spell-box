@@ -90,6 +90,7 @@ const button = (text: Kid | Kid[], cls: string, fn: () => void, disabled = false
 const careful = (key: string, text: Kid | Kid[], sure: string, cls: string, fn: () => void, disabled = false) => {
   const armed = arming === key;
   return button(armed ? sure : text, `${cls}${armed ? ' armed' : ''}`, () => {
+    if (armed && arming !== key) return;
     if (!armed) { arming = key; render(); setTimeout(() => { if (arming === key) { arming = null; render(); } }, 3500); return; }
     arming = null;
     fn();
@@ -175,7 +176,7 @@ function offers(view: View): HTMLElement {
       el('div', { class: 'oprice' }, purse(first, 'big'), how === 'outright' ? null : el('span', { class: 'owhen' }, how === 'rent' ? period : t('housing.ui.offer.today'))),
       el('div', { class: 'olines' }, ...lines),
       short ? ribbon(t('housing.ui.offer.short'), 'dim') : null,
-      careful(`take:${how}`, label, t('housing.ui.offer.sure'), 'btn-gold wide', () => act('take', { how, amount: first }), !!you.cannot || short));
+      careful(`take:${how}`, label, [t('housing.ui.offer.sure'), money(first), how === 'mortgage' && terms.mortgage ? t('housing.ui.offer.mortgage.then', { count: terms.mortgage.instalments, amount: money(terms.mortgage.instalment), period }) : how === 'rent' ? period : ''].filter(Boolean).join(' · '), 'btn-gold wide', () => act('take', { how, amount: first }), !!you.cannot || short));
   };
   const cards: HTMLElement[] = [];
   if (home.price > 0) {
@@ -234,15 +235,23 @@ function papersTab(view: View, ten: Tenancy, mine: boolean): HTMLElement {
     el('p', { class: 'deed-body' }, t(`housing.ui.tenure.${tenure}`, { name: who })),
     ten.since ? el('p', { class: 'deed-since' }, t('housing.ui.papers.since', { date: day(ten.since) })) : null);
 
+  const funds = Math.max(view.you.vault, view.you.purse);
+  const payment = (what: 'arrears' | 'mortgage', amount: number, label: string, cls: string) => {
+    if (!mine) return null;
+    const short = amount > funds;
+    return careful(what, short ? t('housing.short', { amount: money(amount) }) : label,
+      t('housing.ui.papers.paySure', { amount: money(amount) }), cls, () => act('pay', { what }), short);
+  };
+  const arrears = tenure === 'mortgage' ? Math.min(ten.arrears, ten.owed) : ten.arrears;
   const facts: Kid[] = [];
-  if (ten.arrears > 0) {
+  if (arrears > 0) {
     facts.push(el('div', { class: 'warn arrears' },
       glyph('alert'),
       el('div', { class: 'wtext' },
         el('b', {}, t('housing.ui.papers.arrears.title')),
-        el('p', {}, t('housing.ui.papers.arrears.body'), ' ', purse(ten.arrears)),
+        el('p', {}, t('housing.ui.papers.arrears.body'), ' ', purse(arrears)),
         el('p', { class: 'wfine' }, ten.missed >= terms.warnings ? t('housing.ui.papers.lastWarning') : t('housing.ui.papers.missed', { missed: ten.missed, count: terms.warnings }))),
-      mine ? careful('arrears', t('housing.ui.papers.arrears.pay'), t('housing.ui.papers.paySure', { amount: money(ten.arrears) }), 'btn-gold small', () => act('pay', { what: 'arrears' })) : null));
+      payment('arrears', arrears, t('housing.ui.papers.arrears.pay'), 'btn-gold small')));
   }
   if (tenure === 'owned') {
     facts.push(el('div', { class: 'settled' }, glyph('check'), el('p', {}, t('housing.ui.papers.nothingDue'))));
@@ -264,11 +273,11 @@ function papersTab(view: View, ten: Tenancy, mine: boolean): HTMLElement {
       bar,
       el('div', { class: 'loanfoot' },
         el('span', { class: 'hint' }, t('housing.ui.papers.left', { count: ten.left })),
-        mine ? careful('payoff', t('housing.ui.papers.payOff'), t('housing.ui.papers.paySure', { amount: money(ten.owed) }), 'btn-ghost small', () => act('pay', { what: 'mortgage' })) : null)));
+        arrears < ten.owed ? payment('mortgage', ten.owed, t('housing.ui.papers.payOff'), 'btn-ghost small') : null)));
   }
   const small = tenure === 'owned' ? null : el('div', { class: 'smallprint' },
     el('p', {}, glyph('clock'), t('housing.ui.papers.auto')),
-    ten.arrears > 0 ? null : el('p', {}, glyph('check'), ten.missed > 0 ? t('housing.ui.papers.missed', { missed: ten.missed, count: terms.warnings }) : t('housing.ui.papers.cleanSlate')),
+    arrears > 0 ? null : el('p', {}, glyph('check'), ten.missed > 0 ? t('housing.ui.papers.missed', { missed: ten.missed, count: terms.warnings }) : t('housing.ui.papers.cleanSlate')),
     el('p', {}, glyph('alert'), terms.warnings > 0 ? t('housing.ui.terms.warnings', { count: terms.warnings }) : t('housing.ui.terms.noWarnings')));
   // A mortgage fills the right-hand side, so its small print goes under the sheet instead.
   const under = tenure === 'mortgage';
@@ -342,14 +351,21 @@ function deedTab(view: View, ten: Tenancy): HTMLElement {
           const who = el('select', { class: 'input', 'data-k': 'handto', 'aria-label': t('housing.ui.deed.hand.title') }, ...near.map((p) => el('option', { value: String(p.id) }, p.name)));
           const kept = drafts.get('handto');
           if (kept && near.some((p) => String(p.id) === kept)) who.value = kept;
-          who.onchange = () => { drafts.set('handto', who.value); };
+          const disarm = () => {
+            if (arming !== 'hand') return;
+            arming = null;
+            render();
+          };
+          who.onchange = () => { drafts.set('handto', who.value); disarm(); };
           const { wrap, box: price } = coinBox('handprice', { placeholder: t('housing.ui.deed.hand.ph'), 'aria-label': t('housing.ui.deed.hand.price') });
           const chosen = near.find((p) => String(p.id) === who.value) ?? near[0]!;
+          price.addEventListener('input', disarm);
+          const amount = price.value.trim() ? coinsOf(price) : 0;
+          const value = amount === null ? t('housing.ui.badAmount') : amount ? money(amount) : t('housing.ui.deed.hand.gift');
           return el('div', { class: 'picker' }, who, wrap,
-            careful('hand', t('housing.ui.deed.hand.button'), t('housing.ui.deed.hand.sure', { name: chosen.name }), 'btn-gold small', () => {
-              const k = price.value.trim() ? coinsOf(price) : 0;
-              if (k === null) return say(t('housing.ui.badAmount'), 'err');
-              act('transfer', { target: Number(who.value), price: k });
+            careful('hand', t('housing.ui.deed.hand.button'), t('housing.ui.deed.hand.sure', { name: chosen.name, amount: value }), 'btn-gold small', () => {
+              if (amount === null) return say(t('housing.ui.badAmount'), 'err');
+              act('transfer', { target: chosen.id, price: amount });
             }));
         })() : hint(t('housing.ui.deed.hand.nobody'))));
   } else if (ten.tenure === 'mortgage' && terms.transfer) {
@@ -487,6 +503,7 @@ const typing = () => {
 };
 
 const take = (data: View) => {
+  arming = null;
   v = data;
   const at = Date.parse(data.now);
   skew = Number.isFinite(at) ? at - Date.now() : 0;
@@ -503,11 +520,12 @@ on('open', (data: View) => {
   render();
   if (wasHidden) { root.classList.add('entering'); setTimeout(() => root.classList.remove('entering'), 450); }
 });
-on('update', (data: View) => { busy = false; held = null; take(data); render(); });
+on('update', (data: View) => { if (root.hidden || data.home.id !== v?.home.id) return; busy = false; held = null; take(data); render(); });
 // Someone else changed the home. Don't pull the page out from under a half-typed name: wait.
 on('refresh', (data: View) => {
   if (!v || data.home.id !== v.home.id) return;
-  if (typing()) { held = data; return; }
+  if (!arming && typing()) { held = data; return; }
+  held = null;
   take(data);
   render();
 });
