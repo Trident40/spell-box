@@ -5,6 +5,7 @@ export * from './focus.js';
 export * from './errors.js';
 export * from './i18n.js';
 export * from './wizengamot.js';
+export * from './prophet.js';
 export * from './stmungos.js';
 export { SPELLBOX_VERSION } from './version.js';
 export { createManagedView, type ManagedView, type ManagedViewOptions } from './view.js';
@@ -41,6 +42,7 @@ export const RESOURCES = {
   wizengamot: 'sb-wizengamot',
   housing: 'sb-housing',
   potions: 'sb-potions',
+  prophet: 'sb-prophet',
   stMungos: 'sb-stmungos',
 } as const;
 
@@ -237,4 +239,11 @@ export function onMenu(sb: SpellBoxServerApi, add: (menu: import('./api.js').Spe
 /** sb-housing on the server, or undefined when the server doesn't run it. */
 export function getHousing(): import('./api.js').SpellBoxHousingApi | undefined {
   return optional(RESOURCES.housing, 'housing');
+}
+
+/* ---------------- sb-prophet ---------------- */
+
+/** sb-prophet on the server, or undefined when the server doesn't run it. */
+export function getProphet(): import('./prophet.js').SpellBoxProphetApi | undefined {
+  return optional(RESOURCES.prophet, 'prophet');
 }
