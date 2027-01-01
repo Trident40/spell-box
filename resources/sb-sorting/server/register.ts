@@ -43,13 +43,14 @@ export function register(sb: SpellBoxServerApi, options: SortingOptions): Sortin
   const random = options.random ?? Math.random;
   const info = (m: string) => log.info(m);
 
-  const old = options.resourceDir && options.schoolConfigDir ? takeOver(options.resourceDir, options.schoolConfigDir, info) : {};
+  const old = options.resourceDir && options.schoolConfigDir ? takeOver(options.resourceDir, options.schoolConfigDir) : { notes: [] };
   const config = options.config !== undefined
     ? sortingConfigSchema.parse(options.config)
     : loadConfig(options.resourceDir!, 'sorting', sortingConfigSchema, old.sorting ?? defaultSorting, info);
   const questions: SortingQuestions = options.questions !== undefined
     ? questionsSchema.parse(options.questions)
     : loadConfig(options.resourceDir!, 'questions', questionsSchema, old.questions ?? defaultQuestions, info);
+  old.notes.forEach(info);
 
   sb.i18n.register('sb-sorting', locales);
   sb.i18n.registerLabels(sortingLabels(questions));

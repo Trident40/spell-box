@@ -8,10 +8,25 @@ import { defaultSorting, questionsSchema } from './config.js';
  * no sb-sorting config yet, so the first start takes those over instead of the shipped defaults:
  * the Hat carries on exactly as the owner had it.
  */
-export function takeOver(resourceDir: string, schoolConfigDir: string, log: (msg: string) => void): { sorting?: unknown; questions?: unknown } {
-  const out: { sorting?: unknown; questions?: unknown } = {};
+/** `notes` are for the log once the caller has really written the new files, so nobody is told to delete an old one too early. */
+export function takeOver(resourceDir: string, schoolConfigDir: string): { sorting?: unknown; questions?: unknown; notes: string[] } {
+  const out: { sorting?: unknown; questions?: unknown; notes: string[] } = { notes: [] };
+  const log = (msg: string) => { out.notes.push(msg); };
+  /*
+   * A file that isn't there is simply a server with nothing to take over. One that is there but
+   * can't be read stops the start instead: carrying on would write the shipped defaults in its
+   * place, and the owner's own setting or questions would never be looked at again.
+   */
   const read = (file: string): unknown => {
-    try { return JSON.parse(fs.readFileSync(path.join(schoolConfigDir, file), 'utf8')); } catch { return undefined; }
+    const full = path.join(schoolConfigDir, file);
+    let text: string;
+    try { text = fs.readFileSync(full, 'utf8'); } catch (e) {
+      if ((e as { code?: string }).code === 'ENOENT') return undefined;
+      throw new Error(`can't read ${full} to take over your old Sorting Hat settings: ${(e as Error).message}`);
+    }
+    try { return JSON.parse(text); } catch (e) {
+      throw new Error(`${full} is not valid JSON (${(e as Error).message}). Fix it, or move it away to start from the shipped defaults: it holds your old Sorting Hat settings, which sb-sorting takes over on its first start.`);
+    }
   };
 
   if (!fs.existsSync(path.join(resourceDir, 'config', 'sorting.json'))) {
