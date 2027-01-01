@@ -1,6 +1,9 @@
 import type { House } from '@spellbox/sdk';
 import type { SortingQuestions } from './config.js';
 
+/** Where a question's text lives in the locale files: `sorting.question.<id>`, and `.0`, `.1`... for its answers. */
+const KEY = 'sorting.question';
+
 type RealHouse = Exclude<House, 'Unaffiliated'>;
 
 /** What the creator gets to show: the questions for one sitting, with no hint of which answer leans where. */
@@ -39,27 +42,27 @@ export interface SortingQuiz {
 export function sortingLabels(questions: SortingQuestions): Record<string, string> {
   const out: Record<string, string> = {};
   for (const q of questions) {
-    out[`school.sorting.${q.id}`] = q.question;
-    q.answers.forEach((a, i) => { out[`school.sorting.${q.id}.${i}`] = a.text; });
+    out[`${KEY}.${q.id}`] = q.question;
+    q.answers.forEach((a, i) => { out[`${KEY}.${q.id}.${i}`] = a.text; });
   }
   return out;
 }
 
-/** Things an owner can get wrong in sorting.json that the shape alone doesn't catch. */
+/** Things an owner can get wrong in questions.json that the shape alone doesn't catch. */
 export function checkSorting(questions: SortingQuestions, houses: readonly string[]): string[] {
   const problems: string[] = [];
   const seen = new Set<string>();
-  if (!questions.length) problems.push('sorting.json has no questions, and school.json has sorting set to "quiz".');
+  if (!questions.length) problems.push('questions.json has no questions, and sorting.json has mode set to "quiz".');
   for (const q of questions) {
-    if (seen.has(q.id)) problems.push(`sorting.json has the question id "${q.id}" twice.`);
+    if (seen.has(q.id)) problems.push(`questions.json has the question id "${q.id}" twice.`);
     seen.add(q.id);
     q.answers.forEach((a, i) => {
-      if (!Object.values(a.houses).some((n) => (n ?? 0) > 0)) problems.push(`sorting.json "${q.id}" answer ${i + 1} doesn't lean towards any house.`);
+      if (!Object.values(a.houses).some((n) => (n ?? 0) > 0)) problems.push(`questions.json "${q.id}" answer ${i + 1} doesn't lean towards any house.`);
     });
   }
   for (const h of houses) {
     if (questions.length && !questions.some((q) => q.answers.some((a) => ((a.houses as Record<string, number | undefined>)[h] ?? 0) > 0))) {
-      problems.push(`sorting.json has no answer that leans towards ${h}, so nobody could ever be sorted there.`);
+      problems.push(`questions.json has no answer that leans towards ${h}, so nobody could ever be sorted there.`);
     }
   }
   return problems;
@@ -105,8 +108,8 @@ export function createSortingQuiz(o: SortingQuizOptions): SortingQuiz {
       verdicts.delete(source);
       return {
         questions: drawn.map((q) => {
-          const answers = q.answers.map((a, i) => ({ id: i, text: o.text(source, `school.sorting.${q.id}.${i}`, a.text) }));
-          return { id: q.id, text: o.text(source, `school.sorting.${q.id}`, q.question), answers: o.shuffle ? shuffled(answers) : answers };
+          const answers = q.answers.map((a, i) => ({ id: i, text: o.text(source, `${KEY}.${q.id}.${i}`, a.text) }));
+          return { id: q.id, text: o.text(source, `${KEY}.${q.id}`, q.question), answers: o.shuffle ? shuffled(answers) : answers };
         }),
       };
     },

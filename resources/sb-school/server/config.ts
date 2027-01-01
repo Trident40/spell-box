@@ -28,17 +28,11 @@ const block = z.discriminatedUnion('type', [
 
 export const schoolConfigSchema = z.object({
   /**
-   * random: the Hat decides on creation. quiz: the Hat asks its questions in the creator and decides
-   * from the answers. choice: picked in the creator (or once with /sort). staff: a professor sorts them.
+   * Not used any more: the Sorting Hat is its own resource, sb-sorting, which reads these two from
+   * here once to set itself up. Still accepted so a school.json written before the split loads.
    */
-  sorting: z.enum(['random', 'quiz', 'choice', 'staff']).default('random'),
-  /** For `sorting: "quiz"`. The questions themselves are in config/sorting.json. */
-  sortingQuiz: z.object({
-    /** How many questions each new character is asked, drawn at random from sorting.json. 0: all of them. */
-    questions: z.number().int().min(0).max(50).default(6),
-    /** Ask in a different order every time, with the answers shuffled too. Off: the questions drawn keep the file's order. */
-    shuffle: z.boolean().default(true),
-  }).prefault({}),
+  sorting: z.enum(['random', 'quiz', 'choice', 'staff']).optional(),
+  sortingQuiz: z.unknown().optional(),
   /**
    * Who runs the school. "auto": the settings below are used exactly as written (out of the box
    * that is a school that runs itself). "staff": professors and staff run it: classes only happen
@@ -207,20 +201,6 @@ export const subjectsSchema = z.record(z.string(), z.object({
     theory: z.array(z.string()).optional(),
   }).strict()),
 }).strict());
-
-/**
- * The Sorting Hat's questions (config/sorting.json). Every answer leans towards one house or more:
- * `houses` says how many points it's worth to each. Most points at the end wins.
- */
-export const sortingSchema = z.array(z.object({
-  id: z.string().regex(/^[a-z0-9_]+$/, 'lower case letters, numbers and _ only'),
-  question: z.string().min(1).max(300),
-  answers: z.array(z.object({
-    text: z.string().min(1).max(200),
-    houses: z.partialRecord(HOUSE, z.number().min(0).max(100)),
-  }).strict()).min(2).max(6),
-}).strict());
-export type SortingQuestions = z.infer<typeof sortingSchema>;
 
 const spot = z.object({ x: z.number(), y: z.number(), z: z.number() });
 
