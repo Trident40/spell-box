@@ -363,6 +363,48 @@ describe('satchel safety: reach, weight and room', () => {
   });
 });
 
+describe('satchel safety: clothes another resource made into items', () => {
+  it('takes off and drops a worn piece whose item has not been defined since the restart', async () => {
+    const game = new FakeGame();
+    await start(game);
+    await join(game, 1, 'acc-owner');
+    // Bought at a clothier before the restart: the shop hasn't made these items again yet.
+    assert.equal(w.sb.items.get('gear_head_009'), undefined);
+    P(1).metadata.set('inventory:equipment', { head: { name: 'gear_head_009', metadata: {} }, hands: { name: 'gear_hand_005', metadata: {} } });
+    const seen = await inv().view(P(1));
+    assert.equal(seen.equipment.head.label, 'Smart Fedora');
+    assert.equal(seen.equipment.head.gear, 'head');
+
+    const off = await call(1, 'sb-inventory:unequip', 'head');
+    assert.equal(off.ok, true, off.reason);
+    assert.equal(P(1).items.count('gear_head_009'), 1);
+    assert.equal(w.sb.items.get('gear_head_009')?.gear?.id, 'Head_009');
+
+    const dropped = await call(1, 'sb-inventory:drop', { from: { in: 'gear', slot: 'hands' } });
+    assert.equal(dropped.ok, true, dropped.reason);
+    assert.deepEqual(inv().equipment(P(1)), {});
+
+    // And back on again, which dresses them in the game's own piece.
+    const slot = P(1).items.list().find((i) => i.name === 'gear_head_009')!.slot;
+    assert.equal((await call(1, 'sb-inventory:use', slot)).ok, true);
+    await flush();
+    assert.equal(game.clothes.get(1)!.gear.head, 'Head_009');
+  });
+
+  it('says a worn piece is unknown, not that the satchel is full, when nothing can name it', async () => {
+    const game = new FakeGame();
+    await start(game);
+    await join(game, 1, 'acc-owner');
+    P(1).metadata.set('inventory:equipment', { head: { name: 'gear_made_up', metadata: {} } });
+    for (const [name, input] of [['unequip', 'head'], ['drop', { from: { in: 'gear', slot: 'head' } }]] as const) {
+      const r = await call(1, `sb-inventory:${name}`, input);
+      assert.equal(r.ok, false, name);
+      assert.match(r.reason, /no longer knows/);
+    }
+    assert.deepEqual(inv().equipment(P(1)), { head: 'gear_made_up' });
+  });
+});
+
 describe('satchel safety: the ground over time', () => {
   it('sweeps away what has lain too long, and tells whoever was looking', async () => {
     const game = new FakeGame();

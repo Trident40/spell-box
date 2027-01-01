@@ -152,6 +152,14 @@ export function createWardrobe(sb: SpellBoxServerApi, resourceDir: string, log: 
       log.info(`wardrobe: added ${name} (${slot}, ${id}). Rename it in config/wardrobe.json if you like.`);
       return name;
     },
+    /**
+     * Makes a piece of clothing an item again under the name it already goes by, for as long as the
+     * server runs. Nothing is written to wardrobe.json: whoever first made it an item still owns it.
+     */
+    recall(name: string, id: string, slot: GearSlot): boolean {
+      if (sb.items.get(name)) return !!sb.items.get(name)?.gear;
+      return sb.items.define(name, asItem({ label: GEAR_NAMES[id] ?? labelFromId(id, slot), gear: { slot, id } }));
+    },
     entries: () => ({ ...entries }),
   };
 }
