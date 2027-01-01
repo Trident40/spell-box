@@ -28,7 +28,9 @@ export const sortingConfigSchema = z.object({
       /** An item name from sb-core's items.json (or one a resource defined). */
       item: z.string().min(1),
       count: z.number().int().min(1).max(999).default(1),
-    }).strict()).max(40).default([]),
+    }).strict()).max(40).default([])
+      // The same item twice would be checked twice against the same satchel: one quill would pass "a quill" and "a quill".
+      .refine((items) => new Set(items.map((s) => s.item)).size === items.length, 'lists the same item twice: give it one line with the total count'),
   }).strict().prefault({}),
 }).strict();
 export type SortingConfig = z.infer<typeof sortingConfigSchema>;

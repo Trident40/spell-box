@@ -499,8 +499,8 @@ describe('sorting: taking over from sb-school on the first start', () => {
 
   it('carries the old mode, quiz settings and questions over, and says so', () => {
     const { own, schoolDir } = folders({ 'school.json': { sorting: 'quiz', sortingQuiz: { questions: 3, shuffle: false }, school: 'auto' }, 'sorting.json': custom });
-    const said: string[] = [];
-    const taken = takeOver(own, schoolDir, (m) => said.push(m));
+    const taken = takeOver(own, schoolDir);
+    const said = taken.notes;
     assert.deepEqual(sortingConfigSchema.parse(taken.sorting), { ...sortingConfigSchema.parse({}), mode: 'quiz', quiz: { questions: 3, shuffle: false }, supplies: sortingConfigSchema.parse(defaultSorting).supplies });
     assert.deepEqual(taken.questions, custom);
     assert.equal(said.length, 2);
@@ -510,7 +510,7 @@ describe('sorting: taking over from sb-school on the first start', () => {
 
   it('a school that sorted by hand keeps doing so', () => {
     const { own, schoolDir } = folders({ 'school.json': { sorting: 'staff' } });
-    const taken = takeOver(own, schoolDir, () => {});
+    const taken = takeOver(own, schoolDir);
     assert.equal(sortingConfigSchema.parse(taken.sorting).mode, 'off');
     assert.equal(taken.questions, undefined);
   });
@@ -519,14 +519,35 @@ describe('sorting: taking over from sb-school on the first start', () => {
     const { own, schoolDir } = folders({ 'school.json': { sorting: 'choice' }, 'sorting.json': custom });
     fs.writeFileSync(path.join(own, 'config', 'sorting.json'), '{}');
     fs.writeFileSync(path.join(own, 'config', 'questions.json'), '[]');
-    assert.deepEqual(takeOver(own, schoolDir, () => assert.fail('nothing to say')), {});
+    assert.deepEqual(takeOver(own, schoolDir), { notes: [] });
 
     const fresh = folders({});
-    assert.deepEqual(takeOver(fresh.own, fresh.schoolDir, () => assert.fail('nothing to say')), {});
+    assert.deepEqual(takeOver(fresh.own, fresh.schoolDir), { notes: [] });
     const broken = folders({ 'school.json': { sorting: 'by owl' }, 'sorting.json': [{ id: 'Bad Id' }] });
-    const said: string[] = [];
-    assert.deepEqual(takeOver(broken.own, broken.schoolDir, (m) => said.push(m)), {});
+    const { notes: said, ...nothing } = takeOver(broken.own, broken.schoolDir);
+    assert.deepEqual(nothing, {});
     assert.equal(said.length, 1);
     assert.match(said[0]!, /can't read/);
+  });
+
+  it('stops rather than replace an old file it cannot read with the shipped defaults', () => {
+    const { own, schoolDir } = folders({ 'school.json': { sorting: 'quiz' } });
+    fs.writeFileSync(path.join(schoolDir, 'sorting.json'), '{invalid');
+    assert.throws(() => takeOver(own, schoolDir), /sorting\.json is not valid JSON.*Fix it/s);
+    assert.ok(!fs.existsSync(path.join(own, 'config', 'questions.json')), 'nothing was written in its place');
+    // Corrected, the next start takes it over as if nothing had happened.
+    fs.writeFileSync(path.join(schoolDir, 'sorting.json'), JSON.stringify(custom));
+    assert.deepEqual(takeOver(own, schoolDir).questions, custom);
+
+    const bad = folders({});
+    fs.writeFileSync(path.join(bad.schoolDir, 'school.json'), '{ "sorting": ');
+    assert.throws(() => takeOver(bad.own, bad.schoolDir), /school\.json is not valid JSON/);
+  });
+
+  it('refuses a supplies list that names the same item twice', () => {
+    const twice = sortingConfigSchema.safeParse({ supplies: { required: true, items: [{ item: 'quill' }, { item: 'quill', count: 2 }] } });
+    assert.equal(twice.success, false);
+    assert.match(JSON.stringify(twice.error?.issues), /same item twice/);
+    assert.equal(sortingConfigSchema.safeParse({ supplies: { items: [{ item: 'quill', count: 3 }, { item: 'parchment' }] } }).success, true);
   });
 });
