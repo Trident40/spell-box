@@ -78,3 +78,9 @@ sorting?.open(player);                 // the same as them typing /sort
 ```
 
 The sorting itself goes through sb-school (`getSchool().sort(player, house)`), so `player:sorted` fires exactly as it does for staff.
+
+## The sitting screen
+
+Use `/sort` with an unsorted student. If the satchel is missing supplies, the list shows how many of each item you have and ticks off completed lines. Close it, collect the missing items and use `/sort` again.
+
+Put on the Hat to start a random or quiz sitting. Click an answer or press 1 to 6. Back lets you change an earlier answer. In choice mode, pick a banner and confirm. Use Tab and Enter to operate the buttons. The server decides the result. Close or Esc returns you to the game without undoing a completed sorting.

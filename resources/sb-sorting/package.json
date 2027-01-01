@@ -7,7 +7,7 @@
   "main": "dist/server.js",
   "scripts": {
     "build": "node build.mjs",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p client/tsconfig.json && tsc -p ui/tsconfig.json"
   },
   "dependencies": {
     "@spellbox/sdk": "workspace:*",
@@ -38,6 +38,13 @@
         "name": "sb-school"
       }
     ],
-    "errorBehavior": "stop"
+    "errorBehavior": "stop",
+    "clientScripts": [
+      "dist/client.js"
+    ],
+    "files": [
+      "dist/client.js",
+      "dist/ui/**"
+    ]
   }
 }
