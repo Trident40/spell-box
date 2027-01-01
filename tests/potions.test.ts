@@ -403,7 +403,7 @@ describe('sb-potions', () => {
     assert.deepEqual(state.remedies.get('essence_of_dittany'), { heal: 100, revive: 50, castMs: 0, source: 'sb-potions' });
     assert.equal(state.remedies.has('edurus_potion'), false, 'nothing to treat with');
     state.remedies.clear();
-    (w.sb.emit as (event: string) => void)('stmungos:ready');
+    w.sb.emit('stmungos:ready');
     assert.equal(state.remedies.size, 7);
   });
 

@@ -842,7 +842,7 @@ export async function register(sb: SpellBoxServerApi, options: Options) {
       }
     });
   }
-  const offMungos = (sb.on as (event: string, fn: () => void) => () => void)('stmungos:ready', remedies);
+  const offMungos = sb.on('stmungos:ready', remedies);
 
   /* ---------------- the export ---------------- */
 

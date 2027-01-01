@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { SpellBoxPlayer } from '@spellbox/sdk';
-import { getLeveling, getShops, getThirdEye, reportServerError, RESOURCES, waitForSpellBox } from '@spellbox/sdk';
+import { getLeveling, getShops, getStMungos, getThirdEye, reportServerError, RESOURCES, waitForSpellBox } from '@spellbox/sdk';
 import { register, type PotionsWorld } from './register.js';
 import type { Spot } from './store.js';
 
@@ -55,7 +55,7 @@ waitForSpellBox()
     eye: getThirdEye,
     leveling: getLeveling,
     shops: getShops,
-    mungos: () => { try { return (Imports.get('sb-stmungos') as { stmungos?: never } | undefined)?.stmungos; } catch { return undefined; } },
+    mungos: getStMungos,
     icons: (item, p) => inventory()?.icons?.(item, { data: p.data } as SpellBoxPlayer) ?? [],
   }))
   .then((potions) => {
@@ -63,7 +63,7 @@ waitForSpellBox()
     potions.ready();
     // These forget what we told them when they restart (and may start after us): tell them again.
     Events.on('resourceStart', (name) => {
-      if ([RESOURCES.thirdEye, RESOURCES.shops, RESOURCES.leveling, 'sb-stmungos'].includes(String(name) as never)) setTimeout(() => potions.refresh(String(name)), 1500);
+      if ([RESOURCES.thirdEye, RESOURCES.shops, RESOURCES.leveling, RESOURCES.stMungos].includes(String(name) as never)) setTimeout(() => potions.refresh(String(name)), 1500);
     });
     Events.on('resourceStop', (name) => { if (String(name) === RESOURCES.potions) potions.stop(); });
   })
