@@ -28,6 +28,7 @@ export const RESOURCES = {
   jobs: 'sb-jobs',
   admin: 'sb-admin',
   gringotts: 'sb-gringotts',
+  mirrors: 'sb-mirrors',
   owlPost: 'sb-owlpost',
   creatures: 'sb-creatures',
   inventory: 'sb-inventory',
@@ -202,4 +203,9 @@ export function onMenu(sb: SpellBoxServerApi, add: (menu: import('./api.js').Spe
   const run = () => { const menu = getMenu(); if (menu) add(menu); };
   try { run(); } catch { /* sb-menu isn't up yet: menu:ready brings us back */ }
   sb.on('menu:ready', run);
+}
+
+/** Two-way mirrors are optional. */
+export function getMirrors(): import('./api.js').SpellBoxMirrorsApi | undefined {
+  return optional(RESOURCES.mirrors, 'mirrors');
 }
