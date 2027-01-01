@@ -31,6 +31,7 @@ export const RESOURCES = {
   jobs: 'sb-jobs',
   admin: 'sb-admin',
   gringotts: 'sb-gringotts',
+  ministry: 'sb-ministry',
   mirrors: 'sb-mirrors',
   owlPost: 'sb-owlpost',
   creatures: 'sb-creatures',
@@ -252,4 +253,8 @@ export function getProphet(): import('./prophet.js').SpellBoxProphetApi | undefi
 /** Two-way mirrors are optional. */
 export function getMirrors(): import('./api.js').SpellBoxMirrorsApi | undefined {
   return optional(RESOURCES.mirrors, 'mirrors');
+}
+
+export function getMinistry(): import('./api.js').SpellBoxMinistryApi | undefined {
+  return optional(RESOURCES.ministry, 'ministry');
 }
