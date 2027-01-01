@@ -67,6 +67,10 @@ With `sb-shops` running, the apothecary's price list gains the ingredients and a
 
 Brewers can sell what they make through any trade or deed shop, same as any other item.
 
+## St Mungo's
+
+With `sb-stmungos` running, every potion that heals goes on the Healers' list of remedies by itself, so a Healer carrying a Wiggenweld or an Essence of Dittany can treat with it. Essence of Dittany, Blood-Replenishing Potion and the Mandrake Restorative Draught can also bring round someone who has fallen (`revive` on the potion's `heal` effect says how much health they stand up with). A remedy you list yourself in `stmungos.json` wins over ours.
+
 ## Config
 
 `config/potions.json` is written on first start. The plants, recipes, potions and items ship underneath it, so an update can bring new ones without touching your file. To change one, write it under `plants`, `recipes`, `potions` or `items` with the same name and yours wins. `false` removes it. `"shipped": false` drops everything that ships and leaves only yours.
@@ -145,9 +149,9 @@ sb.on('potions:cured', (player, tags, item, by) => {
 | `definePotion(item, potion)`, `defineRecipe(id, recipe)`, `definePlant(id, plant)` | Add your own. The items must exist first (`sb.items.define`) |
 | `registerEffect(type, handler)` | A new kind of effect. Return a function and it runs when the effect ends |
 
-So a creature resource can define `unicorn_hair` as an item and a recipe that uses it, and it turns up in every cauldron.
+So a creature resource can define `unicorn_hair` as an item and a recipe that uses it, and it turns up in every cauldron. Do it inside `onPotions(sb, (potions) => { ... })` and it doesn't matter which of you starts first, or if sb-potions restarts.
 
-Events on the bus: `potions:brewed` (player, recipe, item, count), `potions:harvested` (player, plant, item, count), `potions:drunk` (player, item, by) and `potions:cured` (player, tags, item, by). `by` is whoever gave it, or null when they drank it themselves.
+Events on the bus: `potions:ready` (sb-potions has started), `potions:brewed` (player, recipe, item, count), `potions:harvested` (player, plant, item, count), `potions:drunk` (player, item, by) and `potions:cured` (player, tags, item, by). `by` is whoever gave it, or null when they drank it themselves.
 
 ## Thanks
 

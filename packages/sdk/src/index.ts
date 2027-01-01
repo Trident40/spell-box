@@ -173,6 +173,18 @@ export function getPotions(): import('./api.js').SpellBoxPotionsApi | undefined 
 }
 
 /**
+ * Runs `add` with sb-potions' API now if it is up, and again whenever it (re)starts, so it doesn't
+ * matter which of you starts first. Does nothing on a server without sb-potions.
+ *
+ *   onPotions(sb, (potions) => potions.defineRecipe('draught_of_purity', { makes: 'draught_of_purity', count: 1, inputs: { unicorn_hair: 1 }, seconds: 120, level: 3 }));
+ */
+export function onPotions(sb: SpellBoxServerApi, add: (potions: import('./api.js').SpellBoxPotionsApi) => void): void {
+  const run = () => { const potions = getPotions(); if (potions) add(potions); };
+  try { run(); } catch { /* sb-potions isn't up yet: potions:ready brings us back */ }
+  sb.on('potions:ready', run);
+}
+
+/**
  * Sends an error you caught on the server to sb-core's error reporter (server console with a
  * reference, and the red box for `source` or for staff). Safe to call when sb-core isn't running:
  * then it does nothing and returns ''. Most errors don't need this: commands, callbacks, event

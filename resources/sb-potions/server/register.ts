@@ -35,6 +35,8 @@ export interface Options {
   eye?(): SpellBoxThirdEyeApi | undefined;
   leveling?(): Pick<SpellBoxLevelingApi, 'addXp' | 'addModifier'> | undefined;
   shops?(): Pick<SpellBoxShopsApi, 'addCatalogue'> | undefined;
+  /** sb-stmungos' export, when it runs: Healers treat with the potions that heal. */
+  mungos?(): { remedies?: { register(item: string, remedy: { heal?: number; revive?: number | null; castMs?: number; source?: string }): boolean } } | undefined;
   /** Calls a second the screens may make, per player. Tests raise it. */
   callsPerSecond?: number;
   /** Picture addresses for an item, best first (sb-inventory's, when it runs). */
@@ -822,6 +824,26 @@ export async function register(sb: SpellBoxServerApi, options: Options) {
     });
   }
 
+  /* ---------------- sb-stmungos ---------------- */
+
+  /** Every potion that heals goes on the Healers' list of remedies. An owner's own entry there wins. */
+  function remedies() {
+    quiet('handing remedies to sb-stmungos', () => {
+      const ward = options.mungos?.()?.remedies;
+      if (!ward?.register) return;
+      for (const [item, potion] of potions) {
+        const heal = potion.effects.find((e) => e.type === 'heal');
+        if (!heal) continue;
+        const revive = Number(heal.revive);
+        ward.register(item, {
+          heal: Math.min(100, Math.max(0, Number(heal.percent) || 0)), revive: revive >= 1 ? Math.min(100, revive) : null,
+          castMs: Math.round((potion.seconds ?? cfg.drinkSeconds) * 1000), source: resource,
+        });
+      }
+    });
+  }
+  const offMungos = (sb.on as (event: string, fn: () => void) => () => void)('stmungos:ready', remedies);
+
   /* ---------------- the export ---------------- */
 
   const info = (item: string, potion: Potion): PotionInfo => ({
@@ -879,6 +901,7 @@ export async function register(sb: SpellBoxServerApi, options: Options) {
   for (const place of places.values()) relabel(place);
   zones();
   stock();
+  remedies();
   const cancel = sb.every(5000, tick);
   // A neighbour may publish its export a moment after it starts: make sure our zones are really there.
   const reconcile = sb.every(30000, () => {
@@ -890,11 +913,14 @@ export async function register(sb: SpellBoxServerApi, options: Options) {
 
   return {
     api, config: cfg, tick,
+    /** Once the export is published: lets resources that add potions and recipes know we are here. */
+    ready: () => sb.emit('potions:ready'),
     /** sb-3rdeye, sb-shops or sb-leveling (re)started: tell them about us again. */
     refresh(name?: string) {
       if (stopped) return;
       if (!name || name === 'sb-3rdeye') zones();
       if (!name || name === 'sb-shops') stock();
+      if (!name || name === 'sb-stmungos') remedies();
       if (!name || name === 'sb-leveling') { quiet('unhooking sb-leveling', () => offModifier?.()); hookLeveling(); }
     },
     stop() {
@@ -905,6 +931,7 @@ export async function register(sb: SpellBoxServerApi, options: Options) {
       offLesson();
       offUnload();
       offLoad();
+      offMungos();
       for (const citizenId of [...running.keys()]) end(citizenId);
       quiet('unhooking sb-leveling', () => offModifier?.());
       for (const id of [...shown.keys()]) unlabel(id);

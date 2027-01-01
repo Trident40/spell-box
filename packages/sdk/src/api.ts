@@ -201,6 +201,8 @@ export interface SpellBoxEvents {
   /** sb-crime: a smuggling run ended. */
   'crime:smuggled': [player: SpellBoxPlayer, outcome: 'delivered' | 'late' | 'lost', pay: number];
   /** sb-potions: a cauldron was bottled. `count` is how many bottles came out. */
+  /** sb-potions has started (or restarted). Define your potions, recipes and plants now; `onPotions` listens for you. */
+  'potions:ready': [];
   'potions:brewed': [player: SpellBoxPlayer, recipe: string, item: string, count: number];
   /** sb-potions: a plant was picked. */
   'potions:harvested': [player: SpellBoxPlayer, plant: string, item: string, count: number];

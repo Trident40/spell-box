@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
-import { coins, getPotions, getShops, getThirdEye, withOwnDatabase, type SpellBoxPlayer } from '@spellbox/sdk';
+import { coins, getPotions, getShops, getThirdEye, onPotions, withOwnDatabase, type SpellBoxPlayer } from '@spellbox/sdk';
 import { acrossResources } from './boundary.js';
 import { boot, flush, playable, type ResourceName, type World } from './harness.js';
 import { register, type PotionsWorld } from '../resources/sb-potions/server/register.js';
@@ -26,7 +26,7 @@ describe('sb-potions', () => {
     });
     const state = {
       now: 1_000_000, random: 0.99, spots: new Map<number, typeof here>(), labels: new Map<string, string>(),
-      calls: [] as string[], health: true, xp: 0, modifiers: [] as ((p: SpellBoxPlayer, amount: number) => number)[],
+      remedies: new Map<string, unknown>(), calls: [] as string[], health: true, xp: 0, modifiers: [] as ((p: SpellBoxPlayer, amount: number) => number)[],
     };
     const world: PotionsWorld = {
       where: (s) => state.spots.get(s) ?? here,
@@ -46,12 +46,14 @@ describe('sb-potions', () => {
       instance = await register(withOwnDatabase(acrossResources(w.sb)), {
         resourceDir: w.dir, world, now: () => state.now, random: () => state.random,
         eye: getThirdEye, shops: getShops, callsPerSecond: 1000,
+        mungos: () => ({ remedies: { register: (item, remedy) => { state.remedies.set(item, remedy); return true; } } }),
         leveling: () => (options.leveling ? {
           addXp(_p, amount) { state.xp += amount; return { gained: amount, level: 1, levelsGained: 0 }; },
           addModifier(fn) { state.modifiers.push(fn as never); return () => { state.modifiers.splice(state.modifiers.indexOf(fn as never), 1); }; },
         } : undefined),
       });
       w.exports['sb-potions'] = { potions: instance.api };
+      instance.ready();
       return instance;
     };
     await boots();
@@ -395,6 +397,16 @@ describe('sb-potions', () => {
     assert.equal(player().items.count('edurus_potion'), 1);
   });
 
+  it('puts every potion that heals on the St Mungo\'s list of remedies, and again when the hospital restarts', async () => {
+    const { state } = await start();
+    assert.deepEqual(state.remedies.get('wiggenweld_potion'), { heal: 60, revive: null, castMs: 0, source: 'sb-potions' });
+    assert.deepEqual(state.remedies.get('essence_of_dittany'), { heal: 100, revive: 50, castMs: 0, source: 'sb-potions' });
+    assert.equal(state.remedies.has('edurus_potion'), false, 'nothing to treat with');
+    state.remedies.clear();
+    (w.sb.emit as (event: string) => void)('stmungos:ready');
+    assert.equal(state.remedies.size, 7);
+  });
+
   it('lets other resources add effects, potions, recipes and plants of their own', async () => {
     const { state, player, act, place } = await start();
     const api = getPotions()!;
@@ -471,13 +483,37 @@ describe('sb-potions', () => {
     assert.equal(shops.config.catalogues.apothecary!.items.edurus_potion, edurus);
     assert.equal(getShops()!.addCatalogue('apothecary', { label: 'x', items: { no_such_item: '1g' } }), 0);
 
-    // sb-shops registered its own use handler for Edurus after us: it hands the bottle to sb-potions.
+    // A bottle of Maxima bought over the counter is a potion like any other.
     player().items.add('maxima_potion', 1);
     let slot = 0;
     for (let i = 0; i <= player().items.size(); i++) if (player().items.at(i)?.name === 'maxima_potion') slot = i;
     assert.equal(await w.sb.items.use(player(), slot), true);
     assert.deepEqual(state.calls, ['native 1 Maxima 60', 'given 1 1.5']);
     assert.equal(player().items.count('maxima_potion'), 0);
+  });
+
+  it('takes over the drinking when sb-shops would have done it, whichever of the two started last', async () => {
+    const handed: string[] = [];
+    w = await boot({
+      resources: ['sb-characters', 'sb-school', 'sb-jobs', 'sb-gringotts', 'sb-shops'], school: { allowMatureStudents: true, day: { enabled: false } },
+      shopsWorld: { where: () => here, heal: () => { handed.push('shops healed'); return true; }, potion: (_p, item) => { handed.push(item); return item === 'wiggenweld_potion' ? Promise.resolve(true) : undefined; } },
+    });
+    await playable(w, 1, 'acc-owner', 'female mature');
+    const p = w.sb.getPlayer(1)!;
+    p.items.add('wiggenweld_potion', 1);
+    assert.equal(await w.sb.items.use(p, p.data.items.find((s) => s.name === 'wiggenweld_potion')!.slot), true);
+    assert.deepEqual(handed, ['wiggenweld_potion'], 'sb-shops did not heal on top');
+    assert.equal(w.sb.getPlayer(1)!.items.count('wiggenweld_potion'), 0);
+  });
+
+  it('tells resources that add their own recipes when it starts, and again when it restarts', async () => {
+    const { boots } = await start();
+    let calls = 0;
+    onPotions(w.sb, (potions) => { calls++; assert.equal(typeof potions.defineRecipe, 'function'); });
+    assert.equal(calls, 1, 'already up: straight away');
+    instance!.stop();
+    await boots();
+    assert.equal(calls, 2);
   });
 
   it('shows its places to the 3rd eye and offers a potion to another player only with their yes', async () => {

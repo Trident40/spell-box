@@ -141,7 +141,8 @@ export const RECIPES: Record<string, Recipe> = {
 
 /**
  * One thing a potion does. The kinds sb-potions knows:
- *  heal        { percent }                  a share of full health back (60 is 60%)
+ *  heal        { percent, revive? }         a share of full health back (60 is 60%). `revive` is for sb-stmungos: the share
+ *                                           a Healer brings a fallen patient round with when they treat with this potion
  *  native      { name, seconds }            one of the game's own timed potion effects, by its name in the game
  *  damageTaken { multiplier, seconds }      0.5 halves what hits you
  *  damageGiven { multiplier, seconds }      1.5 puts half as much again behind your spells
@@ -159,13 +160,13 @@ export interface Potion { effects: Effect[]; /** Seconds to drink it. */ seconds
 
 export const POTIONS: Record<string, Potion> = {
   wiggenweld_potion: { effects: [{ type: 'heal', percent: 60 }, { type: 'cure', tags: ['wounds'] }] },
-  essence_of_dittany: { effects: [{ type: 'heal', percent: 100 }, { type: 'cure', tags: ['wounds', 'burns', 'bleeding'] }] },
-  blood_replenishing_potion: { effects: [{ type: 'heal', percent: 40 }, { type: 'cure', tags: ['bleeding'] }] },
+  essence_of_dittany: { effects: [{ type: 'heal', percent: 100, revive: 50 }, { type: 'cure', tags: ['wounds', 'burns', 'bleeding'] }] },
+  blood_replenishing_potion: { effects: [{ type: 'heal', percent: 40, revive: 25 }, { type: 'cure', tags: ['bleeding'] }] },
   skele_gro: { effects: [{ type: 'heal', percent: 25 }, { type: 'cure', tags: ['bones'] }] },
   antidote_to_common_poisons: { effects: [{ type: 'heal', percent: 15 }, { type: 'cure', tags: ['poison'] }] },
   pepperup_potion: { effects: [{ type: 'activity', id: 'pepperup' }, { type: 'heal', percent: 10 }, { type: 'cure', tags: ['cold'] }] },
   draught_of_peace: { effects: [{ type: 'cure', tags: ['panic', 'shock'] }] },
-  mandrake_restorative_draught: { effects: [{ type: 'heal', percent: 100 }, { type: 'cure', tags: ['petrified', 'curse'] }] },
+  mandrake_restorative_draught: { effects: [{ type: 'heal', percent: 100, revive: 60 }, { type: 'cure', tags: ['petrified', 'curse'] }] },
   edurus_potion: { effects: [{ type: 'native', name: 'Edurus', seconds: 60 }, { type: 'damageTaken', multiplier: 0.5, seconds: 60 }] },
   maxima_potion: { effects: [{ type: 'native', name: 'Maxima', seconds: 60 }, { type: 'damageGiven', multiplier: 1.5, seconds: 60 }] },
   focus_potion: { effects: [{ type: 'native', name: 'Focus', seconds: 45 }] },

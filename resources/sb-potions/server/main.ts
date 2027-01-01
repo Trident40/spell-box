@@ -55,13 +55,15 @@ waitForSpellBox()
     eye: getThirdEye,
     leveling: getLeveling,
     shops: getShops,
+    mungos: () => { try { return (Imports.get('sb-stmungos') as { stmungos?: never } | undefined)?.stmungos; } catch { return undefined; } },
     icons: (item, p) => inventory()?.icons?.(item, { data: p.data } as SpellBoxPlayer) ?? [],
   }))
   .then((potions) => {
     Exports.register('potions', potions.api);
+    potions.ready();
     // These forget what we told them when they restart (and may start after us): tell them again.
     Events.on('resourceStart', (name) => {
-      if ([RESOURCES.thirdEye, RESOURCES.shops, RESOURCES.leveling].includes(String(name) as never)) setTimeout(() => potions.refresh(String(name)), 1500);
+      if ([RESOURCES.thirdEye, RESOURCES.shops, RESOURCES.leveling, 'sb-stmungos'].includes(String(name) as never)) setTimeout(() => potions.refresh(String(name)), 1500);
     });
     Events.on('resourceStop', (name) => { if (String(name) === RESOURCES.potions) potions.stop(); });
   })
