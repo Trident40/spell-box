@@ -24,7 +24,7 @@ Every power is a grade number in `config/court.json`, so you can move them. Offi
 
 ## A case from start to finish
 
-1. **Charges.** An officer or an Interrogator opens the court screen (**F4** or `/court`), picks the accused, ticks the charges and writes what happened. The charges are the Auror Office's own list, plus three the court adds: contempt of the Wizengamot, lying to the Wizengamot, and failing to answer a summons. The accused is told, by owl if they're away.
+1. **Charges.** An officer or an Interrogator opens the court screen (**U** or `/court`), picks the accused, ticks the charges and writes what happened. The charges are the Auror Office's own list, plus three the court adds: contempt of the Wizengamot, lying to the Wizengamot, and failing to answer a summons. The accused is told, by owl if they're away.
 2. **The two sides.** An Interrogator takes the prosecution. An advocate offers to defend and the accused says yes or no on their own screen. The bench can appoint either. Both sides put exhibits before the court, and the bench admits or strikes each one.
 3. **The hearing.** A presiding member opens it from the courtroom. If the accused isn't there they're summoned: a prompt offers to take them to the dock (`summons.teleport`). The bench moves the hearing through its stages (opening, plea, prosecution, defence, closing words, deliberation), can bind the accused in the chair, call for order, and throw people out. The accused enters their plea on their own screen. Either side can object, and the bench sustains or overrules. Everything lands on the court record with the time and the name.
 4. **The vote.** With `verdict.mode` on `auto`, once three or more members are in court (`verdict.quorum`) the bench has to put it to a vote, and can't go against the result. `judge` leaves it to the bench alone, `vote` always asks.
@@ -58,7 +58,7 @@ Only the bench is needed for hearings to be held there. The dock is where summon
 
 | Command | Who | What |
 | --- | --- | --- |
-| `/court` | everyone | Opens the court screen (also **F4**; players move the key under the game's Controls) |
+| `/court` | everyone | Opens the court screen (also **U**; players move the key under the game's Controls) |
 | `/appeal <case reference> <why>` | everyone | Appeals one of your convictions |
 | `/order` | presiding member | Calls the courtroom to order |
 | `/courtplace ...` | `admin.court` | Places or removes courtroom points |
@@ -87,7 +87,7 @@ The court leans on a few additions to sb-auror that your own resources can use t
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `key` | `"f4"` | Default key for the court screen |
+| `key` | `"u"` | Default key for the court screen |
 | `court.powers` | record 0, prosecute 1, preside 2, overturn 3 | Grade each power unlocks at |
 | `defence.legalAid` | `"15g"` | Paid to the defender when a case closes. `"0"` turns it off |
 | `session.needsProsecutor` | `true` | No hearing without a prosecutor |

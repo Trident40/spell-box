@@ -104,7 +104,7 @@ export interface CourtConfig {
 }
 
 export const DEFAULTS = {
-  key: 'f4',
+  key: 'u',
   dutyRequired: true,
   court: { job: 'wizengamot', powers: { record: 0, prosecute: 1, preside: 2, overturn: 3 } },
   defence: { job: 'advocate', grade: 0, legalAid: '15g' },
@@ -192,7 +192,7 @@ export const courtSchema: ConfigSchema<CourtConfig> = {
     const mode = verdict[0].mode ?? verdict[1].mode;
     if (!['judge', 'vote', 'auto'].includes(mode)) issues.push({ path: ['verdict', 'mode'], message: 'should be "judge", "vote" or "auto"' });
     const top: [Obj, Obj, string] = [r, D, ''];
-    const key = (() => { const v = r.key ?? D.key; if (typeof v !== 'string' || !/^[a-z0-9_]{1,24}$/i.test(v)) { issues.push({ path: ['key'], message: 'should be a key name like "f4" or "k"' }); return D.key as string; } return v.toLowerCase(); })();
+    const key = (() => { const v = r.key ?? D.key; if (typeof v !== 'string' || !/^[a-z0-9_]{1,24}$/i.test(v)) { issues.push({ path: ['key'], message: 'should be a key name like "u" or "f11"' }); return D.key as string; } return v.toLowerCase(); })();
     if (['f9', 'f12', 'escape'].includes(key)) issues.push({ path: ['key'], message: 'the game keeps f9, f12 and escape for itself: pick another key' });
     const flag = (k: string) => { const v = r[k] ?? D[k]; if (typeof v !== 'boolean') { issues.push({ path: [k], message: 'should be true or false' }); return D[k] as boolean; } return v; };
     void top;
