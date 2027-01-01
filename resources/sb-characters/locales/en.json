@@ -53,6 +53,10 @@
   "characters.spawn.toWake": "to wake up,",
   "characters.spawn.toGoBack": "to go back",
   "characters.spawn.gone": "That spot isn't open to you any more. Pick another.",
+  "characters.wake.title": "Waking up",
+  "characters.wake.lede": "The castle is stirring. One moment...",
+  "characters.wake.where": "On your way: {place}...",
+  "characters.wake.slow": "Still bringing the world in. Nearly there...",
   "characters.spawn.spot.hogsmeade": "Hogsmeade",
   "characters.spawn.spot.great_hall": "The Great Hall",
 

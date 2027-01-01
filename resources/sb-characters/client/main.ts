@@ -61,13 +61,45 @@ const goToScene = (attempt = 0): void => {
   if (attempt < 10) setTimeout(() => goToScene(attempt + 1), 2000);
 };
 
+/* ---- the trip to where they wake up: a loading screen over it, never the scene with no way on ---- */
+
+/** The server says so with the character list (spawns.json, loadingScreen). */
+let coverWanted = true;
+let covering = false;
+let coverTimer: ReturnType<typeof setTimeout> | undefined;
+/** When the server last said they're standing where they wake up. */
+let awakeAt = 0;
+/** Longer than the server waits (75 s), so this only ends a cover whose word got lost. */
+const COVER_LIMIT_MS = 90_000;
+
+const uncover = () => {
+  clearTimeout(coverTimer);
+  if (!covering) return;
+  covering = false;
+  if (!open) emit('close');
+};
+const cover = () => {
+  covering = true;
+  emit('waking', { where: wakingWhere });
+  clearTimeout(coverTimer);
+  coverTimer = setTimeout(uncover, COVER_LIMIT_MS);
+};
+core.on('characters:awake', () => { awakeAt = Date.now(); uncover(); });
+
 function setOpen(on: boolean) {
   if (open === on || view.id < 0) return;
   open = on;
-  if (on) view.take('gate', 'character select');
+  if (on) { view.take('gate', 'character select'); clearTimeout(coverTimer); covering = false; }
   else view.give();
   light(on);
-  if (!on) { creator.close(true); emit('close'); sceneAsked = false; }
+  if (!on) {
+    creator.close(true);
+    sceneAsked = false;
+    // A character loaded and they're on their way: the page stays up as a loading screen (it takes
+    // no input) until the server says they've arrived. Already there: straight out.
+    if (coverWanted && Date.now() - awakeAt > 3000) cover();
+    else emit('close');
+  }
 }
 
 /** Runs a pre-login callback and shows any refusal on the screen. */
@@ -99,7 +131,13 @@ const findFlame = (want: string): string | null => {
   } catch { return null; }
 };
 
-const play = (citizenId: string, spawn?: { id: string; flooId?: string }) => { void call('sb-characters:select', spawn ? { citizenId, spawn } : citizenId); };
+/** The name of the place they picked, for the loading screen. */
+let wakingWhere = '';
+let offered: SpawnOption[] = [];
+const play = (citizenId: string, spawn?: { id: string; flooId?: string }) => {
+  wakingWhere = (spawn && offered.find((o) => o.id === spawn.id)?.label) || '';
+  void call('sb-characters:select', spawn ? { citizenId, spawn } : citizenId);
+};
 
 handle('selectCharacter', async ({ citizenId }) => {
   let options: SpawnOption[] = [];
@@ -115,6 +153,7 @@ handle('selectCharacter', async ({ citizenId }) => {
     if (id) flooIds.set(o.id, id);
     return !!id;
   });
+  offered = options;
   if (options.length === 0) return play(citizenId);
   if (options.length === 1) return play(citizenId, spawnOf(options[0]!.id));
   emit('spawns', { citizenId, options: options.map(({ floo: _f, ...o }) => o) });
@@ -158,12 +197,13 @@ handle('copyText', ({ text }) => { if (typeof text === 'string') Game.setClipboa
 handle('creatorVoice', ({ tone, pitch }) => creator.voice({ tone: Number(tone) ? 1 : 0, pitch: Math.round(Number(pitch) || 0) }));
 handle('deleteCharacter', ({ citizenId }) => { void call('sb-characters:delete', citizenId); });
 
-core.on('characters', (p: { characters: unknown[]; max: number; options?: Record<string, unknown>; creator?: { camera?: any; scene?: Scene | null } }) => {
+core.on('characters', (p: { characters: unknown[]; max: number; options?: Record<string, unknown>; creator?: { camera?: any; scene?: Scene | null; cover?: boolean } }) => {
   const options = p.options ?? {};
   listed = true;
   clearTimeout(listTimer);
   creator.setFrames(p.creator?.camera);
   scene = p.creator?.scene ?? {};
+  coverWanted = p.creator?.cover !== false;
   const names = options.sortingQuiz as { ask?: unknown; answer?: unknown } | undefined;
   sortingQuiz = names && typeof names.ask === 'string' && typeof names.answer === 'string' ? { ask: names.ask, answer: names.answer } : null;
   emit('characters', {

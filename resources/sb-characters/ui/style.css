@@ -339,3 +339,11 @@ body:has(#screen.studio) #motes { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .quiz, .quiz-answer, .quiz-verdict *, .sorting-note.thinking .hat { animation: none; }
 }
+
+/* ---------- on the way to where they wake up: the whole screen, nothing of the world behind ---------- */
+.wake-cover {
+  position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: radial-gradient(ellipse at 50% 42%, #1b1626 0%, #0c0a12 62%, #060509 100%);
+  animation: fade-in .25s var(--ease) both;
+}
+.wake-cover .wake-note { max-width: 560px; text-align: center; text-wrap: balance; }

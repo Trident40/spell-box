@@ -40,8 +40,16 @@ export interface SceneWorld {
   floo(source: number, id: string): boolean;
   /** Back to their spawn point (getSpawn, else World.spawn). */
   home(source: number): void;
-  /** Stand them on a remembered spot, loading the open world first if they're on another map. Left out: teleport. */
-  place?(source: number, at: Place): void;
+  /**
+   * Stand them on a remembered spot, loading the open world first if they're on another map. Left out: teleport.
+   * `reload`: load the open world with them standing there whatever map they're on (slower, but it always lands).
+   */
+  place?(source: number, at: Place, reload?: boolean): void;
+  /**
+   * Tells when the newest move asked for a player has ended. `ok` false: it didn't land. `floor`:
+   * whether the game found the floor under the spot (teleports only). Left out: moves count as instant.
+   */
+  onArrived?(handler: (source: number, how: { ok: boolean; floor?: boolean }) => void): void;
 }
 
 /**
@@ -175,20 +183,72 @@ export function register(sb: SpellBoxServerApi, options: { resourceDir?: string;
     characters: (source) => roster(source),
     ...(world ? { world: {
       where: (s) => world.where(s),
-      place: (s, at) => (world.place ? world.place(s, at) : world.teleport(s, at, at.yaw)),
+      place: (s, at, reload) => (world.place ? world.place(s, at, reload) : world.teleport(s, at, at.yaw)),
       floo: (s, id) => world.floo(s, id),
     } } : {}),
   });
 
+  /* ---- the trip: the screen stays covered until they stand where they wake up ---- */
+
+  /**
+   * The move from the character screen to the wake-up spot is the game streaming a far-off part of
+   * the map in, which takes as long as their PC takes. The client keeps a loading screen up from
+   * the pick until we say they're there. A move that didn't land is made again the slow, sure way
+   * (the open world loaded with them standing on the spot) instead of leaving them on the scene.
+   */
+  const WAKE_LIMIT_MS = 75_000;
+  const SLOW_MS = 20_000;
+  interface Trip { since: number; name: string; at: Place | null; home: boolean; retried: boolean; timer: ReturnType<typeof setTimeout> }
+  const trips = new Map<number, Trip>();
+  const awake = (source: number, note?: string) => {
+    const trip = trips.get(source);
+    if (trip) {
+      clearTimeout(trip.timer);
+      trips.delete(source);
+      const took = clock() - trip.since;
+      const line = `${trip.name} was standing where they wake up ${(took / 1000).toFixed(1)} s after picking their character${note ? ` (${note})` : ''}`;
+      if (note || took >= SLOW_MS) log.warn(line); else log.info(line);
+    }
+    sb.push(source, 'characters:awake', {});
+  };
+  const travel = (source: number, name: string, at: Place | null, home: boolean, since: number) => {
+    const old = trips.get(source);
+    if (old) clearTimeout(old.timer);
+    if (!world?.onArrived) { trips.delete(source); sb.push(source, 'characters:awake', {}); return; }
+    const timer = setTimeout(() => awake(source, 'the game never said they arrived'), WAKE_LIMIT_MS);
+    (timer as { unref?: () => void }).unref?.();
+    trips.set(source, { since, name, at, home, retried: false, timer });
+  };
+  world?.onArrived?.((source, how) => {
+    const trip = trips.get(source);
+    if (!trip) return;
+    if (how.ok) return awake(source, how.floor === false ? 'the floor under the spot was not found, so they may have dropped a little' : undefined);
+    if (!trip.retried && world) {
+      trip.retried = true;
+      try {
+        if (trip.at && world.place && trip.at.area === 'Overland') { log.warn(`${trip.name}'s move to where they wake up did not land. Loading the open world with them standing there instead.`); world.place(source, trip.at, true); return; }
+        if (trip.home) { world.home(source); return; }
+      } catch (e) { log.warn(`could not move ${source} a second time: ${(e as Error).message}`); }
+    }
+    awake(source, 'the move did not land');
+  });
+
   sb.on('player:loaded', (player) => {
     const { source, citizenId } = player;
+    const name = `${player.data.charinfo.firstName} ${player.data.charinfo.lastName}`;
     forgetRoster(source);
+    const since = clock();
+    const back = () => { const was = atScene(source); fromScene(source); return was; };
     spawns.arrive(source, citizenId)
-      .then((moved) => { if (moved) returnTo.delete(source); else fromScene(source); })
-      .catch(() => fromScene(source));
+      .then((moved) => {
+        if (moved) { returnTo.delete(source); travel(source, name, typeof moved === 'object' ? moved : null, false, since); }
+        else if (back()) travel(source, name, null, true, since);
+        else awake(source);
+      })
+      .catch(() => { if (back()) travel(source, name, null, true, since); else awake(source); });
   });
-  sb.on('player:unloaded', (_citizenId: string, source: number) => forgetRoster(source));
-  sb.on('account:disconnected', (source) => { returnTo.delete(source); spawns.forget(source); forgetRoster(source); });
+  sb.on('player:unloaded', (_citizenId: string, source: number) => { forgetRoster(source); const t = trips.get(source); if (t) { clearTimeout(t.timer); trips.delete(source); } });
+  sb.on('account:disconnected', (source) => { returnTo.delete(source); spawns.forget(source); forgetRoster(source); const t = trips.get(source); if (t) { clearTimeout(t.timer); trips.delete(source); } });
 
   sb.callbacks.registerPreLogin('sb-characters:scene', (source, input) => {
     const id = (input as { id?: unknown })?.id;
@@ -220,7 +280,7 @@ export function register(sb: SpellBoxServerApi, options: { resourceDir?: string;
   /** Sends the list to the client, which opens the character screen. */
   const showSelect = async (source: number): Promise<CharacterSummary[]> => {
     const characters = await roster(source, true);
-    sb.push(source, 'characters', { characters, max: sb.characters.max, options: sb.characters.options(), creator: { camera: creator.camera, scene: clientScene() } });
+    sb.push(source, 'characters', { characters, max: sb.characters.max, options: sb.characters.options(), creator: { camera: creator.camera, scene: clientScene(), cover: spawns.loadingScreen() } });
     toScene(source);
     return characters;
   };

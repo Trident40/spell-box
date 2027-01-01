@@ -43,6 +43,8 @@ export interface SpawnConfig {
   lastLocation: boolean;
   /** Students get their own house's common room. */
   commonRooms: boolean;
+  /** Cover the screen from the moment a character is picked until they're standing where they wake up. */
+  loadingScreen: boolean;
   /** Where each common room's spawn is. Shipped from the game's own room data. */
   commonRoomSpots: Record<Exclude<House, 'Unaffiliated'>, Spot & { yaw: number }>;
   spots: SpawnSpot[];
@@ -57,6 +59,7 @@ export const defaultSpawns: SpawnConfig = {
   enabled: true,
   lastLocation: true,
   commonRooms: true,
+  loadingScreen: true,
   commonRoomSpots: {
     Gryffindor: { x: 356266, y: -450406, z: -80796, yaw: 0 },
     Hufflepuff: { x: 364171, y: -449072, z: -83794, yaw: 0 },
@@ -84,7 +87,7 @@ export const spawnSchema: ConfigSchema<SpawnConfig> = {
     const v = (value ?? {}) as Record<string, any>;
     const out: SpawnConfig = structuredClone(defaultSpawns);
     const bad = (p: PropertyKey[], m: string) => issues.push({ path: p, message: m });
-    for (const k of ['enabled', 'lastLocation', 'commonRooms'] as const) {
+    for (const k of ['enabled', 'lastLocation', 'commonRooms', 'loadingScreen'] as const) {
       if (v[k] === undefined) continue;
       if (typeof v[k] === 'boolean') out[k] = v[k]; else bad([k], 'expected true or false');
     }
@@ -163,7 +166,7 @@ export interface SpawnChoice { id: string; flooId?: string }
 export interface SpawnWorld {
   where(source: number): Place | null;
   /** Stand them on a spot, loading the open world first if they're elsewhere. */
-  place(source: number, at: Place): void;
+  place(source: number, at: Place, reload?: boolean): void;
   floo(source: number, id: string): boolean;
 }
 
@@ -353,12 +356,13 @@ export function createSpawns(sb: SpellBoxServerApi, options: SpawnsOptions = {})
    * The character just loaded: take them where they chose, or where they left off. True when it
    * moved them; false leaves it to the caller (the scene's way back, or their spawn point).
    */
-  const arrive = async (source: number, citizenId: string): Promise<boolean> => {
+  /** Moves them to where they wake up. Answers the spot they were stood on, true for a Floo Flame, false for no move. */
+  const arrive = async (source: number, citizenId: string): Promise<Place | boolean> => {
     settling.set(source, now() + SETTLE_MS);
     const pick = pending.get(source);
     pending.delete(source);
     if (!world) return false;
-    const go = (at: Place) => { world.place(source, at); return true; };
+    const go = (at: Place): Place => { world.place(source, at); return at; };
     try {
       const id = pick?.citizenId === citizenId ? pick.choice.id : config.lastLocation ? 'last' : null;
       if (!id) return false;
@@ -430,6 +434,8 @@ export function createSpawns(sb: SpellBoxServerApi, options: SpawnsOptions = {})
     choices,
     choose,
     arrive,
+    /** Whether the screen stays covered while they travel to where they wake up. */
+    loadingScreen: () => config.loadingScreen,
     forget,
     /** Notes where they are right now (before /logout), skipping the settle wait. */
     remember: (source: number) => sample(source, true),
