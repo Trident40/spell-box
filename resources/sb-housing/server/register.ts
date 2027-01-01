@@ -330,7 +330,9 @@ export async function register(sb: SpellBoxServerApi, options: HousingOptions): 
     run: () => T | Promise<T>, recipient?: string): Promise<T | undefined> {
     if (blocked(h)) return;
     const ref = `${h.id}/${h.state.seq}/${kind}/${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const intent = { ref, payer, account, amount, recipient };
+    const before = JSON.parse(JSON.stringify(h.state)) as HomeState;
+    const intent = { ref, payer, account, amount, recipient, action: kind, paidState: paidState(h, kind, payer, amount, recipient) };
+    dealing.add(h.id);
     h.state.settlement = intent;
     try {
       await store.checkpoint(h.id, h.state);
@@ -341,10 +343,12 @@ export async function register(sb: SpellBoxServerApi, options: HousingOptions): 
       delete h.state.settlement;
       return result;
     } catch (e) {
-      h.state.settlement = intent;
+      h.state = { ...before, settlement: intent };
+      applyDoor(h);
+      refresh(h);
       log.error(`Check housing settlement ${ref} (${payer}, ${account}, ${amount}) before retrying`, e);
       return;
-    }
+    } finally { dealing.delete(h.id); }
   }
 
   const accountFor = (p: SpellBoxPlayer, amount: number) => p.money.get('gringotts') >= amount ? 'gringotts' : 'purse';
@@ -363,6 +367,25 @@ export async function register(sb: SpellBoxServerApi, options: HousingOptions): 
     s.plate = null; s.keys = []; s.locked = true; s.missed = 0; s.arrears = 0; s.seq += 1;
     s.owed = 0; s.instalment = 0; s.left = 0; s.rent = 0; s.paid = 0; s.nextDue = null; s.history = [];
   };
+
+  function startTenancy(h: Home, how: 'outright' | 'mortgage' | 'rent', who: { citizenId: string; name: string }) {
+    const terms = mortgageTerms(h.price, config.mortgage);
+    moveIn(h, who, how === 'outright' ? 'owned' : how);
+    const s = h.state;
+    if (how === 'outright') { s.paid = h.price; note(h, 'bought', h.price); }
+    if (how === 'mortgage') {
+      s.paid = terms.deposit; s.owed = terms.total; s.instalment = terms.instalment; s.left = terms.instalments;
+      s.nextDue = new Date(now().getTime() + PERIOD).toISOString();
+      note(h, 'deposit', terms.deposit);
+      // Nothing left to pay (a full deposit, or a free home): it's simply theirs.
+      if (s.owed <= 0) { s.tenure = 'owned'; s.nextDue = null; s.left = 0; }
+    }
+    if (how === 'rent') {
+      s.rent = h.rent;
+      s.nextDue = new Date(now().getTime() + PERIOD).toISOString();
+      note(h, 'rent', h.rent);
+    }
+  }
 
   async function take(p: SpellBoxPlayer, h: Home, how: 'outright' | 'mortgage' | 'rent', expected: number): Promise<Reply> {
     if (!atHome(p, h)) return no(p, 'notHere');
@@ -399,24 +422,10 @@ export async function register(sb: SpellBoxServerApi, options: HousingOptions): 
       if (denied) return fail(denied);
       const reason = tr(p, how === 'outright' ? 'ledger.bought' : how === 'mortgage' ? 'ledger.deposit' : 'ledger.rent', { home: h.label });
       if (first > 0 && !p.money.remove(account, first, reason)) return no(p, 'short', { amount: coins(p, first) });
-      moveIn(h, { citizenId: p.citizenId, name: nameOf(p) }, how === 'outright' ? 'owned' : how);
-      const s = h.state;
-      if (how === 'outright') { s.paid = h.price; note(h, 'bought', h.price); }
-      if (how === 'mortgage') {
-        s.paid = terms.deposit; s.owed = terms.total; s.instalment = terms.instalment; s.left = terms.instalments;
-        s.nextDue = new Date(now().getTime() + PERIOD).toISOString();
-        note(h, 'deposit', terms.deposit);
-        // Nothing left to pay (a full deposit, or a free home): it's simply theirs.
-        if (s.owed <= 0) { s.tenure = 'owned'; s.nextDue = null; s.left = 0; }
-      }
-      if (how === 'rent') {
-        s.rent = h.rent;
-        s.nextDue = new Date(now().getTime() + PERIOD).toISOString();
-        note(h, 'rent', h.rent);
-      }
+      startTenancy(h, how, { citizenId: p.citizenId, name: nameOf(p) });
       save(h);
       applyDoor(h);
-      sb.emit('housing:movedIn', h.id, p.citizenId, s.tenure!);
+      sb.emit('housing:movedIn', h.id, p.citizenId, h.state.tenure!);
       refresh(h);
       const key = how === 'outright' ? 'bought' : how === 'mortgage' ? 'mortgaged' : 'rented';
       return { ok: true, message: tr(p, key, { home: h.label, amount: coins(p, first) }) };
@@ -445,6 +454,22 @@ export async function register(sb: SpellBoxServerApi, options: HousingOptions): 
   };
 
   /** Empties a home: its resident and their keys are gone, and it goes back on the market. */
+  function clearTenancy(h: Home) {
+    const s = h.state;
+    const was = s.owner!;
+    const keep = config.chest.enabled && config.chest.keepDays > 0;
+    const previous = keep ? { citizenId: was, name: s.ownerName ?? '', seq: s.seq, until: new Date(now().getTime() + config.chest.keepDays * 86_400_000).toISOString() } : null;
+    h.state = { ...emptyState(), seq: s.seq, settlement: s.settlement, claims: previous ? [...s.claims, previous] : s.claims };
+  }
+
+  function handOver(h: Home, who: { citizenId: string; name: string }, price: number) {
+    const paid = h.state.paid;
+    clearTenancy(h);
+    moveIn(h, who, 'owned');
+    h.state.paid = paid;
+    note(h, 'transfer', price);
+  }
+
   const vacate = (h: Home, reason: VacateReason) => {
     const s = h.state;
     const was = s.owner;
@@ -452,9 +477,7 @@ export async function register(sb: SpellBoxServerApi, options: HousingOptions): 
     const holders = s.keys.map((k) => k.citizenId);
     shutChests(h);
     for (const [source, id] of [...insideOf]) if (id === h.id) putOut(source, h);
-    const keep = config.chest.enabled && config.chest.keepDays > 0;
-    const previous = keep ? { citizenId: was, name: s.ownerName ?? '', seq: s.seq, until: new Date(now().getTime() + config.chest.keepDays * 86_400_000).toISOString() } : null;
-    h.state = { ...emptyState(), seq: s.seq, settlement: s.settlement, claims: previous ? [...s.claims, previous] : s.claims };
+    clearTenancy(h);
     save(h);
     applyDoor(h);
     for (const id of holders) {
@@ -520,16 +543,9 @@ export async function register(sb: SpellBoxServerApi, options: HousingOptions): 
         return no(p, 'wentWrong');
       }
       // The old owner can still come back for what was in the chest; the new one starts with an empty one.
-      const s = h.state;
-      const paid = s.paid;
       shutChests(h);
       for (const [source, id] of [...insideOf]) if (id === h.id && source !== buyer.source) putOut(source, h);
-      const keep = config.chest.enabled && config.chest.keepDays > 0;
-      const previous = keep ? { citizenId: p.citizenId, name: nameOf(seller), seq: s.seq, until: new Date(now().getTime() + config.chest.keepDays * 86_400_000).toISOString() } : null;
-      moveIn(h, { citizenId: buyer.citizenId, name: nameOf(buyer) }, 'owned');
-      h.state.paid = paid;
-      if (previous) s.claims.push(previous);
-      note(h, 'transfer', price);
+      handOver(h, { citizenId: buyer.citizenId, name: nameOf(buyer) }, price);
       save(h);
       applyDoor(h);
       sb.emit('housing:vacated', h.id, p.citizenId, 'transferred');
@@ -546,8 +562,72 @@ export async function register(sb: SpellBoxServerApi, options: HousingOptions): 
     const s = h.state;
     s.tenure = 'owned'; s.owed = 0; s.left = 0; s.instalment = 0; s.nextDue = null; s.missed = 0; s.arrears = 0;
     note(h, 'paidOff', amount);
-    if (s.owner) sb.emit('housing:paidOff', h.id, s.owner);
   };
+
+  function clearArrears(h: Home, amount: number) {
+    const s = h.state;
+    s.arrears = 0; s.missed = 0;
+    note(h, 'arrears', amount);
+    if (s.tenure === 'mortgage') {
+      s.owed = Math.max(0, s.owed - amount); s.paid += amount;
+      s.left = s.instalment > 0 ? Math.ceil(s.owed / s.instalment) : 0;
+      if (s.owed <= 0) paidOff(h);
+    }
+  }
+
+  function applyInstalment(h: Home, amount: number) {
+    const s = h.state;
+    if (s.tenure === 'rent') return note(h, 'rent', amount);
+    s.owed = Math.max(0, s.owed - amount); s.paid += amount; s.left = Math.max(0, s.left - 1);
+    s.arrears = Math.min(s.arrears, s.owed);
+    note(h, 'instalment', amount);
+    if (!s.owed) paidOff(h);
+  }
+
+  function advanceDue(s: HomeState, at: number) {
+    const due = Date.parse(s.nextDue!);
+    s.nextDue = new Date(due + PERIOD > at ? due + PERIOD : at + PERIOD).toISOString();
+  }
+
+  // Capture the housing change before contacting a wallet. Recovery needs no live
+  // character, current price or second payment. Older records only have the reference.
+  function paidState(home: Home, action: string, payer: string, amount: number, recipient?: string) {
+    const h = { ...home, state: JSON.parse(JSON.stringify(home.state)) as HomeState };
+    const s = h.state;
+    delete s.settlement;
+    const player = sb.getPlayerByCitizenId(payer);
+    const who = { citizenId: payer, name: player ? nameOf(player) : payer };
+    switch (action) {
+      case 'outright': case 'rent': case 'mortgage':
+        if (s.owner || amount !== (action === 'rent' ? h.rent : action === 'mortgage' ? mortgageTerms(h.price, config.mortgage).deposit : h.price)) return;
+        startTenancy(h, action, who);
+        break;
+      case 'transfer':
+        if (!recipient || s.owner !== recipient || s.tenure !== 'owned') return;
+        handOver(h, who, amount);
+        break;
+      case 'leave':
+        if (s.owner !== payer) return;
+        clearTenancy(h);
+        break;
+      case 'payoff':
+        if (s.owner !== payer || s.tenure !== 'mortgage' || s.owed !== amount) return;
+        s.paid += amount;
+        paidOff(h, amount);
+        break;
+      case 'arrears':
+        if (s.owner !== payer || !amount || s.arrears !== amount) return;
+        clearArrears(h, amount);
+        break;
+      case 'collect':
+        if (s.owner !== payer || !s.nextDue || amount !== (s.tenure === 'rent' ? s.rent : Math.min(s.instalment, s.owed))) return;
+        advanceDue(s, now().getTime());
+        applyInstalment(h, amount);
+        break;
+      default: return;
+    }
+    return h.state;
+  }
 
   /** Pays what was missed, which also wipes the warnings. */
   function payArrears(p: SpellBoxPlayer, h: Home): Reply {
@@ -556,13 +636,8 @@ export async function register(sb: SpellBoxServerApi, options: HousingOptions): 
     if (s.arrears <= 0) return no(p, 'nothingOwed');
     const amount = s.tenure === 'mortgage' ? Math.min(s.arrears, s.owed) : s.arrears;
     if (!charge(p, amount, tr(p, 'ledger.arrears', { home: h.label }))) return no(p, 'short', { amount: coins(p, amount) });
-    s.arrears = 0; s.missed = 0;
-    note(h, 'arrears', amount);
-    if (s.tenure === 'mortgage') {
-      s.owed = Math.max(0, s.owed - amount); s.paid += amount;
-      s.left = s.instalment > 0 ? Math.ceil(s.owed / s.instalment) : 0;
-      if (s.owed <= 0) paidOff(h);
-    }
+    clearArrears(h, amount);
+    if (s.tenure === 'owned') sb.emit('housing:paidOff', h.id, p.citizenId);
     save(h);
     refresh(h);
     return { ok: true, message: tr(p, 'arrearsPaid', { home: h.label, amount: coins(p, amount) }) };
@@ -577,6 +652,7 @@ export async function register(sb: SpellBoxServerApi, options: HousingOptions): 
     if (!charge(p, amount, tr(p, 'ledger.paidOff', { home: h.label }))) return no(p, 'short', { amount: coins(p, amount) });
     s.paid += amount;
     paidOff(h, amount);
+    sb.emit('housing:paidOff', h.id, p.citizenId);
     save(h);
     refresh(h);
     return { ok: true, message: tr(p, 'mortgageCleared', { home: h.label }) };
@@ -599,19 +675,13 @@ export async function register(sb: SpellBoxServerApi, options: HousingOptions): 
         return;
       }
       // One payment per visit. A server that was off for a month doesn't come back to a street of evictions.
-      const due = Date.parse(s.nextDue!);
-      s.nextDue = new Date(due + PERIOD > at ? due + PERIOD : at + PERIOD).toISOString();
+      advanceDue(s, at);
       sb.emit('housing:payment', h.id, owner, amount, ok);
       if (ok) {
-        if (tenure === 'rent') note(h, 'rent', amount);
-        else {
-          s.owed = Math.max(0, s.owed - amount); s.paid += amount; s.left = Math.max(0, s.left - 1);
-          s.arrears = Math.min(s.arrears, s.owed);
-          note(h, 'instalment', amount);
-          if (s.owed <= 0) {
-            paidOff(h);
-            letter(owner, 'paidOff', { home: h.label }, 'success');
-          }
+        applyInstalment(h, amount);
+        if (h.state.tenure === 'owned') {
+          sb.emit('housing:paidOff', h.id, owner);
+          letter(owner, 'paidOff', { home: h.label }, 'success');
         }
         save(h);
         refresh(h);
@@ -913,9 +983,10 @@ export async function register(sb: SpellBoxServerApi, options: HousingOptions): 
 
   sb.callbacks.register('sb-housing:pay', async (p, i: { home: string; what: 'arrears' | 'mortgage' }) => {
     const h = homeOf(i.home);
+    if (!livesIn(p.citizenId, h)) return answer(p, h, no(p, 'notYours'));
     const amount = i.what === 'mortgage' ? h.state.owed : h.state.arrears;
     const account = accountFor(p, amount);
-    return answer(p, h, guard(p, h) ?? await settle<Reply>(h, i.what, p.citizenId, amount, account, () => {
+    return answer(p, h, guard(p, h) ?? await settle<Reply>(h, i.what === 'mortgage' ? 'payoff' : i.what, p.citizenId, amount, account, () => {
       if (live(p.source)?.citizenId !== p.citizenId || !canSee(p, h)) return no(p, 'notHere');
       if (accountFor(p, amount) !== account) return no(p, 'wentWrong');
       return i.what === 'mortgage' ? payOff(p, h) : payArrears(p, h);
@@ -924,6 +995,7 @@ export async function register(sb: SpellBoxServerApi, options: HousingOptions): 
 
   sb.callbacks.register('sb-housing:leave', async (p, i: { home: string }) => {
     const h = homeOf(i.home);
+    if (!livesIn(p.citizenId, h)) return answer(p, h, no(p, 'notYours'));
     const amount = h.state.tenure === 'rent' ? 0 : refundOf(h);
     return answer(p, h, guard(p, h) ?? await settle<Reply>(h, 'leave', p.citizenId, amount, 'gringotts', () => {
       if (live(p.source)?.citizenId !== p.citizenId || !canSee(p, h)) return no(p, 'notHere');
@@ -1092,13 +1164,67 @@ export async function register(sb: SpellBoxServerApi, options: HousingOptions): 
     const bits = [h.door ? 'real door' : '', h.inside ? (h.world ? `inside, world ${h.world}` : 'inside') : '', h.chest ? 'chest spot' : ''].filter(Boolean).join(', ');
     return `${h.id}: ${h.label}. ${h.price ? formatCoins(h.price, 'short') : 'not for sale'} / rent ${h.rent ? formatCoins(h.rent, 'short') : 'none'}. ${who}${bits ? `. ${bits}` : ''}${h.fromConfig ? ' [config]' : ''}`;
   };
-  const USAGE = '/homeadmin create <price> <rent> <name> | list | info <id> | move <id> | inside <id> [private|shared|none] | chest <id> [none | slots <n>] | door <id> [none|<door>] | price <id> <amount> | rent <id> <amount> | rename <id> <name> | reach <id> <cm> | setowner <id> <player> | evict <id> | collect <id> | goto <id> | remove <id>';
+  const USAGE = '/homeadmin create <price> <rent> <name> | list | settlements | settle <id> <reference> paid|unpaid | info <id> | move <id> | inside <id> [private|shared|none] | chest <id> [none | slots <n>] | door <id> [none|<door>] | price <id> <amount> | rent <id> <amount> | rename <id> <name> | reach <id> <cm> | setowner <id> <player> | evict <id> | collect <id> | goto <id> | remove <id>';
   /** Doors a staff member's game listed for /homeadmin door, waiting for them to pick one. */
   const doorAsks = new Map<number, string>();
+
+  const settlementAction = (h: Home, entry: NonNullable<HomeState['settlement']>) => {
+    const kind = entry.action ?? entry.ref.split('/')[2] ?? 'unknown';
+    // Before 0.2.40 both a new deposit and an early payoff used "mortgage".
+    return kind === 'mortgage' && h.state.tenure === 'mortgage' ? 'payoff' : kind;
+  };
+
+  async function resolveSettlement(h: Home, ref: string, outcome: 'paid' | 'unpaid', by: string) {
+    const entry = h.state.settlement;
+    if (!entry || entry.ref !== ref || dealing.has(h.id)) return 'No matching paused settlement. Check /homeadmin settlements.';
+    const action = settlementAction(h, entry);
+    const next: HomeState | undefined = outcome === 'unpaid' ? { ...h.state } : entry.paidState ?? paidState(h, action, entry.payer, entry.amount, entry.recipient);
+    if (!next) return 'Cannot reconstruct the original terms. The settlement is still paused.';
+    delete next.settlement;
+    dealing.add(h.id);
+    try {
+      try { await store.checkpoint(h.id, next); }
+      catch (e) {
+        log.error(`Settlement ${ref} write unconfirmed for ${by} (${outcome})`, e);
+        return 'Could not confirm the save. Check the record before trying again.';
+      }
+      const old = h.state;
+      h.state = next;
+      log.info(`${by} resolved ${ref} as ${outcome}: ${action} ${entry.payer} ${entry.account} ${entry.amount} Knuts`);
+      if (old.owner && old.owner !== next.owner) {
+        shutChests(h);
+        for (const [source, id] of [...insideOf]) if (id === h.id && live(source)?.citizenId !== next.owner) putOut(source, h);
+      }
+      applyDoor(h);
+      refresh(h);
+      return `Resolved ${ref} as ${outcome}. No money moved.`;
+    } finally { dealing.delete(h.id); }
+  }
 
   sb.commands.register('homeadmin', { help: 'housing.cmd.homeadmin', permission: 'admin.housing' }, async (p, args, source) => {
     const [sub, id, ...rest] = args;
     const h = id ? homes.get(id) : undefined;
+    if (sub === 'settlements' || sub === 'settle') {
+      const actor = p ? `${nameOf(p)} (${p.citizenId})` : 'console';
+      log.info(`${actor} used /homeadmin ${args.join(' ')}`);
+      if (sub === 'settlements') {
+        let count = 0;
+        for (const home of homes.values()) {
+          const entry = home.state.settlement;
+          if (!entry || dealing.has(home.id)) continue;
+          const recipient = entry.recipient ? ` to ${entry.recipient}` : '';
+          say(source, `${home.id} ${entry.ref} ${settlementAction(home, entry)} payer ${entry.payer}${recipient} ${entry.account} ${formatCoins(entry.amount, 'short')}`);
+          count++;
+        }
+        if (!count) say(source, 'No paused housing settlements.');
+        return;
+      }
+      const [ref, outcome] = rest;
+      if (!h || !ref || rest.length !== 2 || (outcome !== 'paid' && outcome !== 'unpaid')) {
+        return say(source, '/homeadmin settle <id> <reference> paid|unpaid');
+      }
+      return say(source, await resolveSettlement(h, ref, outcome, actor));
+    }
     if (h && blocked(h) && sub !== 'info') return say(source, 'This home has a pending transaction.');
     const by = p ? nameOf(p) : 'console';
     const need = () => { say(source, id ? `No home called ${id}. Try /homeadmin list.` : `Which home? /homeadmin ${sub} <id>`); };

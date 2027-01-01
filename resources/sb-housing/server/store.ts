@@ -35,7 +35,7 @@ export interface HomeState {
   /** Goes up each time the home changes hands, so a new resident gets an empty chest. */
   seq: number;
   /** A wallet operation whose outcome must be checked before another can start. */
-  settlement?: { ref: string; payer: string; account: 'gringotts' | 'purse'; amount: number; recipient?: string };
+  settlement?: { ref: string; payer: string; account: 'gringotts' | 'purse'; amount: number; recipient?: string; action?: string; paidState?: Omit<HomeState, 'settlement'> };
   /** Independent collection windows, one per former tenancy. */
   claims: { citizenId: string; name: string; seq: number; until: string }[];
   history: HistoryLine[];

@@ -514,6 +514,90 @@ describe('sb-housing', () => {
     });
   }
 
+  for (const outcome of ['paid', 'unpaid']) {
+    it(`lets only housing staff resolve a paused purchase as ${outcome}, once, without touching a wallet`, async () => {
+      await start();
+      const owner = await playable(w, 9, 'acc-owner', 'female mature');
+      const buyer = await adult(1);
+      at(1, 'rose');
+      const remove = buyer.money.remove;
+      buyer.money.remove = (...args) => {
+        if (outcome === 'paid') remove(...args);
+        throw new Error('wallet reply lost');
+      };
+      assert.equal((await call(1, 'take', { home: 'rose', how: 'mortgage', amount: coins(80) })).ok, false);
+      await housing.flush();
+      await open();
+      const balance = buyer.money.get('gringotts');
+      await w.host.command(9, '/homeadmin settlements');
+      const line = owner.chat.at(-1)!;
+      assert.match(line, /rose.*mortgage/);
+      assert.ok(line.includes(buyer.citizenId) && line.includes('gringotts') && line.includes('80G'));
+      const ref = line.match(/rose\/[^ ]+/)![0];
+      const command = `/homeadmin settle rose ${ref} ${outcome}`;
+      await w.host.command(1, command);
+      await w.host.command(9, command.replace(ref, 'wrong'));
+      await w.host.command(9, command.replace(outcome, 'maybe'));
+      assert.equal(home('rose').resident, null);
+      failWrite = 'updateTable';
+      await w.host.command(9, command);
+      assert.equal(home('rose').resident, null);
+      failWrite = '';
+      await w.host.command(9, command);
+      await w.host.command(9, command);
+      await housing.flush();
+      await open();
+      assert.equal(home('rose').resident?.citizenId ?? null, outcome === 'paid' ? buyer.citizenId : null);
+      assert.equal(buyer.money.get('gringotts'), balance);
+      await w.host.command(9, '/homeadmin settlements');
+      assert.match(owner.chat.at(-1)!, /No paused/);
+      if (outcome === 'paid') assert.equal((await call(1, 'view', { home: 'rose' })).view.tenancy.owed, coins(352));
+    });
+  }
+
+  it('recovers a transfer after both wallets moved, retaining the former owner’s chest claim', async () => {
+    await start();
+    const owner = await playable(w, 9, 'acc-owner', 'female mature');
+    const a = await adult(1);
+    const b = await adult(2, 300);
+    at(1, 'rose'); at(2, 'rose');
+    await call(1, 'take', { home: 'rose', how: 'outright', amount: coins(400) });
+    const add = a.money.add;
+    a.money.add = (...args) => { add(...args); throw new Error('lost receipt'); };
+    const offer = call(1, 'transfer', { home: 'rose', target: 2, price: coins(250) });
+    await answer(2, 'yes');
+    assert.equal((await offer).ok, false);
+    await housing.flush();
+    await open();
+    await w.host.command(9, '/homeadmin settlements');
+    const line = owner.chat.at(-1)!;
+    assert.ok(line.includes(a.citizenId) && line.includes(b.citizenId));
+    const ref = line.match(/rose\/[^ ]+/)![0];
+    await w.host.command(9, `/homeadmin settle rose ${ref} paid`);
+    assert.equal(home('rose').resident!.citizenId, b.citizenId);
+    assert.equal(a.money.get('gringotts'), coins(850));
+    assert.equal(b.money.get('gringotts'), coins(50));
+    assert.ok((await call(1, 'view', { home: 'rose' })).view.you.belongings);
+  });
+
+  it('applies a paid instalment only once even if the last save failed without a restart', async () => {
+    await start();
+    const owner = await playable(w, 9, 'acc-owner', 'female mature');
+    const buyer = await adult(1);
+    at(1, 'rose');
+    await call(1, 'take', { home: 'rose', how: 'mortgage', amount: coins(80) });
+    w.sb.on('housing:payment', () => { failWrite = 'updateTable'; });
+    await week();
+    failWrite = '';
+    await w.host.command(9, '/homeadmin settlements');
+    const ref = owner.chat.at(-1)!.match(/rose\/[^ ]+/)![0];
+    await w.host.command(9, `/homeadmin settle rose ${ref} paid`);
+    await housing.tick();
+    const { tenancy } = (await call(1, 'view', { home: 'rose' })).view;
+    assert.equal(tenancy.owed, coins(308));
+    assert.equal(buyer.money.get('gringotts'), coins(876));
+  });
+
   it('rechecks the door after a purchase check', async () => {
     await start();
     const p = await adult(1);
