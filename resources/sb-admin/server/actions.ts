@@ -83,6 +83,7 @@ export const PERMISSIONS: Record<string, string> = {
   'admin.console': 'Use the live console in the web panel',
   'admin.roles': 'Give and take staff roles',
   'admin.getloc': 'Copy your position in config format',
+  'admin.doors': "Unlock and lock the game's own doors for everyone",
 };
 
 /**
