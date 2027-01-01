@@ -47,6 +47,14 @@ describe('sb-shops', () => {
     await w.host.command(id, '/shop');
   };
 
+  it('knows every piece of clothing on its price lists from the start, before anyone has looked at a shelf', async () => {
+    await start();
+    // Someone who bought a fedora yesterday is wearing it when they log in after the restart.
+    const fedora = w.sb.items.get('gear_head_009');
+    assert.equal(fedora?.gear?.id, 'Head_009');
+    assert.equal(fedora?.label, 'Smart Fedora');
+  });
+
   let cbId = 1;
   const call = async (player: number, name: string, input: unknown) => {
     const id = ++cbId;

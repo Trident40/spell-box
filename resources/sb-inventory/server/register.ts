@@ -5,7 +5,7 @@ import { inventorySchema, DEFAULTS, type InventoryConfig } from './config.js';
 import { CLOTH_SLOTS, type ClothSlot, type InventoryGame, type Spot } from './game.js';
 import { satchelBox, type Box } from './slots.js';
 import { createGround, createStashes, stashId, stashMigrations, type Pile, type StashDef } from './storage.js';
-import { createWardrobe } from './wardrobe.js';
+import { createWardrobe, nameFromId } from './wardrobe.js';
 import { bareGearId, GEAR_NAMES, sameGear } from './gear-names.js';
 import { locales } from '../locales/index.js';
 import { diffView, snapshot, type Snapshot, type ViewDelta } from './delta.js';
@@ -155,7 +155,22 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     : loadConfig(options.resourceDir, 'inventory', inventorySchema, DEFAULTS, (m) => log.info(m));
   const game = options.game;
   const now = options.now ?? Date.now;
-  const def = (name: string): ItemDefinition | undefined => sb.items.get(name);
+  /**
+   * A piece of clothing another resource made into an item (a clothier's shelf in sb-shops) is only
+   * known while that resource has said so, and it says so again after every restart. Someone may be
+   * wearing one before it has, or after it's gone: then the piece couldn't be taken off, dropped or
+   * shown on them. So clothing named after the game's own id (gear_head_009) is never forgotten:
+   * asked about and missing, it's put in the wardrobe there and then.
+   */
+  const lost = new Set<string>();
+  let remember: ((name: string) => ItemDefinition | undefined) | null = null;
+  const def = (name: string): ItemDefinition | undefined => {
+    const d = sb.items.get(name);
+    if (d || !remember || typeof name !== 'string' || !name.startsWith('gear_') || lost.has(name)) return d;
+    const back = remember(name);
+    if (!back) lost.add(name);
+    return back;
+  };
 
   await sb.database.migrate('inventory', stashMigrations);
   const stashes = createStashes(sb.database.db, def, log);
@@ -170,6 +185,14 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     onChange: (pile, what) => eyeOnPile(pile, what === 'filled'),
   }, now);
   const wardrobe = createWardrobe(sb, options.resourceDir, log);
+  const GEAR_BY_ITEM = new Map(Object.keys(GEAR_NAMES).map((id) => [nameFromId(id, 'head'), id]));
+  remember = (name) => {
+    const id = GEAR_BY_ITEM.get(name);
+    const word = id?.split('_')[0]!.toLowerCase();
+    const slot = word === 'hand' ? 'hands' : (CLOTH_SLOTS as readonly string[]).includes(word ?? '') ? word as GearSlot : null;
+    if (!id || !slot) return undefined;
+    return wardrobe.recall(name, id, slot) ? sb.items.get(name) : undefined;
+  };
   if (config.ground.enabled && config.ground.persist) {
     try {
       const back = await ground.load();
@@ -510,6 +533,8 @@ export async function register(sb: SpellBoxServerApi, options: InventoryOptions)
     const eq = equipmentOf(p);
     const it = eq[slot];
     if (!it) return fail(p.t('inventory.notWearing'));
+    // Something the server has no definition for can't be put down anywhere. That isn't a full satchel.
+    if (!known(it)) return unknown(p);
     const w = def(it.name)?.weight ?? 0;
     if (!fits(to.box, w)) return fail(tooHeavy(p, to.box, to.satchel));
     const there = at !== undefined ? to.box.at(at) : null;
