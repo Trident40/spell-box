@@ -60,6 +60,7 @@
   "characters.create.houseOnRecord": "Eski binan kayıtlarda var.",
   "characters.create.sortRandom": "Seçmen Şapka geldiğin anda binana karar verecek. Baskı yok.",
   "characters.create.sortStaff": "Şatoya vardığında bir profesör seni seçecek. Şık görün.",
+  "characters.create.sortArrival": "Seçmen Şapka seni şatoda bekliyor. Vardıktan sonra seni seçecek.",
   "characters.create.sortNone": "Hikâyen geldiğin anda başlıyor. Nereye gideceği sana kalmış.",
   "characters.create.quizIntro": "Seçmen Şapka'nın sana birkaç sorusu var. İçinden geldiği gibi cevapla. Anlar.",
   "characters.create.quizProgress": "Soru {n} / {total}",
