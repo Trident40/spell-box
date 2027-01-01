@@ -90,6 +90,25 @@ function renderWaiting(state: 'loading' | 'failed') {
 on('charactersLoading', () => renderWaiting('loading'));
 on('charactersFailed', () => renderWaiting('failed'));
 
+/* ---------------- on the way to where they wake up ---------------- */
+
+/** Covers the whole screen while the game brings the place in. It takes no keys and no clicks. */
+on('waking', ({ where }: { where?: string }) => {
+  dropGlass(false);
+  clearScreenTimers();
+  busy = false; waitingFor = null;
+  const note = el('p', { class: 'wake-note', role: 'status', 'aria-live': 'polite' }, where ? t('characters.wake.where', { place: where }) : t('characters.wake.lede'));
+  stage.show(el('div', { class: 'wake-cover' },
+    el('div', { class: 'wordmark' },
+      el('h2', { class: 'spawn-title' }, t('characters.wake.title')),
+      note,
+      ornament()),
+    el('div', { class: 'wait-ring', 'aria-hidden': 'true' }),
+  ));
+  // A slow disk or a first visit to the castle: say it's still coming, so nobody thinks it hung.
+  screenTimers.push(window.setTimeout(() => { note.textContent = t('characters.wake.slow'); }, 12_000));
+});
+
 /** Set by the select screen: plays a character as if its card was picked. */
 let startPlay: (citizenId: string) => void = () => {};
 

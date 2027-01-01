@@ -262,3 +262,52 @@ describe('waking up (spawn picker)', () => {
     await assert.rejects(start({ spots: [{ id: 'nowhere', label: 'Nowhere' }] }), /position or a floo/);
   });
 });
+
+describe('the trip to where they wake up', () => {
+  it('says they are awake straight away when the game cannot tell us', async () => {
+    await start();
+    const { p, id } = await newCharacter();
+    await call(1, 'sb-characters:select', id);
+    await flush();
+    assert.equal(p.pushed('characters:awake').length, 1);
+    assert.equal(p.pushed('characters').at(-1).creator.cover, true, 'the loading screen is on unless spawns.json turns it off');
+  });
+
+  it('keeps the loading screen up until the game says they arrived, and lands a failed move the sure way', async () => {
+    const game = fakeWorld();
+    const handlers: ((source: number, how: { ok: boolean; floor?: boolean }) => void)[] = [];
+    const placed: string[] = [];
+    const world = {
+      ...game,
+      place: (s: number, at: Place, reload?: boolean) => { placed.push(reload ? 'reload' : 'teleport'); game.place(s, at); },
+      onArrived: (h: (source: number, how: { ok: boolean; floor?: boolean }) => void) => { handlers.push(h); },
+    };
+    w = await boot({
+      resources: ['sb-characters'],
+      characters: { world, every: () => () => {}, spawns: { spots: [{ id: 'quad', label: 'The Quad', position: { x: 4, y: 5, z: 6 } }] }, config: { scene: { position: { x: 1, y: 1, z: 1 }, yaw: 0 } } },
+    });
+    const { p, id } = await newCharacter();
+    const r = await call(1, 'sb-characters:select', { citizenId: id, spawn: { id: 'quad' } });
+    assert.equal(r.result.ok, true);
+    await flush();
+    assert.deepEqual(placed, ['teleport']);
+    assert.equal(p.pushed('characters:awake').length, 0, 'still on their way');
+
+    // The teleport across the map didn't land: the open world is loaded with them standing there.
+    for (const h of handlers) h(1, { ok: false });
+    assert.deepEqual(placed, ['teleport', 'reload']);
+    assert.equal(p.pushed('characters:awake').length, 0);
+
+    for (const h of handlers) h(1, { ok: true });
+    assert.equal(p.pushed('characters:awake').length, 1);
+    // A late answer from the game changes nothing.
+    for (const h of handlers) h(1, { ok: true });
+    assert.equal(p.pushed('characters:awake').length, 1);
+  });
+
+  it('lets an owner turn the loading screen off', async () => {
+    await start({ loadingScreen: false });
+    const { p } = await newCharacter();
+    assert.equal(p.pushed('characters').at(-1).creator.cover, false);
+  });
+});

@@ -53,6 +53,10 @@ After picking a character, players choose where they wake up. The choices are:
 
 The spot each character woke up at last time is picked for them, and number keys pick a spot straight away. If there's only one choice the screen is skipped, and someone held in a cell or Azkaban (sb-auror) skips it too, because they go back to their cell. A Floo spot only shows when the player's game can find that Floo Flame on its map. `/play <slot>` in chat wakes them where they left off, and `/play <slot> <where>` picks another spot by its id (`last`, `common_room`, or one of yours that isn't a Floo).
 
+### The trip there
+
+The character screen stands players somewhere out in the open world, so waking up means the game has to bring a far-off part of the map in, and that takes as long as the player's PC takes. From the moment they pick a character a "Waking up" screen covers it, and it lifts when the game says they're standing on the spot. If a move doesn't land, the open world is loaded again with them standing there, so nobody is left behind on the character screen scene. The server console says how long each wake-up took, and warns about the ones over 20 seconds.
+
 ### Setting up spots
 
 Walk to the spot and type `/spawnspot add <id> <name>`, for example `/spawnspot add leaky_cauldron The Leaky Cauldron`. It saves the place and the way you're facing to `config/spawns.json`. `/spawnspot list` shows them and `/spawnspot remove <id>` takes one away. You need the `admin.spawns` permission (admins have it).
@@ -64,6 +68,7 @@ The rest lives in `config/spawns.json`:
 | `enabled` | Show the "where will you wake up?" step. Off: everyone wakes up where they left off |
 | `lastLocation` | Remember where characters were and offer it |
 | `commonRooms` | Offer students their own common room |
+| `loadingScreen` | Cover the screen with "Waking up" until they're standing where they wake up (default on) |
 | `commonRoomSpots` | Where each house's common room spawn is (`x`, `y`, `z`, `yaw`), from the game's own room data |
 | `spots` | Your spots, in the order they show (see below) |
 | `sampleSeconds` | How often to note where people are (default 10) |
