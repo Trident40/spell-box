@@ -20,6 +20,9 @@ const world: MungosWorld = {
     const p = player(source)?.position;
     return p ? { x: p.x, y: p.y, z: p.z } : null;
   },
+  virtualWorld(source) {
+    try { return player(source)?.virtualWorld ?? null; } catch { return null; }
+  },
   area(source) {
     try { return player(source)?.location()?.areaId ?? null; } catch { return null; }
   },

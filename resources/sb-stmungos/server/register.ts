@@ -5,12 +5,13 @@ import {
 } from '@spellbox/sdk';
 import { loadConfig } from '@spellbox/sdk/config';
 import { mungosSchema, DEFAULTS, POWERS, type MungosConfig, type Power, type Spot } from './config.js';
-import { MungosStore, type Place } from './store.js';
+import { MungosStore, newRef, type Place } from './store.js';
 import { locales } from '../locales/index.js';
 
 /** The game, as sb-stmungos needs it. main.ts fills this in from ArcaneMP; tests bring their own. */
 export interface MungosWorld {
   position(source: number): Spot | null;
+  virtualWorld(source: number): number | null;
   area(source: number): string | null;
   /** Health right now and at its fullest, or null when the game hasn't said yet. */
   vitals(source: number): { hp: number; max: number } | null;
@@ -70,11 +71,11 @@ const SPELL_TREAT = 'episkey';
 
 /** A world where nothing moves: for servers (and tests) that run sb-stmungos without the game. */
 const NO_WORLD: MungosWorld = {
-  position: () => null, area: () => null, vitals: () => null, isDead: () => false, holdDeath: () => {}, revive: () => false,
+  position: () => null, area: () => null, virtualWorld: () => null, vitals: () => null, isDead: () => false, holdDeath: () => {}, revive: () => false,
   respawn: () => false, heal: () => false, setHealth: () => {}, hold: () => false, release: () => {}, teleport: () => {},
 };
 
-interface Down { citizenId: string; source: number; name: string; cause: WoundCause; since: number; until: number; at: Spot | null; claimedBy: string | null }
+interface Down { citizenId: string; source: number; name: string; cause: WoundCause; since: number; until: number; at: Spot | null; claimedBy: string | null; claimantId: string | null }
 interface Rest { citizenId: string; name: string; bed: string | null; secondsLeft: number; since: number; tickedAt: number; lastSaved: number }
 interface Meta { down?: boolean; cause?: WoundCause; rest?: { bed: string | null; secondsLeft: number; since: number } | null }
 
@@ -127,12 +128,20 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
   };
   const can = (p: SpellBoxPlayer, power: Power) => powersOf(p).includes(power);
   const isHealer = (p: SpellBoxPlayer) => !!config.staff[p.data.job.name];
-  const onDuty = () => sb.getPlayers().filter((p) => powersOf(p).length > 0);
+  const available = (p: SpellBoxPlayer) => !down.has(p.citizenId) && !resting.has(p.citizenId) && !world.isDead(p.source);
+  const responder = (p: SpellBoxPlayer) => available(p) && can(p, 'revive');
+  const onDuty = () => sb.getPlayers().filter(responder);
+  const authorised = (p: SpellBoxPlayer, power: Power) => {
+    const current = sb.getPlayer(p.source);
+    return current?.citizenId === p.citizenId && can(current, power);
+  };
   const noPower = (p: SpellBoxPlayer) => tr(p, isHealer(p) && config.dutyRequired && !p.data.job.onDuty ? 'offDuty' : 'noPower');
 
   const near = (a: SpellBoxPlayer, b: SpellBoxPlayer) => {
     const pa = world.position(a.source), pb = world.position(b.source);
-    return !!pa && !!pb && dist(pa, pb) <= config.reach + 100;
+    const area = world.area(a.source), instance = world.virtualWorld(a.source);
+    return !!area?.trim() && area === world.area(b.source) && Number.isInteger(instance) && instance === world.virtualWorld(b.source)
+      && !!pa && !!pb && dist(pa, pb) <= config.reach;
   };
 
   /* ================================================================== remedies */
@@ -181,12 +190,19 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
       key: config.key,
     });
   };
+  const releaseClaims = (citizenId: string) => {
+    for (const d of down.values()) {
+      if (d.claimantId !== citizenId) continue;
+      d.claimantId = null;
+      d.claimedBy = null;
+    }
+  };
   const pushWounded = () => { for (const d of down.values()) { const p = sb.getPlayerByCitizenId(d.citizenId); if (p) pushState(p); } };
 
   const alertKey = (cid: string) => `sb-stmungos:down:${cid}`;
   const alertHealers = (d: Down, only?: SpellBoxPlayer) => {
     for (const h of only ? [only] : onDuty()) {
-      if (h.citizenId === d.citizenId || !can(h, 'revive')) continue;
+      if (!responder(h)) continue;
       if (!only) h.notify(tr(h, 'alert.new', { name: d.name }), 'warning');
       if (d.at) h.push('sb-stmungos:alert', { key: alertKey(d.citizenId), x: d.at.x, y: d.at.y, z: d.at.z, label: tr(h, 'alert.marker', { name: d.name }), seconds: Math.max(10, Math.ceil((d.until - clock()) / 1000)) });
     }
@@ -203,28 +219,54 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
 
   /* ================================================================== money */
 
+  const refund = (p: SpellBoxPlayer, account: 'purse' | 'gringotts', amount: number, reason: string, ref: string) => {
+    if (!amount) return true;
+    const detail = ref + ' refund ' + p.citizenId + ' ' + account + ' ' + amount;
+    try {
+      if (still(p) && p.money.add(account, amount, reason + ' ' + ref)) return true;
+      log.error(detail + ' refused');
+    } catch (e) { log.error(detail, e); }
+    return false;
+  };
+
   /** Takes what it can: purse first, then the vault. What's still missing is let go. Returns what was paid. */
   const takeFee = async (p: SpellBoxPlayer, fee: number, reason: string): Promise<number> => {
     if (fee <= 0 || (p.data.stage === 'student' && !config.fees.students)) return 0;
     let got = 0;
     const fromPurse = Math.min(p.money.get('purse'), fee);
     if (fromPurse > 0 && p.money.remove('purse', fromPurse, reason)) got += fromPurse;
+    const purse = got;
     if (got < fee && config.fees.fromVault) {
       const fromVault = Math.min(p.money.get('gringotts'), fee - got);
       if (fromVault > 0 && p.money.remove('gringotts', fromVault, reason)) got += fromVault;
     }
-    if (got > 0 && config.fees.mode === 'fund') await store.addFund(got).catch((e) => log.error('adding to the hospital fund', e));
+    if (got > 0 && config.fees.mode === 'fund') {
+      try { await store.addFund(got); }
+      catch (e) {
+        const ref = newRef('F');
+        log.error(ref + ' fund credit ' + p.citizenId + ' ' + got, e);
+        const vault = got - purse;
+        if (refund(p, 'purse', purse, reason, ref)) got -= purse;
+        if (refund(p, 'gringotts', vault, reason, ref)) got -= vault;
+      }
+    }
     return got;
   };
 
   /** The hospital's thanks, once per patient every `cooldownMinutes` so two friends can't farm it. */
-  const payHealer = (by: SpellBoxPlayer, patient: SpellBoxPlayer, amount: number): number => {
-    if (amount <= 0 || !isHealer(by)) return 0;
+  const payHealer = (by: SpellBoxPlayer, patient: SpellBoxPlayer, amount: number, power: Power): number => {
+    if (amount <= 0 || !still(patient) || !authorised(by, power) || !available(by)) return 0;
     const key = `${by.citizenId}:${patient.citizenId}`;
     if ((paid.get(key) ?? 0) > clock()) return 0;
+    try {
+      if (!by.money.add('gringotts', amount, tr(by, 'pay.ledger'))) {
+        log.error(newRef('B') + ' bonus refused ' + key + ' ' + amount);
+        return 0;
+      }
+    } catch (e) { log.error(newRef('B') + ' bonus ' + key + ' ' + amount, e); return 0; }
     paid.set(key, clock() + config.pay.cooldownMinutes * 60_000);
     if (paid.size > 2000) for (const [k, t] of paid) if (t <= clock()) paid.delete(k);
-    return by.money.add('gringotts', amount, tr(by, 'pay.ledger')) ? amount : 0;
+    return amount;
   };
 
   const note = async (r: Omit<MungosRecord, 'ref' | 'createdAt'>): Promise<MungosRecord | null> => {
@@ -246,12 +288,13 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
     const struckAt = cursed.get(source) ?? 0;
     const why: WoundCause = cause === 'creature' ? 'creature' : clock() - struckAt < 15_000 ? 'curse' : cause;
     cursed.delete(source);
-    const d: Down = { citizenId: p.citizenId, source, name: fullName(p), cause: why, since: clock(), until: clock() + config.wounded.bleedOutSeconds * 1000, at: world.position(source), claimedBy: null };
+    const d: Down = { citizenId: p.citizenId, source, name: fullName(p), cause: why, since: clock(), until: clock() + config.wounded.bleedOutSeconds * 1000, at: world.position(source), claimedBy: null, claimantId: null };
     down.set(p.citizenId, d);
     setMeta(p, { ...meta(p), down: true, cause: why, rest: null });
     eyeOff(p, true);
-    pushState(p);
-    const healers = onDuty().filter((h) => h.citizenId !== p.citizenId && can(h, 'revive')).length;
+    releaseClaims(p.citizenId);
+    pushWounded();
+    const healers = onDuty().length;
     p.notify(tr(p, healers ? 'down.youHealers' : 'down.youAlone', { count: healers }), 'error');
     alertHealers(d);
     sb.emit('stmungos:wounded', p, why);
@@ -347,7 +390,7 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
   }
 
   async function admit(target: SpellBoxPlayer, by?: SpellBoxPlayer): Promise<Result> {
-    if (by && !can(by, 'admit')) return fail(noPower(by));
+    if (by && (!authorised(by, 'admit') || !available(by))) return fail(noPower(by));
     if (by && !near(by, target)) return fail(tr(by, 'tooFar', { name: first(target) }));
     if (!isWounded(target)) return fail(by ? tr(by, 'notWounded', { name: first(target) }) : 'They are not wounded.');
     if (tending.has(target.citizenId)) return fail(by ? tr(by, 'busy', { name: first(target) }) : 'Someone is tending to them.');
@@ -370,6 +413,7 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
       if (by) world.setHealth(p.source, 100);
       p.ui.track('mungos', null);
       pushState(p);
+      if (responder(p)) refreshHealer(p);
       p.notify(tr(p, by ? 'ward.dischargedBy' : 'ward.discharged', { name: by ? fullName(by) : '' }), 'success');
     }
     if (by) {
@@ -415,6 +459,8 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
     let means: string | null = opts.remedy ?? null;
     if (by && !means) means = opts.ask ? await chooseMeans(by, target, 'revive', healer) : (carried(by, 'revive')[0]?.item ?? (healer ? SPELL_REVIVE : null));
     if (by && !means) return fail(opts.ask && (healer || carried(by, 'revive').length) ? tr(by, 'cancelled') : tr(by, 'firstAid.nothing'));
+    if (by && opts.ask && (!still(by) || !available(by) || (healer ? !authorised(by, 'revive') : !firstAidAllowed()))) return fail(noPower(by));
+    if (by && opts.ask && !near(by, target)) return fail(tr(by, 'tooFar', { name: first(target) }));
     const remedy = means && means !== SPELL_REVIVE ? remedies.get(means) : undefined;
     if (means && means !== SPELL_REVIVE && (!remedy || remedy.revive === null)) return fail(by ? tr(by, 'means.wontRevive', { item: itemLabel(by, means) }) : `${means} can't bring anyone round.`);
     if (by && remedy && by.items.count(remedy.item) < 1) return fail(tr(by, 'means.none', { item: itemLabel(by, remedy.item) }));
@@ -429,9 +475,10 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
         target.notify(tr(target, 'revive.tending', { name: fullName(by) }));
         const done = await by.ui.progress(remedy ? tr(by, 'revive.giving', { item: itemLabel(by, remedy.item) }) : tr(by, 'revive.casting'), castMs);
         if (!done) return fail(tr(by, 'cancelled'));
-        if (!still(target) || !isWounded(target)) return fail(tr(by, 'gone', { name: first(target) }));
-        if (!still(by) || !near(by, target)) return fail(tr(by, 'tooFar', { name: first(target) }));
       }
+      if (!still(target) || !isWounded(target)) return fail(tr(who, 'gone', { name: first(target) }));
+      if (by && (!still(by) || !available(by) || (healer ? !authorised(by, 'revive') : !firstAidAllowed() || !remedy))) return fail(noPower(by));
+      if (by && !near(by, target)) return fail(tr(by, 'tooFar', { name: first(target) }));
       if (by && remedy && !by.items.remove(remedy.item, 1)) return fail(tr(by, 'means.none', { item: itemLabel(by, remedy.item) }));
       const share = Math.min(100, Math.max(1, Math.round(Number(opts.health) || remedy?.revive || config.revive.health)));
       if (!world.revive(target.source, share)) {
@@ -443,8 +490,9 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
       const cause = down.get(target.citizenId)?.cause ?? null;
       clearDown(target.citizenId, target);
       pushState(target);
+      if (responder(target)) refreshHealer(target);
       const fee = by && healer ? await takeFee(target, config.fees.revive, tr(target, 'fee.ledgerRevive')) : 0;
-      const bonus = by && healer ? payHealer(by, target, config.pay.revive) : 0;
+      const bonus = by && healer ? payHealer(by, target, config.pay.revive, 'revive') : 0;
       target.notify(by ? tr(target, 'revive.you', { name: fullName(by) }) : tr(target, 'revive.youNobody'), 'success');
       if (fee > 0) target.notify(tr(target, 'fee.paid', { amount: coins(target, fee) }), 'info');
       by?.notify(tr(by, 'revive.done', { name: first(target) }) + (bonus > 0 ? ` ${tr(by, 'pay.earned', { amount: coins(by, bonus) })}` : ''), 'success');
@@ -473,6 +521,8 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
     let means: string | null = opts.remedy ?? null;
     if (by && !means) means = opts.ask ? await chooseMeans(by, target, 'heal', true) : SPELL_TREAT;
     if (by && !means) return fail(tr(by, 'cancelled'));
+    if (by && opts.ask && (!authorised(by, 'treat') || !available(by))) return fail(noPower(by));
+    if (by && opts.ask && (!still(target) || isWounded(target) || !near(by, target))) return fail(tr(by, 'gone', { name: first(target) }));
     const remedy = means && means !== SPELL_TREAT ? remedies.get(means) : undefined;
     if (means && means !== SPELL_TREAT && (!remedy || remedy.heal <= 0)) return fail(by ? tr(by, 'means.wontHeal', { item: itemLabel(by, means) }) : `${means} doesn't heal.`);
     if (by && remedy && by.items.count(remedy.item) < 1) return fail(tr(by, 'means.none', { item: itemLabel(by, remedy.item) }));
@@ -484,9 +534,10 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
     if (by && castMs > 0) {
       const done = await by.ui.progress(remedy ? tr(by, 'revive.giving', { item: itemLabel(by, remedy.item) }) : tr(by, 'treat.casting'), castMs);
       if (!done) return fail(tr(by, 'cancelled'));
-      if (!still(target) || isWounded(target)) return fail(tr(by, 'gone', { name: first(target) }));
-      if (!still(by) || !near(by, target)) return fail(tr(by, 'tooFar', { name: first(target) }));
     }
+    if (!still(target) || isWounded(target)) return fail(tr(who, 'gone', { name: first(target) }));
+    if (by && (!authorised(by, 'treat') || !available(by))) return fail(noPower(by));
+    if (by && !near(by, target)) return fail(tr(by, 'tooFar', { name: first(target) }));
     if (by && remedy && !by.items.remove(remedy.item, 1)) return fail(tr(by, 'means.none', { item: itemLabel(by, remedy.item) }));
     const share = Math.min(100, Math.max(1, Math.round(Number(opts.heal) || remedy?.heal || config.treat.heal)));
     if (!world.heal(target.source, share)) {
@@ -495,7 +546,7 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
     }
     if (by && !remedy) episkey.set(by.citizenId, clock() + config.treat.cooldownSeconds * 1000);
     const fee = by ? await takeFee(target, config.fees.treat, tr(target, 'fee.ledgerTreat')) : 0;
-    const bonus = by ? payHealer(by, target, config.pay.treat) : 0;
+    const bonus = by ? payHealer(by, target, config.pay.treat, 'treat') : 0;
     target.notify(by ? tr(target, 'treat.you', { name: fullName(by) }) : tr(target, 'treat.youNobody'), 'success');
     if (fee > 0) target.notify(tr(target, 'fee.paid', { amount: coins(target, fee) }), 'info');
     by?.notify(tr(by, 'treat.done', { name: first(target) }) + (bonus > 0 ? ` ${tr(by, 'pay.earned', { amount: coins(by, bonus) })}` : ''), 'success');
@@ -519,9 +570,10 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
   }
 
   function claim(by: SpellBoxPlayer, citizenId: string): Result {
-    if (!can(by, 'revive')) return fail(noPower(by));
+    if (!responder(by)) return fail(noPower(by));
     const d = down.get(citizenId);
     if (!d) return fail(tr(by, 'alert.gone'));
+    d.claimantId = by.citizenId;
     d.claimedBy = fullName(by);
     const p = sb.getPlayerByCitizenId(citizenId);
     if (p) { p.notify(tr(p, 'down.onTheWay', { name: fullName(by) }), 'success'); pushState(p); }
@@ -585,11 +637,14 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
     pendingHealth.delete(source);
     cursed.delete(source);
     episkey.delete(citizenId);
+    releaseClaims(citizenId);
+    pushWounded();
   });
 
   const refreshHealer = (p: SpellBoxPlayer) => {
     pushState(p);
-    if (can(p, 'revive')) for (const d of down.values()) alertHealers(d, p);
+    if (!responder(p)) releaseClaims(p.citizenId);
+    if (responder(p)) for (const d of down.values()) alertHealers(d, p);
     else for (const d of down.values()) p.push('sb-stmungos:alertOff', { key: alertKey(d.citizenId) });
     // How long the wounded wait depends on whether a Healer is on duty.
     pushWounded();
@@ -686,16 +741,43 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
       spells: { revive: config.revive.health, treat: config.treat.heal },
       stores: powers.includes('dispensary') ? Object.entries(config.dispensary).filter(([item]) => !!sb.items.get(item)).map(([item, price]) => ({ item, label: itemLabel(p, item), price, carried: p.items.count(item) })) : [],
       limit: config.dispensaryLimit,
-      people, recent, fund,
+      people, recent: await store.forOffice(recent), fund,
       aurors: aurorReports() && powers.includes('report'),
       personnel: personnel(p),
       language: p.language(),
     };
   };
 
-  const plainInput = (v: unknown) => (v && typeof v === 'object' ? v as Record<string, unknown> : {});
-  const callback = (name: string, fn: (p: SpellBoxPlayer, input: Record<string, unknown>) => unknown, perSecond = 3) =>
-    sb.callbacks.register(`sb-stmungos:${name}`, (p, input) => fn(p, plainInput(input)), { perSecond });
+  type Input = Record<string, unknown>;
+  const text = (max: number, empty = false) => (v: unknown) => typeof v === 'string' && v.length <= max && (empty || !!v.trim());
+  const integer = (min: number, max: number) => (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+  const person = { citizenId: text(32) };
+  const fields: Record<string, Record<string, (v: unknown) => boolean>> = {
+    office: {}, hello: {}, giveUp: {}, claim: person, admit: person, discharge: person, notes: person, dismiss: person, recruit: person,
+    search: { query: text(60, true) },
+    write: { ref: text(16), notes: text(500, true) },
+    report: { ref: text(16), notes: (v) => v === undefined || text(500, true)(v) },
+    promote: { ...person, grade: integer(0, 255) },
+    draw: { item: text(64), count: (v) => v === undefined || integer(1, 20)(v) },
+  };
+  const validate = (name: string) => (value: unknown): Input => {
+    const shape = fields[name]!;
+    const input = value === undefined && !Object.keys(shape).length ? {} : value;
+    if (!input || typeof input !== 'object' || Array.isArray(input)
+      || Object.keys(input).some((key) => !Object.prototype.hasOwnProperty.call(shape, key))
+      || Object.entries(shape).some(([key, check]) => !check((input as Input)[key]))) throw new Error('Invalid ' + name);
+    return input as Input;
+  };
+  const callback = (name: string, fn: (p: SpellBoxPlayer, input: Input) => unknown, perSecond = 3) =>
+    sb.callbacks.register('sb-stmungos:' + name, async (p, input) => {
+      const result = await fn(p, input);
+      if (name === 'hello' || name === 'giveUp') return result;
+      const live = sb.getPlayer(p.source);
+      const job = live?.data.job;
+      if (live?.citizenId !== p.citizenId || !job || job.name !== p.data.job.name || job.grade !== p.data.job.grade
+        || job.onDuty !== p.data.job.onDuty || job.isBoss !== p.data.job.isBoss) return fail(noPower(p));
+      return result;
+    }, { perSecond, validate: validate(name) });
   const withState = async (p: SpellBoxPlayer, r: Result) => (r.ok ? { ok: true, state: await officeState(p) } : r);
 
   const lookup = async (citizenId: string): Promise<{ citizenId: string; name: string } | undefined> => {
@@ -721,7 +803,7 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
     if (!can(p, 'records')) return fail(noPower(p));
     const who = await lookup(String(i.citizenId ?? ''));
     if (!who) return fail(tr(p, 'nobody'));
-    const records = await store.records(who.citizenId);
+    const records = await store.forOffice(await store.records(who.citizenId));
     const online = sb.getPlayerByCitizenId(who.citizenId);
     return { ok: true, citizenId: who.citizenId, name: who.name, online: !!online, wounded: down.has(who.citizenId), resting: resting.has(who.citizenId), records };
   }, 4);
@@ -736,7 +818,7 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
   }, 4);
   callback('write', async (p, i) => {
     if (!can(p, 'records')) return fail(noPower(p));
-    const r = await store.setNotes(String(i.ref ?? ''), clean(i.notes, 500));
+    const r = await store.setNotes(String(i.ref ?? ''), clean(i.notes, 500), () => authorised(p, 'records'));
     if (!r) return fail(tr(p, 'notes.none'));
     return { ok: true, record: r };
   }, 2);
@@ -745,17 +827,23 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
     const item = String(i.item ?? '');
     const price = config.dispensary[item];
     if (price === undefined || !sb.items.get(item)) return fail(tr(p, 'stores.none'));
-    const count = Math.max(1, Math.min(20, Math.round(Number(i.count) || 1)));
+    const count = Number(i.count ?? 1);
     if (p.items.count(item) + count > config.dispensaryLimit) return fail(tr(p, 'stores.limit', { limit: config.dispensaryLimit, item: itemLabel(p, item) }));
     const cost = price * count;
     const account = p.money.get('purse') >= cost ? 'purse' : p.money.get('gringotts') >= cost ? 'gringotts' : null;
     if (cost > 0 && !account) return fail(tr(p, 'stores.cantAfford', { amount: coins(p, cost) }));
     if (cost > 0 && !p.money.remove(account!, cost, tr(p, 'stores.ledger'))) return fail(tr(p, 'stores.cantAfford', { amount: coins(p, cost) }));
     if (!p.items.add(item, count)) {
-      if (cost > 0) p.money.add(account!, cost, tr(p, 'stores.ledger'));
+      if (cost > 0) refund(p, account!, cost, tr(p, 'stores.ledger'), newRef('F'));
       return fail(tr(p, 'stores.noRoom'));
     }
-    if (cost > 0 && config.fees.mode === 'fund') await store.addFund(cost).catch((e) => log.error('adding to the hospital fund', e));
+    if (cost > 0 && config.fees.mode === 'fund') {
+      try { await store.addFund(cost); }
+      catch (e) {
+        // The goods have already changed hands. Reconcile the credit without giving a free item.
+        log.error(newRef('F') + ' stores credit ' + p.citizenId + ' ' + item + ' x' + count + ' ' + cost, e);
+      }
+    }
     return { ok: true, state: await officeState(p) };
   }, 3);
   // Curse wounds are the Aurors' business. The report names the patient and the place, never a culprit: that's for them to find.
@@ -764,16 +852,32 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
     if (!aurorReports()) return fail(tr(p, 'report.off'));
     const r = await store.recordByRef(String(i.ref ?? ''));
     if (!r) return fail(tr(p, 'notes.none'));
-    if (/\[R-[A-Z0-9]+\]/.test(r.notes)) return fail(tr(p, 'report.already'));
-    const lang = sb.i18n.default;
-    const filed = await getAuror()!.report({
-      kind: 'wounding', summary: sb.i18n.t(lang, `mungos.report.summary.${r.cause ?? 'accident'}`, { name: r.patient }),
-      description: clean(i.notes, 300) || r.notes.slice(0, 300), source: `${HOSPITAL}: ${fullName(p)}`, notify: true,
-    });
-    if (!filed) return fail(tr(p, 'report.off'));
-    const updated = await store.setNotes(r.ref, `${r.notes} [${filed.ref}]`.trim());
-    staffLog('auror report', r.patient, `${r.ref} ${filed.ref}`, p);
-    return { ok: true, ref: filed.ref, record: updated ?? r };
+    if (r.cause !== 'curse') return fail(tr(p, 'report.off'));
+    if (!await store.reserveReport(r.ref)) return fail(tr(p, 'report.already'));
+    if (!authorised(p, 'report')) {
+      await store.releaseReport(r.ref);
+      return fail(noPower(p));
+    }
+    let reportRef: string | undefined;
+    try {
+      const lang = sb.i18n.default;
+      const filed = await getAuror()!.report({
+        kind: 'wounding', summary: sb.i18n.t(lang, `mungos.report.summary.${r.cause ?? 'accident'}`, { name: r.patient }),
+        description: clean(i.notes, 300) || r.notes.slice(0, 300), source: `${HOSPITAL}: ${fullName(p)}`, notify: true,
+      });
+      if (!filed) {
+        await store.releaseReport(r.ref);
+        return fail(tr(p, 'report.off'));
+      }
+      reportRef = filed.ref;
+      await store.linkReport(r.ref, reportRef);
+    } catch (e) {
+      // Never retry an ambiguous external write. Keep the reservation for reconciliation.
+      log.error('Check Auror report ' + r.ref + ' ' + (reportRef ?? 'unknown'), e);
+      if (!reportRef) return fail(tr(p, 'report.off'));
+    }
+    staffLog('auror report', r.patient, r.ref + ' ' + reportRef, p);
+    return { ok: true, ref: reportRef, record: r };
   }, 1);
 
   /* ---- the boss's desk: the usual sb-jobs hiring, promoting and firing, for their own staff ---- */
@@ -785,9 +889,10 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
   callback('promote', async (p, i) => {
     const t = staffTarget(p, i);
     if ('ok' in t) return t;
-    const r = getJobs()!.setGrade(p, t, Math.round(Number(i.grade)));
+    const r = getJobs()!.setGrade(p, t, Number(i.grade));
     if (!r.ok) return r;
-    staffLog('grade', fullName(t), `${t.data.job.name} ${t.data.job.grade}`, p);
+    const job = sb.getPlayerByCitizenId(t.citizenId)?.data.job;
+    if (job) staffLog('grade', fullName(t), job.name + ' ' + job.grade, p);
     return { ok: true, state: await officeState(p) };
   }, 2);
   callback('dismiss', async (p, i) => {

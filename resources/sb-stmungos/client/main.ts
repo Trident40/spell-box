@@ -28,13 +28,14 @@ interface State {
   rest: { label: string; secondsLeft: number } | null;
   healer: boolean; powers: string[]; key: string;
 }
+let generation = 0;
 let state: State | null = null;
 
 const view = createManagedView(core, {
   resource: 'sb-stmungos', name: 'office', url: URL, zIndex: 44,
   replay: ['wounded'],
   onRevoked: () => closeOffice(),
-  onReset: () => { /* the page is fresh: the office opens closed, and the wounded screen is replayed */ },
+  onReset: () => { generation++; /* the page is fresh: the office opens closed, and the wounded screen is replayed */ },
 });
 
 /* ---------------- lying wounded ---------------- */
@@ -42,6 +43,7 @@ const view = createManagedView(core, {
 const WARD_KEY = 'e';
 core.on('sb-stmungos:state', (p: State) => {
   if (!p || typeof p !== 'object') return;
+  if (state && (state.healer !== p.healer || state.powers.some((power) => !p.powers.includes(power)))) closeOffice();
   state = p;
   // The screen is only looked at, never clicked: it takes no mouse or keyboard, so chat still works.
   view.emit('wounded', p.wounded ? { ...p.wounded, key: WARD_KEY.toUpperCase() } : null);
@@ -68,8 +70,10 @@ function defineOfficeKey(key: string) {
 }
 
 async function openOffice(p: { tab?: string; citizenId?: string } = {}) {
+  const ticket = ++generation;
   try {
     const r = await core.callbacks.trigger<{ ok: boolean; reason?: string; state?: unknown }>('sb-stmungos:office');
+    if (ticket !== generation) return;
     if (!r?.ok) { if (r?.reason) notify(r.reason, 'error'); return; }
     view.emit('open', { state: r.state, tab: p.tab ?? null, citizenId: p.citizenId ?? null });
     view.take('screen', "Healer's Office");
@@ -77,12 +81,19 @@ async function openOffice(p: { tab?: string; citizenId?: string } = {}) {
 }
 
 function closeOffice() {
+  generation++;
   view.emit('close');
   view.give();
 }
 
 core.on('sb-stmungos:open', (p: { tab?: string; citizenId?: string }) => { void openOffice(p ?? {}); });
 if (typeof Events !== 'undefined') {
+  Events.on('resourceStop', (name: string) => {
+    if (name !== 'sb-stmungos') return;
+    generation++;
+    for (const key of [...markers.keys()]) markerOff(key);
+    view.destroy();
+  });
   Events.on('keybindPressed', (id: string) => {
     if (id !== 'mungos') return;
     if (view.open) closeOffice(); else void openOffice();
@@ -92,9 +103,11 @@ if (typeof Events !== 'undefined') {
 const ALLOWED = new Set(['office', 'claim', 'admit', 'discharge', 'notes', 'search', 'write', 'draw', 'report', 'promote', 'dismiss', 'recruit']);
 view.on('call', async (p: { id?: number; name?: string; input?: unknown }) => {
   if (typeof p?.id !== 'number' || !ALLOWED.has(String(p.name))) return;
+  if (!view.open) return;
+  const ticket = generation;
   let result: unknown;
   try { result = await core.callbacks.trigger(`sb-stmungos:${p.name}`, p.input ?? {}); } catch (e) { result = { ok: false, reason: String((e as Error)?.message ?? e) }; }
-  view.emit('reply', { id: p.id, result });
+  if (ticket === generation) view.emit('reply', { id: p.id, result });
 });
 view.on('close', () => closeOffice());
 
