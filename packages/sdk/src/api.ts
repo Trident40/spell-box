@@ -186,6 +186,8 @@ export interface SpellBoxEvents {
   'auror:freed': [citizenId: string, kind: 'cell' | 'azkaban', early: boolean];
   /** sb-auror: a warrant was issued, or closed (`closedAt` set). */
   'auror:warrant': [warrant: AurorWarrant];
+  /** sb-auror: a case file was pardoned (the head of the Office, staff, or a court overturning it). */
+  'auror:pardoned': [record: AurorCase];
   /** sb-auror: an officer called for backup. */
   'auror:backup': [officer: SpellBoxPlayer, at: { x: number; y: number; z: number }];
   /** sb-owlpost: a letter was stored. A named system sender has no citizen id. */
@@ -1544,14 +1546,27 @@ export interface SpellBoxAurorApi {
    * Writes a case file and carries it out: takes the fine, and for `cell` or `azkaban` puts them
    * away (they must be in play for that). `minutes` defaults to what the charges add up to.
    */
-  charge(input: { citizenId: string; charges: string[]; outcome: AurorCase['outcome']; notes?: string; minutes?: number; cell?: string; by?: SpellBoxPlayer }): Promise<AurorCaseResult>;
+  /**
+   * Without `by`, a trusted resource (a court) can also set the fine itself in Knuts (`fine`, not
+   * held to config fines.max) and sign the file with its own name (`as`) instead of "the Ministry".
+   */
+  charge(input: { citizenId: string; charges: string[]; outcome: AurorCase['outcome']; notes?: string; minutes?: number; cell?: string; by?: SpellBoxPlayer; fine?: number; as?: string }): Promise<AurorCaseResult>;
+  /** Every charge an officer can pick (config `charges` plus what resources added), with the label as configured. Fines in Knuts. */
+  charges(): { id: string; label: string; fine: number; minutes: number }[];
+  /**
+   * Pardons one case file. It stays on the record, marked as pardoned, and they're let out if that
+   * case is what's holding them. With `by` the officer needs the pardon power; without, `as` is the
+   * name on the file (default "the Ministry").
+   */
+  pardon(ref: string, by?: SpellBoxPlayer, as?: string): Promise<AurorCaseResult>;
   /** Where they're held, or null. */
   custody(citizenId: string): AurorCustody | null;
   /** Everyone in custody, in play or not. */
   prisoners(): Promise<AurorCustody[]>;
   /** Lets them out now (a pardon, staff). */
   free(citizenId: string, by?: SpellBoxPlayer): Promise<Result>;
-  warrant(input: { citizenId: string; charges: string[]; reason?: string; reward?: number; by?: SpellBoxPlayer }): Promise<AurorWarrantResult>;
+  /** Without `by`, `as` is who issued it (default "the Ministry"). */
+  warrant(input: { citizenId: string; charges: string[]; reason?: string; reward?: number; by?: SpellBoxPlayer; as?: string }): Promise<AurorWarrantResult>;
   closeWarrant(ref: string, reason: string, by?: SpellBoxPlayer): Promise<Result>;
   /** Open warrants, newest first. */
   wanted(): Promise<AurorWarrant[]>;

@@ -582,8 +582,10 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
     return paid;
   };
 
-  async function charge(input: { citizenId: string; charges: string[]; outcome: AurorCase['outcome']; notes?: string; minutes?: number; cell?: string; by?: SpellBoxPlayer }) {
+  async function charge(input: { citizenId: string; charges: string[]; outcome: AurorCase['outcome']; notes?: string; minutes?: number; cell?: string; by?: SpellBoxPlayer; fine?: number; as?: string }) {
     const by = input.by;
+    // A resource (a court, say) can put its own name on the file and set the fine itself. An officer can't.
+    const signed = by ? fullName(by) : clean(input.as, 80) || MINISTRY;
     const outcome = input.outcome;
     if (!['caution', 'fine', 'cell', 'azkaban'].includes(outcome)) return fail('Unknown outcome.');
     const power: Power = outcome === 'cell' ? 'cell' : outcome === 'azkaban' ? 'azkaban' : 'fine';
@@ -598,7 +600,8 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
 
     const sumFine = ids.reduce((n, id) => n + config.charges[id]!.fine, 0);
     const sumMinutes = ids.reduce((n, id) => n + config.charges[id]!.minutes, 0);
-    const fine = outcome === 'caution' ? 0 : Math.min(sumFine, config.fines.max);
+    const own = !by && Number.isFinite(input.fine) ? Math.max(0, Math.round(input.fine!)) : null;
+    const fine = outcome === 'caution' ? 0 : own ?? Math.min(sumFine, config.fines.max);
     let minutes = 0;
     let place: Place | undefined;
     if (outcome === 'cell' || outcome === 'azkaban') {
@@ -621,12 +624,12 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
     const finePaid = await takeFine(who.citizenId, target, fine, target ? tr(target, 'case.ledger') : ledger);
     if (finePaid > 0 && config.fines.mode === 'treasury') await store.addTreasury(finePaid);
     const record = await store.addCase({
-      citizenId: who.citizenId, suspect: who.name, officer: by ? fullName(by) : MINISTRY, officerCitizenId: by?.citizenId ?? null,
+      citizenId: who.citizenId, suspect: who.name, officer: signed, officerCitizenId: by?.citizenId ?? null,
       charges: ids, notes: String(input.notes ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim(), fine, finePaid, minutes, outcome,
     });
 
     // Brought in: any warrant out for them is served.
-    for (const closed of await store.closeWarrantsFor(who.citizenId, by ? fullName(by) : MINISTRY, 'served')) sb.emit('auror:warrant', closed);
+    for (const closed of await store.closeWarrantsFor(who.citizenId, signed, 'served')) sb.emit('auror:warrant', closed);
     void paintBoards();
 
     if (target) {
@@ -638,13 +641,13 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
     if (place && target) await putAway(target, outcome as 'cell' | 'azkaban', place, minutes, record.ref);
     by?.notify(tr(by, 'case.filed', { ref: record.ref, name: who.name }), 'success');
     sb.emit('auror:charged', record);
-    staffLog('case', who.name, `${record.ref} ${outcome}${fine ? ` ${formatCoins(fine, 'short', 'en')}` : ''}${minutes ? ` ${minutes}m` : ''}`, by);
+    try { getAdmin()?.log('case', who.name, `${record.ref} ${outcome}${fine ? ` ${formatCoins(fine, 'short', 'en')}` : ''}${minutes ? ` ${minutes}m` : ''}`, signed); } catch { /* sb-admin is optional */ }
     return { ok: true as const, record };
   }
 
   /* ================================================================== warrants and the boards */
 
-  async function warrant(input: { citizenId: string; charges: string[]; reason?: string; reward?: number; by?: SpellBoxPlayer }) {
+  async function warrant(input: { citizenId: string; charges: string[]; reason?: string; reward?: number; by?: SpellBoxPlayer; as?: string }) {
     const by = input.by;
     const refused = refuse(by, 'warrant');
     if (refused) return fail(refused);
@@ -659,7 +662,7 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
     if (open) return fail(by ? tr(by, 'warrant.already', { name: who.name, ref: open.ref }) : `Already wanted (${open.ref}).`);
     const w = await store.addWarrant({
       citizenId: who.citizenId, suspect: who.name, charges: ids, reason: String(input.reason ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim(),
-      reward, issuedBy: by ? fullName(by) : MINISTRY,
+      reward, issuedBy: by ? fullName(by) : clean(input.as, 80) || MINISTRY,
     });
     for (const o of onDuty()) if (o.citizenId !== by?.citizenId) o.notify(tr(o, 'warrant.issued', { name: w.suspect, ref: w.ref }));
     by?.notify(tr(by, 'warrant.done', { name: w.suspect, ref: w.ref }), 'success');
@@ -1086,13 +1089,20 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
     const r = await free(String(i.citizenId ?? ''), p);
     return r.ok ? { ok: true, state: await officeState(p) } : r;
   }, 2);
+  /** Pardons one case: it stays on file, marked, and they're let out if that case is what's holding them. */
+  async function pardon(ref: string, by?: SpellBoxPlayer, as?: string): Promise<{ ok: true; record: AurorCase } | Fail> {
+    if (by && !can(by, 'pardon')) return fail(tr(by, 'noPower'));
+    const signed = by ? fullName(by) : clean(as, 80) || MINISTRY;
+    const c = await store.pardon(String(ref ?? ''), signed);
+    if (!c) return fail(by ? tr(by, 'case.none') : 'No standing case with that reference.');
+    if (custody.get(c.citizenId)?.caseRef === c.ref || (await store.custodyOf(c.citizenId))?.caseRef === c.ref) await free(c.citizenId, by);
+    try { getAdmin()?.log('pardon', c.suspect, c.ref, signed); } catch { /* sb-admin is optional */ }
+    sb.emit('auror:pardoned', c);
+    return { ok: true, record: c };
+  }
   callback('pardon', async (p, i) => {
-    if (!can(p, 'pardon')) return fail(tr(p, 'noPower'));
-    const c = await store.pardon(String(i.ref ?? ''), fullName(p));
-    if (!c) return fail(tr(p, 'case.none'));
-    if (custody.get(c.citizenId)?.caseRef === c.ref || (await store.custodyOf(c.citizenId))?.caseRef === c.ref) await free(c.citizenId, p);
-    staffLog('pardon', c.suspect, c.ref, p);
-    return { ok: true, state: await officeState(p) };
+    const r = await pardon(String(i.ref ?? ''), p);
+    return r.ok ? { ok: true, state: await officeState(p) } : r;
   }, 2);
   /* ---- the boss's desk: the usual sb-jobs hiring, promoting and firing, for their own force ---- */
   const staffTarget = (p: SpellBoxPlayer, i: Record<string, unknown>): SpellBoxPlayer | Fail => {
@@ -1228,6 +1238,8 @@ export async function register(sb: SpellBoxServerApi, options: AurorOptions = {}
     takeWand: (t, by) => takeWand(t, by),
     returnWand: (t, by) => returnWand(t, by),
     charge: (input) => charge(input),
+    charges: () => Object.entries(config.charges).map(([id, c]) => ({ id, label: c.label, fine: c.fine, minutes: c.minutes })),
+    pardon: (ref, by, as) => pardon(ref, by, as),
     custody: (cid) => { const c = custody.get(cid); if (!c) return null; const { lastSaved: _s, tickedAt: _t, ...rest } = c; return { ...rest, secondsLeft: Math.round(rest.secondsLeft) }; },
     prisoners: async () => (await store.allCustody()).map((c) => ({ ...c, secondsLeft: Math.round(custody.get(c.citizenId)?.secondsLeft ?? c.secondsLeft) })),
     free: (cid, by) => free(cid, by),

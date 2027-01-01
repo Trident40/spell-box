@@ -4,6 +4,7 @@ export * from './money.js';
 export * from './focus.js';
 export * from './errors.js';
 export * from './i18n.js';
+export * from './wizengamot.js';
 export * from './stmungos.js';
 export { SPELLBOX_VERSION } from './version.js';
 export { createManagedView, type ManagedView, type ManagedViewOptions } from './view.js';
@@ -37,6 +38,7 @@ export const RESOURCES = {
   thirdEye: 'sb-3rdeye',
   auror: 'sb-auror',
   shops: 'sb-shops',
+  wizengamot: 'sb-wizengamot',
   stMungos: 'sb-stmungos',
 } as const;
 
