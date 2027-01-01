@@ -23,6 +23,7 @@ export const RESOURCES = {
   ui: 'sb-ui',
   characters: 'sb-characters',
   school: 'sb-school',
+  sorting: 'sb-sorting',
   spells: 'sb-spells',
   jobs: 'sb-jobs',
   admin: 'sb-admin',
@@ -104,6 +105,11 @@ export function getSpellBoxUi(): SpellBoxUiApi | undefined {
 /** sb-school on the server, or undefined when the server doesn't run it. */
 export function getSchool(): SpellBoxSchoolApi | undefined {
   return optional(RESOURCES.school, 'school');
+}
+
+/** sb-sorting (the Sorting Hat) on the server, or undefined when the server leaves it out and sorts its own way. */
+export function getSorting(): import('./api.js').SpellBoxSortingApi | undefined {
+  return optional(RESOURCES.sorting, 'sorting');
 }
 
 /** sb-spells on the server, or undefined when the server doesn't run it. */

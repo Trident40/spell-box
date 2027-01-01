@@ -65,7 +65,7 @@ export interface SpellBoxPlayer {
 
   /** Student or graduate. Fires `player:stageChanged`. The school rules live in sb-school. */
   setStage(stage: LifeStage): void;
-  /** Sets the house on the character and on the game's own player. No events: sb-school fires `player:sorted`. */
+  /** Sets the house on the character and on the game's own player. No events: use `getSchool().sort(player, house)`, which also fires `player:sorted`. */
   setHouse(house: House): void;
   /**
    * Change the school record, then return it. Saved and synced afterwards. Always return the
@@ -130,6 +130,12 @@ export interface SpellBoxEvents {
   'player:appearanceChanged': [player: SpellBoxPlayer, look: CharacterLook];
   /** sb-school */
   'player:sorted': [player: SpellBoxPlayer, house: House];
+  /**
+   * sb-school: a student who hasn't been sorted yet is in play (fired each time their character
+   * loads, until they have a house). sb-sorting listens for it; without sb-sorting this is where
+   * your own Sorting ceremony starts. Sort them with `getSchool().sort(player, house)`.
+   */
+  'player:needsSorting': [player: SpellBoxPlayer];
   /** sb-school */
   'player:lessonPassed': [player: SpellBoxPlayer, subject: string, lessonId: string, practised?: boolean];
   /** sb-school */
@@ -317,7 +323,7 @@ export interface SpellBoxServerApi {
     readonly max: number;
     /** Hooks run in order before a new character is saved. */
     onCreate(hook: CharacterHook): void;
-    /** Settings the character creator should know about (sb-school sets `sorting`, `sortingQuiz` and `allowMatureStudents`). */
+    /** Settings the character creator should know about (sb-school sets `allowMatureStudents` and `sorting`; sb-sorting sets `sorting` and `sortingQuiz`). */
     setOption(key: string, value: unknown): void;
     options(): Record<string, unknown>;
     /** Who a citizen id belongs to, in play or not. */
@@ -554,7 +560,11 @@ export interface HudTrack {
 
 /** What `getSchool()` returns: the `school` export of sb-school. */
 export interface SpellBoxSchoolApi {
-  /** Apply a house from the Sorting. Works once, unless `force` (staff re-sort). */
+  /**
+   * Puts a student in a house and fires `player:sorted`. Works once, unless `force` (staff
+   * re-sort). This is the whole Sorting as far as the school is concerned: sb-sorting calls it, and
+   * so can your own ceremony when you leave sb-sorting out.
+   */
   sort(player: SpellBoxPlayer, house: Exclude<House, 'Unaffiliated'>, force?: boolean): Result;
   enroll(player: SpellBoxPlayer, subject: string): Result;
   /**
@@ -636,6 +646,33 @@ export interface SpellBoxSchoolApi {
   };
   /** This term's latest awards and deductions, newest first (what the House Cup page lists). `points` is negative for points taken. */
   pointsLog(limit?: number): { house: string; citizenId: string; name: string; points: number; reason: string; at: string }[];
+}
+
+/* =====================================================================================
+ * sb-sorting (server)
+ * ===================================================================================== */
+
+/** One line of the school supplies list, as one player sees it. */
+export interface SortingSupply {
+  item: string;
+  /** The item's name in their language. */
+  label: string;
+  need: number;
+  have: number;
+}
+
+/** What `getSorting()` returns: the `sorting` export of sb-sorting. */
+export interface SpellBoxSortingApi {
+  /** How this server sorts: `off` leaves it to staff or another resource. */
+  mode(): 'random' | 'quiz' | 'choice' | 'off';
+  /** Where it happens: in the character creator, or in game with /sort. */
+  when(): 'creation' | 'arrival';
+  /** The whole supplies list with what they carry. Empty when the server doesn't ask for supplies. */
+  supplies(player: SpellBoxPlayer): SortingSupply[];
+  /** True when nothing on the supplies list is missing (always true without a list). */
+  hasSupplies(player: SpellBoxPlayer): boolean;
+  /** Opens the Sorting Hat's screen for an unsorted student, as /sort does. */
+  open(player: SpellBoxPlayer): Result;
 }
 
 /* =====================================================================================

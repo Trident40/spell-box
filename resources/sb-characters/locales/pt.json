@@ -60,6 +60,7 @@
   "characters.create.houseOnRecord": "Sua antiga casa está registrada.",
   "characters.create.sortRandom": "O Chapéu Seletor vai decidir sua casa assim que você chegar. Sem pressão.",
   "characters.create.sortStaff": "Um professor vai selecionar você quando chegar ao castelo. Capriche no visual.",
+  "characters.create.sortArrival": "O Chapéu Seletor espera por você no castelo. Ele vai selecionar você depois que chegar.",
   "characters.create.sortNone": "Sua história começa no momento em que você chega. Para onde ela vai depende de você.",
   "characters.create.quizIntro": "O Chapéu Seletor tem algumas perguntas para você. Responda com sinceridade. Ele percebe.",
   "characters.create.quizProgress": "Pergunta {n} de {total}",
