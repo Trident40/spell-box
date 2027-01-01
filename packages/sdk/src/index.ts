@@ -35,6 +35,7 @@ export const RESOURCES = {
   thirdEye: 'sb-3rdeye',
   auror: 'sb-auror',
   shops: 'sb-shops',
+  potions: 'sb-potions',
 } as const;
 
 function required<T>(resource: string, name: string): T {
@@ -164,6 +165,11 @@ export function getCrime(): import('./api.js').SpellBoxCrimeApi | undefined {
 /** sb-shops on the server, or undefined when the server doesn't run it. */
 export function getShops(): SpellBoxShopsApi | undefined {
   return optional(RESOURCES.shops, 'shops');
+}
+
+/** sb-potions on the server, or undefined when the server doesn't run it. */
+export function getPotions(): import('./api.js').SpellBoxPotionsApi | undefined {
+  return optional(RESOURCES.potions, 'potions');
 }
 
 /**

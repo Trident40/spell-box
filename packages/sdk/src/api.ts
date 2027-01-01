@@ -200,6 +200,14 @@ export interface SpellBoxEvents {
   'crime:fenced': [player: SpellBoxPlayer, fence: string, side: 'bought' | 'sold', item: string, count: number, total: number];
   /** sb-crime: a smuggling run ended. */
   'crime:smuggled': [player: SpellBoxPlayer, outcome: 'delivered' | 'late' | 'lost', pay: number];
+  /** sb-potions: a cauldron was bottled. `count` is how many bottles came out. */
+  'potions:brewed': [player: SpellBoxPlayer, recipe: string, item: string, count: number];
+  /** sb-potions: a plant was picked. */
+  'potions:harvested': [player: SpellBoxPlayer, plant: string, item: string, count: number];
+  /** sb-potions: a potion took hold of `player`. `by` is who gave it to them, or null when they drank it themselves. */
+  'potions:drunk': [player: SpellBoxPlayer, item: string, by: SpellBoxPlayer | null];
+  /** sb-potions: a potion that treats something ("wounds", "poison"...) took hold. A hospital listens for this. */
+  'potions:cured': [player: SpellBoxPlayer, tags: string[], item: string, by: SpellBoxPlayer | null];
   /** A connected player's language changed (they picked one, or their browser's was detected). Redo any text you keep on their screen. */
   'player:languageChanged': [source: number, language: string];
 }
@@ -1615,6 +1623,94 @@ export interface SpellBoxShopsApi {
   canBuy(check: ShopBuyCheck): void;
   /** Changes what a customer pays: discounts, haggling, a house's favourite shop. */
   priceModifier(modifier: ShopPriceModifier): void;
+  /**
+   * Adds a price list (or more lines to one that exists) from another resource, so a Ministry shop
+   * can sell what that resource makes and a trade or deed shop can order it. Prices are Knuts or
+   * "1g 5s" text. What the owner wrote in config/shops.json wins, line by line. With `template` the
+   * list also becomes a ready-made shop for `/shopadmin create`. Shops already open get the new
+   * lines with `/shopadmin restock`. Says how many lines it added.
+   */
+  addCatalogue(id: string, catalogue: { label: string; items: Record<string, number | string>; template?: { label: string; kind?: ShopKind; type?: 'general' | 'clothing' | 'food' } }): number;
+}
+
+/* =====================================================================================
+ * sb-potions (server)
+ * ===================================================================================== */
+
+/** One thing a potion does: `{ type: 'heal', percent: 60 }`, `{ type: 'cure', tags: ['wounds'] }`... */
+export interface PotionEffect { type: string; [option: string]: unknown }
+
+/** A potion as `getPotions()` describes it. A plain copy. */
+export interface PotionInfo {
+  item: string;
+  label: string;
+  effects: PotionEffect[];
+  /** Everything its `cure` effects treat ("wounds", "poison"...). Empty for a potion that treats nothing. */
+  cures: string[];
+  /** The recipe that makes it, when there is one. */
+  recipe: string | null;
+}
+
+export interface PotionRecipeInfo { id: string; makes: string; count: number; inputs: Record<string, number>; seconds: number; level: number }
+export interface PotionPlantInfo { id: string; label: string; seed: string; gives: string; yield: number; minutes: number; size: 'small' | 'medium' | 'large'; level: number }
+
+/** What giving somebody a potion did. */
+export type PotionResult =
+  | { ok: true; item: string; healed: boolean; cured: string[] }
+  | { ok: false; reason: string };
+
+/** Where a character stands in a craft. `rank` 0 (Novice) to 4 (Master); `next` is the points the next rank starts at, or null at the top. */
+export interface PotionSkill { points: number; rank: number; title: string; next: number | null }
+
+/** Handed to an effect handler. `seconds` is the effect's own, when it has any. */
+export interface PotionEffectContext { player: SpellBoxPlayer; item: string; effect: PotionEffect; by: SpellBoxPlayer | null }
+
+/** What `getPotions()` returns: the `potions` export of sb-potions. */
+export interface SpellBoxPotionsApi {
+  /** Every potion that does something. */
+  list(): PotionInfo[];
+  get(item: string): PotionInfo | undefined;
+  /** Potions whose `cure` effects name this tag: `treats('wounds')`. */
+  treats(tag: string): PotionInfo[];
+  recipes(): PotionRecipeInfo[];
+  plants(): PotionPlantInfo[];
+  /**
+   * Gives a potion's effects to a player without touching anyone's satchel: a healer's treatment,
+   * a quest reward, a trap. `by` is who gave it (they get the credit in the events).
+   */
+  apply(target: SpellBoxPlayer, item: string, options?: { by?: SpellBoxPlayer }): Promise<PotionResult>;
+  /**
+   * Takes one `item` out of `from`'s satchel and gives its effects to `target`. Nothing is taken
+   * when it can't take hold. It doesn't check how far apart they stand or ask the target: do that first.
+   */
+  administer(from: SpellBoxPlayer, target: SpellBoxPlayer, item: string): Promise<PotionResult>;
+  /**
+   * Drinking, as it goes from the satchel: the moment it takes, then the effects. The bottle isn't
+   * taken (the item's own use does that). False when they stopped, or it couldn't take hold.
+   */
+  drink(player: SpellBoxPlayer, item: string): Promise<boolean>;
+  /** The timed potions at work on a player. `endsAt` is a timestamp in ms. */
+  active(player: SpellBoxPlayer): { item: string; endsAt: number }[];
+  /** Ends a timed potion early (or all of them), putting everything back. Says how many it ended. */
+  clear(player: SpellBoxPlayer, item?: string): number;
+  skill(player: SpellBoxPlayer, craft: 'potions' | 'herbology'): PotionSkill;
+  /** Adds skill points (a lesson, a quest). Returns the skill afterwards. */
+  addSkill(player: SpellBoxPlayer, craft: 'potions' | 'herbology', points: number): PotionSkill;
+  /**
+   * Makes an item a potion (or changes what one does). The item has to exist. Use it for a potion
+   * your resource adds: `definePotion('bruise_paste', { effects: [{ type: 'heal', percent: 10 }] })`.
+   */
+  definePotion(item: string, potion: { effects: PotionEffect[]; seconds?: number }): boolean;
+  /** Adds a recipe to every cauldron. False when the id is taken or an item in it doesn't exist. */
+  defineRecipe(id: string, recipe: Omit<PotionRecipeInfo, 'id'>): boolean;
+  /** Adds a plant to every plot. False when the id is taken or an item in it doesn't exist. */
+  definePlant(id: string, plant: Omit<PotionPlantInfo, 'id'>): boolean;
+  /**
+   * Teaches sb-potions a new kind of effect. Your handler runs when a potion with an effect of
+   * that `type` takes hold. Return a function and it runs when the effect's `seconds` are up (or
+   * the player leaves). Return `false` to say it did nothing.
+   */
+  registerEffect(type: string, handler: (ctx: PotionEffectContext) => void | boolean | (() => void)): void;
 }
 
 /* =====================================================================================

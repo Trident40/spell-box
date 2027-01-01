@@ -183,6 +183,7 @@ shops?.addStock('pippins', 'edurus_potion', 3, coins(2));
 | `rankOf(player, id)` | -1 nobody, 0 assistant, 1 shopkeeper, 2 manager, 3 Proprietor or boss |
 | `open(player, id, tab?)` | Opens the counter on their screen from anywhere |
 | `addStock(id, item, count, price?)`, `removeStock(id, item, count)`, `setPrice(id, item, price)` | Change the shelves |
+| `addCatalogue(id, { label, items, template? })` | Add lines to a Ministry price list (or start a new one) from another resource. Prices the owner already set are left alone. Returns how many lines were new |
 | `payTill(id, amount, reason)` | Pay into a till (or take from it, with a negative amount) |
 | `canBuy(check)` | Return a reason to stop a sale |
 | `priceModifier(fn)` | Change what a customer pays |
