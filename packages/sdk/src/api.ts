@@ -194,6 +194,10 @@ export interface SpellBoxEvents {
   'owlpost:sent': [from: string | null, to: string, id: number];
   /** sb-owlpost: the recipient was notified in play or when loading their character. */
   'owlpost:delivered': [to: string, unread: number];
+  'mirrors:ringing': [call: MirrorCall];
+  'mirrors:connected': [call: MirrorCall];
+  'mirrors:ended': [call: MirrorCall, reason: MirrorEnd];
+  'mirrors:delivered': [recipientId: string, id: string];
   /** sb-auror: a crime report was opened (a robbery, a tip-off, anything a resource reported). */
   'auror:reported': [report: AurorReport];
   /** sb-auror: a crime report was closed. `caseRef` is set when it ended in a case file. */
@@ -1984,4 +1988,18 @@ export interface SpellBoxHousingApi {
   evict(id: string): Promise<boolean>;
   /** Lets another resource stop a sale or a let: a Ministry permit, a quest, a level. */
   canBuy(check: HomeBuyCheck): void;
+}
+
+export type MirrorEnd = 'decline' | 'timeout' | 'hangup' | 'unavailable' | 'stop';
+export interface MirrorCall {
+  id: string;
+  caller: string;
+  callee: string;
+  phase: 'ringing' | 'connected';
+  expiresAt: number;
+}
+export interface SpellBoxMirrorsApi {
+  open(player: SpellBoxPlayer): Result;
+  current(player: SpellBoxPlayer): MirrorCall | undefined;
+  end(player: SpellBoxPlayer): Result;
 }

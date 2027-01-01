@@ -31,6 +31,7 @@ export const RESOURCES = {
   jobs: 'sb-jobs',
   admin: 'sb-admin',
   gringotts: 'sb-gringotts',
+  mirrors: 'sb-mirrors',
   owlPost: 'sb-owlpost',
   creatures: 'sb-creatures',
   inventory: 'sb-inventory',
@@ -246,4 +247,9 @@ export function getHousing(): import('./api.js').SpellBoxHousingApi | undefined 
 /** sb-prophet on the server, or undefined when the server doesn't run it. */
 export function getProphet(): import('./prophet.js').SpellBoxProphetApi | undefined {
   return optional(RESOURCES.prophet, 'prophet');
+}
+
+/** Two-way mirrors are optional. */
+export function getMirrors(): import('./api.js').SpellBoxMirrorsApi | undefined {
+  return optional(RESOURCES.mirrors, 'mirrors');
 }
