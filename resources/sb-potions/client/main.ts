@@ -47,10 +47,10 @@ view.on('act', async (input: { action?: string; arg?: string; batches?: number }
     // They closed it, or opened another, while the server was thinking.
     if (open !== at) return;
     if (r.view) { open = r.view; view.emit('update', r.view); }
-    if (!r.ok) view.emit('error', r.reason ? { message: r.reason } : { key: 'potions.ui.didntWork' });
+    if (!r.ok) view.emit('refused', r.reason ? { message: r.reason } : { key: 'potions.ui.didntWork' });
     else if (r.message) view.emit('done', { message: r.message });
   } catch (e) {
-    if (open === at) view.emit('error', { key: (e as Error).message === 'slow down' ? 'potions.ui.oneAtATime' : 'potions.ui.wentWrong' });
+    if (open === at) view.emit('refused', { key: (e as Error).message === 'slow down' ? 'potions.ui.oneAtATime' : 'potions.ui.wentWrong' });
   }
 });
 

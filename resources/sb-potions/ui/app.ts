@@ -13,13 +13,13 @@ interface Thing { item: string; label: string; have: number; icons: string[]; ca
 interface Skill { points: number; rank: number; title: string; next: number | null; from: number; craft: 'potions' | 'herbology' }
 interface Crop {
   plant: string; label: string; art: string | null; stage: string; progress: number; msLeft: number; ripe: boolean; withered: boolean; thirsty: boolean;
-  watered: boolean; fertiliser: string | null; mine: boolean; byName: string; claimLeft: number; harvest: number; gives: Thing | null;
+  watered: boolean; fertiliser: string | null; mine: boolean; byName: string; claimLeft: number; witherLeft: number; harvest: number; gives: Thing | null;
 }
 interface Seed { plant: string; label: string; art: string | null; seed: Thing; gives: string; yield: number; minutes: number; size: string; fits: boolean; level: number; rank: string; locked: boolean }
 interface PlotView { screen: 'plot'; place: { id: string; size: string }; art: string; skill: Skill; planted: number; max: number; crop: Crop | null; seeds: Seed[]; fertilisers: Thing[] }
 interface Input extends Thing { need: number }
 interface Recipe extends Thing { id: string; about: string; count: number; seconds: number; level: number; rank: string; locked: boolean; does: string[]; inputs: Input[] }
-interface Brew { id: string; label: string; icons: string[]; batches: number; msLeft: number; total: number; ready: boolean; here: boolean; at: string }
+interface Brew { ingredients: string; id: string; label: string; icons: string[]; batches: number; msLeft: number; total: number; ready: boolean; here: boolean; at: string }
 interface BrewView { screen: 'brew'; place: { id: string; label: string }; art: string; skill: Skill; maxBatches: number; slots: { used: number; max: number }; brews: Brew[]; recipes: Recipe[] }
 type View = PlotView | BrewView;
 
@@ -31,6 +31,9 @@ let busy = false;
 let note: { text: string; kind: 'ok' | 'err' } | null = null;
 let noteTimer = 0;
 let ticker = 0;
+let watchdog = 0;
+let closing = 0;
+let question: HTMLDialogElement | null = null;
 /** The recipe picked at the cauldron, and how many batches of it. */
 let picked = '';
 let batches = 1;
@@ -107,19 +110,45 @@ function say(text: string, kind: 'ok' | 'err') {
   if (n) { n.textContent = text; n.className = `note on ${kind}`; }
 }
 
+function dismiss() {
+  question?.close();
+  question?.remove();
+  question = null;
+}
+
+function discard(action: 'clear' | 'tip', label: string, detail: string, arg = '') {
+  if (busy || question) return;
+  const cancel = button([t('potions.ui.close')], 'btn-ghost', dismiss);
+  const confirm = button([label], 'btn-gold', () => {
+    if (question !== dialog) return;
+    dismiss();
+    act(action, arg);
+  });
+  const dialog = el('dialog', { class: 'discard' },
+    el('h3', {}, label + '?'), el('p', {}, detail), el('div', { class: 'actions' }, cancel, confirm));
+  question = dialog;
+  root.append(dialog);
+  dialog.addEventListener('cancel', dismiss);
+  dialog.showModal();
+  cancel.focus();
+}
+
 function act(action: string, arg = '', extra: Record<string, unknown> = {}) {
   if (busy) return;
   busy = true;
   root.classList.add('busy');
   send('act', { action, arg, ...extra });
-  // If nothing comes back (a dropped message), don't leave the page locked.
-  window.setTimeout(() => { if (busy) { busy = false; render(); } }, 8000);
+  window.clearTimeout(watchdog);
+  watchdog = window.setTimeout(() => {
+    if (busy && !root.hidden) send('act', { action: 'look', arg: '' });
+  }, 8000);
 }
 
 function closeScreen() {
   if (root.hidden) return;
   root.classList.add('leaving');
-  window.setTimeout(() => { root.hidden = true; root.classList.remove('leaving'); }, 200);
+  window.clearTimeout(watchdog);
+  closing = window.setTimeout(() => { root.hidden = true; root.classList.remove('leaving'); }, 200);
   window.clearInterval(ticker);
   ticker = 0;
   send('close');
@@ -183,7 +212,7 @@ function drawPlot(view: PlotView) {
         canPick ? button([glyph('hand'), t('potions.ui.plot.harvest')], 'btn-gold', () => act('harvest')) : null,
         !c.ripe && !c.watered ? button([glyph('wand'), t('potions.ui.plot.water')], c.thirsty ? 'btn-gold' : 'btn-ghost', () => act('water'), !c.thirsty) : null,
         ...view.fertilisers.map((f) => button([pic(f, 'tiny'), t('potions.ui.plot.fertilise', { item: f.label, count: f.have })], 'btn-ghost', () => act('fertilise', f.item), f.have < 1)),
-        c.mine || c.withered || (c.ripe && c.claimLeft <= 0) ? button([glyph('close'), t(c.withered ? 'potions.ui.plot.clearDead' : 'potions.ui.plot.clear')], 'btn-ghost small', () => act('clear')) : null,
+        c.mine || c.withered || (c.ripe && c.claimLeft <= 0) ? button([glyph('close'), t(c.withered ? 'potions.ui.plot.clearDead' : 'potions.ui.plot.clear')], 'btn-ghost small', () => discard('clear', t(c.withered ? 'potions.ui.plot.clearDead' : 'potions.ui.plot.clear'), c.label + (c.fertiliser ? ' · ' + c.fertiliser : ''))) : null,
       ),
       !c.ripe && !c.watered && !c.thirsty ? el('p', { class: 'hint' }, t('potions.ui.plot.waterHint')) : null,
     );
@@ -257,7 +286,7 @@ function drawBrew(view: BrewView) {
       !b.ready && !b.here ? el('small', {}, t('potions.ui.brew.at', { place: b.at })) : null,
     ),
     b.here && b.ready ? button([glyph('potion'), t('potions.ui.brew.bottle')], 'btn-gold small', () => act('bottle', b.id)) : null,
-    b.here && !b.ready ? button([t('potions.ui.brew.tip')], 'btn-ghost small', () => act('tip', b.id)) : null,
+    b.here && !b.ready ? button([t('potions.ui.brew.tip')], 'btn-ghost small', () => discard('tip', t('potions.ui.brew.tip'), [b.label + ' ×' + b.batches, b.ingredients].filter(Boolean).join(' · '), b.id)) : null,
   );
 
   const stepper = () => {
@@ -316,13 +345,16 @@ function tick() {
     if (fill) fill.style.width = `${Math.min(100, 100 - (ms / total) * 100)}%`;
     if (ms <= 0) due = true;
   }
-  if (due && !busy) act('look');
+  const c = v.screen === 'plot' ? v.crop : null;
+  if (c && ((c.claimLeft > 0 && !left(c.claimLeft)) || (c.witherLeft > 0 && !left(c.witherLeft)))) due = true;
+  if (due && !busy) { dismiss(); act('look'); }
 }
 
 function render() {
   if (!v) return;
   root.classList.toggle('busy', busy);
   const scroll = root.querySelector('.body')?.scrollTop ?? 0;
+  dismiss();
   root.replaceChildren(el('div', { class: 'veil' }), v.screen === 'plot' ? drawPlot(v) : drawBrew(v));
   const body = root.querySelector('.body');
   if (body) body.scrollTop = scroll;
@@ -330,8 +362,11 @@ function render() {
   if (!ticker) ticker = window.setInterval(tick, 500);
 }
 
-const take = (data: View) => { v = data; seenAt = Date.now(); busy = false; };
+const release = () => { window.clearTimeout(watchdog); busy = false; };
+const take = (data: View) => { release(); v = data; seenAt = Date.now(); };
 on('open', (data: View) => {
+  window.clearTimeout(closing);
+  root.classList.remove('leaving');
   const wasHidden = root.hidden;
   if (wasHidden || !v || v.place.id !== data.place.id) { note = null; picked = ''; seedPick = ''; batches = 1; }
   take(data);
@@ -340,14 +375,14 @@ on('open', (data: View) => {
   if (wasHidden) { root.classList.add('entering'); window.setTimeout(() => root.classList.remove('entering'), 450); }
 });
 on('update', (data: View) => { take(data); render(); });
-on('done', ({ message }: { message: string }) => { busy = false; render(); say(message, 'ok'); });
-on('error', ({ message, key }: { message?: string; key?: string }) => { busy = false; render(); say(message ?? t(key ?? 'potions.ui.didntWork'), 'err'); });
-on('close', () => { root.hidden = true; window.clearInterval(ticker); ticker = 0; });
+on('done', ({ message }: { message: string }) => { release(); render(); say(message, 'ok'); });
+on('refused', ({ message, key }: { message?: string; key?: string }) => { release(); render(); say(message ?? t(key ?? 'potions.ui.didntWork'), 'err'); });
+on('close', () => { dismiss(); release(); root.hidden = true; window.clearInterval(ticker); ticker = 0; });
 onLanguage(() => { if (v && !root.hidden) render(); });
 
 window.addEventListener('keydown', (e) => {
   if (root.hidden || !v) return;
-  if (e.key === 'Escape') { e.preventDefault(); closeScreen(); }
+  if (e.key === 'Escape') { e.preventDefault(); if (question) dismiss(); else closeScreen(); }
 });
 
 send('ready');

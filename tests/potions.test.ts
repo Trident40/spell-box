@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { coins, getPotions, getShops, getThirdEye, onPotions, withOwnDatabase, type SpellBoxPlayer } from '@spellbox/sdk';
@@ -42,8 +42,20 @@ describe('sb-potions', () => {
     };
     mkdirSync(join(w.dir, 'config'), { recursive: true });
     writeFileSync(join(w.dir, 'config', 'potions.json'), JSON.stringify({ drinkSeconds: 0, forage: { seconds: 0, cooldownMinutes: 10, min: 1, max: 2 }, ...options.config }));
+    const fault = { method: '', skip: 0 };
     const boots = async () => {
-      instance = await register(withOwnDatabase(acrossResources(w.sb)), {
+      const sb = withOwnDatabase(acrossResources(w.sb));
+      const db = new Proxy(sb.database.db as object, {
+        get(target, key) {
+          const value = Reflect.get(target, key);
+          if (key === fault.method) return (table: string) => {
+            if (table === 'sb_potions' && fault.skip-- <= 0) throw new Error('simulated potions write failure');
+            return value.call(target, table);
+          };
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      instance = await register({ ...sb, database: { ...sb.database, db } } as typeof sb, {
         resourceDir: w.dir, world, now: () => state.now, random: () => state.random,
         eye: getThirdEye, shops: getShops, callsPerSecond: 1000,
         mungos: () => ({ remedies: { register: (item, remedy) => { state.remedies.set(item, remedy); return true; } } }),
@@ -75,8 +87,82 @@ describe('sb-potions', () => {
       return id;
     };
     const notes = (source = 1) => w.host.getPlayer(source)!.pushed('notify').map((u) => u.message as string);
-    return { state, owner, player, act, place, notes, boots };
+    return { state, owner, player, act, place, notes, boots, fault };
   }
+
+  for (const item of ['bottle', 'harvest']) {
+    it(`does not replay a ${item} after failed persistence and restart`, async () => {
+      const { state, player, act, place, boots, fault } = await start();
+      const brewing = item === 'bottle';
+      const id = await place(brewing ? 'cauldron' : 'plot');
+      const output = brewing ? 'wiggenweld_potion' : 'daisy_roots';
+      for (const name of ['horklump_juice', 'dittany_leaves', 'daisy_seeds']) player().items.add(name, 1);
+      const made = await act(1, id, brewing ? 'brew' : 'plant', brewing ? 'wiggenweld_potion' : 'daisy');
+      const collect = () => act(1, id, item, made.view.brews?.[0].id);
+      state.now += 10 * MIN;
+      fault.method = brewing ? 'deleteFrom' : 'updateTable';
+      fault.skip = brewing ? 0 : 1;
+      await collect();
+      instance!.stop();
+      fault.method = '';
+      await boots();
+      await collect();
+      assert.equal(player().items.count(output), brewing ? 1 : 3);
+    });
+  }
+
+  it('releases a brew after a full bag and keeps it across restart', async () => {
+    const { state, player, act, place, boots } = await start();
+    const id = await place('cauldron');
+    const bag = player().items;
+    bag.add('horklump_juice', 1);
+    bag.add('dittany_leaves', 1);
+    const batch = (await act(1, id, 'brew', 'wiggenweld_potion')).view.brews[0].id;
+    state.now += 10 * MIN;
+    const add = bag.add;
+    bag.add = () => false;
+    assert.equal((await act(1, id, 'bottle', batch)).ok, false);
+    bag.add = add;
+    instance!.stop();
+    await boots();
+    assert.ok((await act(1, id, 'bottle', batch)).ok);
+    assert.equal(bag.count('wiggenweld_potion'), 1);
+    assert.equal((await act(1, id, 'bottle', batch)).ok, false);
+  });
+
+  it('returns the exact first stack if the second ingredient disappears', async () => {
+    const { player, act, place } = await start();
+    const id = await place('cauldron');
+    const bag = player().items;
+    bag.add('horklump_juice', 1, { source: 'cave' });
+    bag.add('dittany_leaves', 1);
+    const take = bag.take;
+    let calls = 0;
+    bag.take = (slot, count) => ++calls === 2 ? null : take(slot, count);
+    assert.equal((await act(1, id, 'brew', 'wiggenweld_potion')).ok, false);
+    assert.equal(bag.list().find((s) => s.name === 'horklump_juice')?.metadata.source, 'cave');
+    assert.equal(bag.count('dittany_leaves'), 1);
+  });
+
+  it('keeps the seed when the plot cannot be reserved', async () => {
+    const { player, act, place, fault } = await start();
+    const id = await place('plot');
+    player().items.add('daisy_seeds', 1);
+    fault.method = 'updateTable';
+    assert.equal((await act(1, id, 'plant', 'daisy')).ok, false);
+    assert.equal(player().items.count('daisy_seeds'), 1);
+  });
+
+  it('preserves ingredient metadata when a brew cannot be saved', async () => {
+    const { player, act, place, fault } = await start();
+    const id = await place('cauldron');
+    const bag = player().items;
+    bag.add('horklump_juice', 1, { source: 'cave' });
+    bag.add('dittany_leaves', 1);
+    fault.method = 'insertInto';
+    assert.equal((await act(1, id, 'brew', 'wiggenweld_potion')).ok, false);
+    assert.equal(bag.list().find((s) => s.name === 'horklump_juice')?.metadata.source, 'cave');
+  });
 
   it('ships content that hangs together: every seed, harvest, ingredient and bottle is a known item with a name', () => {
     const items = new Set([...Object.keys(ITEMS), 'wiggenweld_potion']);
@@ -196,7 +282,7 @@ describe('sb-potions', () => {
     player().items.add('mandrake_seeds', 1);
     assert.equal((await act(1, a, 'plant', 'mandrake')).reason, 'You need to be Adept for that.');
     assert.ok((await act(1, a, 'plant', 'daisy')).ok);
-    assert.equal((await act(1, b, 'plant', 'daisy')).reason, 'You already have 1 plants in the ground.');
+    assert.equal((await act(1, b, 'plant', 'daisy')).reason, 'You already have 1 plant in the ground.');
     getPotions()!.addSkill(player(), 'herbology', 210);
     assert.equal(getPotions()!.skill(player(), 'herbology').title, 'Adept');
     assert.ok((await act(1, a, 'clear')).ok);
@@ -252,7 +338,7 @@ describe('sb-potions', () => {
     player().items.add('dittany_leaves', 2);
     await act(1, plot, 'plant', 'daisy');
     await act(1, cauldron, 'brew', 'wiggenweld_potion');
-    assert.equal((await act(1, cauldron, 'brew', 'wiggenweld_potion')).reason, 'You already have 1 cauldrons on the fire.');
+    assert.equal((await act(1, cauldron, 'brew', 'wiggenweld_potion')).reason, 'You already have 1 cauldron on the fire.');
 
     instance!.stop();
     await boots();
@@ -526,4 +612,15 @@ describe('sb-potions', () => {
     assert.equal(getThirdEye()!.list().filter((z) => z.resource === 'sb-potions').length, 0);
     assert.equal((await getPotions()!.apply(player(), 'wiggenweld_potion')).ok, false, 'a stopped resource does nothing');
   });
+});
+
+it('protects discard, refreshes expiring claims and keeps refusals out of browser errors', () => {
+  const read = (file: string) => readFileSync(new URL('../resources/sb-potions/' + file, import.meta.url), 'utf8');
+  const page = read('ui/app.ts');
+  assert.ok(!read('client/main.ts').includes("emit('error'"));
+  assert.ok(page.includes("on('refused'"));
+  for (const action of ['tip', 'clear']) assert.ok(page.includes("discard('" + action + "'"));
+  assert.ok(page.includes('left(c.claimLeft)'));
+  assert.ok(page.includes('clearTimeout(watchdog)'));
+  assert.ok(read('ui/style.css').includes('grid-template-rows: minmax(0, 1fr)'));
 });
