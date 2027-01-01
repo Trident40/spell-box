@@ -34,8 +34,10 @@ export interface HomeState {
   arrears: number;
   /** Goes up each time the home changes hands, so a new resident gets an empty chest. */
   seq: number;
-  /** Whoever lost the place last, while they can still collect what was in the chest. */
-  previous: { citizenId: string; name: string; seq: number; until: string } | null;
+  /** A wallet operation whose outcome must be checked before another can start. */
+  settlement?: { ref: string; payer: string; account: 'gringotts' | 'purse'; amount: number; recipient?: string };
+  /** Independent collection windows, one per former tenancy. */
+  claims: { citizenId: string; name: string; seq: number; until: string }[];
   history: HistoryLine[];
 }
 
@@ -57,7 +59,7 @@ export interface PlacedHome {
 
 export const emptyState = (): HomeState => ({
   tenure: null, owner: null, ownerName: null, since: null, plate: null, keys: [], locked: true,
-  owed: 0, instalment: 0, left: 0, rent: 0, paid: 0, nextDue: null, missed: 0, arrears: 0, seq: 0, previous: null, history: [],
+  owed: 0, instalment: 0, left: 0, rent: 0, paid: 0, nextDue: null, missed: 0, arrears: 0, seq: 0, claims: [], history: [],
 });
 
 export const housingMigrations: Record<string, Migration> = {
@@ -105,17 +107,21 @@ export function createStore(db: any, log: { error(m: string, e?: unknown): void 
   const pending = new Map<string, HomeState>();
   const retries = new Map<string, ReturnType<typeof setTimeout>>();
 
+  const persist = async (id: string, state: HomeState) => {
+    const row = { owner: state.owner, tenure: state.tenure, state: JSON.stringify(state), updated_at: now().toISOString() };
+    if (exists.has(id)) {
+      const r = await db.updateTable('sb_home_state').set(row).where('home_id', '=', id).executeTakeFirst();
+      if (Number(r?.numUpdatedRows ?? 1) === 0) await db.insertInto('sb_home_state').values({ home_id: id, ...row }).execute();
+    } else await db.insertInto('sb_home_state').values({ home_id: id, ...row }).execute();
+    exists.add(id);
+  };
+
   const write = async (id: string) => {
     const state = pending.get(id);
     if (!state) return;
     pending.delete(id);
-    const row = { owner: state.owner, tenure: state.tenure, state: JSON.stringify(state), updated_at: now().toISOString() };
     try {
-      if (exists.has(id)) {
-        const r = await db.updateTable('sb_home_state').set(row).where('home_id', '=', id).executeTakeFirst();
-        if (Number(r?.numUpdatedRows ?? 1) === 0) await db.insertInto('sb_home_state').values({ home_id: id, ...row }).execute();
-      } else await db.insertInto('sb_home_state').values({ home_id: id, ...row }).execute();
-      exists.add(id);
+      await persist(id, state);
     } catch (e) {
       // Keep it for the next try, unless something newer is already waiting.
       if (!pending.has(id)) pending.set(id, state);
@@ -149,7 +155,11 @@ export function createStore(db: any, log: { error(m: string, e?: unknown): void 
       const out = new Map<string, HomeState>();
       for (const r of rows) {
         exists.add(r.home_id);
-        out.set(r.home_id, { ...emptyState(), ...parse<Partial<HomeState>>(r.state, {}) });
+        const { previous, ...saved } = parse<Partial<HomeState> & { previous?: HomeState['claims'][number] }>(r.state, {});
+        const state = { ...emptyState(), ...saved };
+        if (previous) state.claims.push(previous);
+        if (state.tenure === 'mortgage') state.arrears = Math.min(state.arrears, state.owed);
+        out.set(r.home_id, state);
       }
       return out;
     },
@@ -170,6 +180,16 @@ export function createStore(db: any, log: { error(m: string, e?: unknown): void 
       await db.deleteFrom('sb_homes').where('id', '=', id).execute();
       await db.deleteFrom('sb_home_state').where('home_id', '=', id).execute();
       exists.delete(id);
+    },
+    /** A wallet boundary needs an acknowledged write, never a deferred retry. */
+    checkpoint(id: string, state: HomeState): Promise<void> {
+      const snapshot = JSON.parse(JSON.stringify(state)) as HomeState;
+      const next = (chains.get(id) ?? Promise.resolve()).then(() => {
+        pending.delete(id);
+        return persist(id, snapshot);
+      });
+      chains.set(id, next.catch(() => {}));
+      return next;
     },
     /** Queues the newest state of one home to be written. */
     save(id: string, state: HomeState): void {
