@@ -151,6 +151,10 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
     return list;
   };
 
+  // Every piece of clothing on a price list is made an item now, not the first time someone looks
+  // at the shelves: people who bought one before the restart are already wearing it.
+  for (const id of Object.keys(config.catalogues)) listOf(id);
+
   await sb.database.migrate('sb-shops', shopMigrations);
   const store = createStore(sb.database.db, log, now);
 
