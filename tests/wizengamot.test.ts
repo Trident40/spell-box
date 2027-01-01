@@ -255,6 +255,98 @@ describe('sb-wizengamot: the vote', () => {
 });
 
 describe('sb-wizengamot: appeals', () => {
+  it('reserves a courtroom and its participants across concurrent openings', async () => {
+    await start();
+    const { interrogator, accused } = await cast();
+    post(await adult(6), 'wizengamot', 3);
+    await adult(9, 'acc-owner');
+    await w.host.command(9, '/courtplace bench ten Ten');
+    await w.host.command(9, '/courtplace bench eleven Eleven');
+    const refs: string[] = [];
+    for (let n = 0; n < 2; n++) {
+      const filed = await wiz().file({ citizenId: accused.citizenId, charges: ['theft'], by: interrogator });
+      assert.ok(filed.ok);
+      refs.push(filed.case.ref);
+    }
+    const answers = await Promise.all([call(1, 'open', { ref: refs[0], room: 'ten' }), call(6, 'open', { ref: refs[1], room: 'ten' })]);
+    assert.equal(answers.filter((r) => r.ok).length, 1);
+    const winner = answers[0].ok ? 0 : 1;
+    assert.deepEqual(wiz().sessions().map((s) => s.caseRef), [refs[winner]]);
+    assert.equal((await wiz().get(refs[winner]!))?.status, 'session');
+    assert.equal((await call(winner ? 1 : 6, 'open', { ref: refs[1 - winner], room: 'eleven' })).ok, false);
+    assert.equal((await wiz().get(refs[1 - winner]!))?.status, 'filed');
+  });
+
+  it('charges once for concurrent appeals and rejects a repeat after restart', async () => {
+    const game = await start();
+    const { officer, accused } = await cast();
+    accused.money.add('purse', coins(100), 'test');
+    const street = await auror().charge({ citizenId: accused.citizenId, charges: ['hexing'], outcome: 'fine', by: officer });
+    assert.ok(street.ok);
+    const before = accused.money.get('purse');
+    const ask = () => court.api.appeal({ caseRef: street.record.ref.toLowerCase(), grounds: 'I was not there.', by: accused });
+    assert.equal((await Promise.all([ask(), ask()])).filter((r) => r.ok).length, 1);
+    await court.stop();
+    court = await register(withOwnDatabase(acrossResources(w.sb)), { world: game.world, clock: () => now, auror: () => getAuror() });
+    assert.equal((await ask()).ok, false);
+    assert.equal(before - accused.money.get('purse'), coins(10));
+  });
+
+  it('takes no fee on insert failure and never repeats an interrupted debit', async () => {
+    await start();
+    const { officer, accused } = await cast();
+    accused.money.remove('purse', accused.money.get('purse'), 'test');
+    accused.money.add('gringotts', coins(100), 'test');
+    const street = await auror().charge({ citizenId: accused.citizenId, charges: ['hexing'], outcome: 'caution', by: officer });
+    assert.ok(street.ok);
+    const ask = () => court.api.appeal({ caseRef: street.record.ref, grounds: 'I was not there.', by: accused });
+    const before = accused.money.get('gringotts');
+    const insert = court.store.addCase;
+    court.store.addCase = async () => { throw new Error('insert rejected'); };
+    assert.equal((await ask()).ok, false);
+    assert.equal(accused.money.get('gringotts'), before);
+    court.store.addCase = insert;
+    court.store.transition = async () => { throw new Error('lost after debit'); };
+    assert.equal((await ask()).ok, false);
+    assert.equal((await ask()).ok, false);
+    assert.equal(before - accused.money.get('gringotts'), coins(10));
+    assert.equal(JSON.parse((await court.store.reviews())[0].fee).account, 'gringotts');
+  });
+
+  for (const effect of ['charge', 'pardon', 'refund', 'warrant']) {
+    it(`quarantines interruption after ${effect} and releases the room`, async () => {
+      const game = await start({ verdict: { mode: 'judge' }, session: { absentAfterMinutes: 0 } });
+      const { officer, accused } = await cast();
+      post(await adult(6), 'wizengamot', 3);
+      accused.money.add('purse', coins(100), 'test');
+      const appeal = effect === 'pardon' || effect === 'refund';
+      let ref: string;
+      if (appeal) {
+        const street = await auror().charge({ citizenId: accused.citizenId, charges: ['hexing'], outcome: 'fine', by: officer });
+        assert.ok(street.ok);
+        ref = (await call(5, 'appeal', { caseRef: street.record.ref, grounds: 'I was not there.' })).ref;
+      } else {
+        ref = (await call(2, 'file', { citizenId: accused.citizenId, charges: ['theft'] })).ref;
+      }
+      if (effect === 'warrant') {
+        game.at(5, 90000);
+        assert.ok((await call(6, 'summon', { ref })).ok);
+      }
+      assert.ok((await call(6, 'open', { ref, absent: true })).ok);
+      const transition = court.store.transition.bind(court.store);
+      court.store.transition = async (key, from, status, audit: any) => {
+        if (!audit.pending && Object.keys(audit.results).some((k) => k.startsWith(effect))) throw new Error('interrupted');
+        await transition(key, from, status, audit);
+      };
+      const result = await call(6, 'verdict', { overturn: true, convicted: ['theft'], outcome: 'fine', warrant: true });
+      assert.equal(result.ok, false);
+      assert.equal(wiz().sessions().length, 0);
+      await court.store.resetSessions();
+      assert.equal(await court.store.caseByRef(ref), undefined);
+      assert.ok(JSON.parse((await court.store.reviews())[0].audit).pending.startsWith(effect));
+    });
+  }
+
   it('takes the fee, waits for the Chief Warlock, and an overturned conviction is pardoned and refunded', async () => {
     await start({ verdict: { mode: 'judge' } });
     const { officer, accused } = await cast();

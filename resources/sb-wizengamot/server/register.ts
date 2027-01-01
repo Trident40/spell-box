@@ -5,7 +5,7 @@ import {
 } from '@spellbox/sdk';
 import { loadConfig } from '@spellbox/sdk/config';
 import { BENCH_POWERS, courtSchema, DEFAULTS, JOBS, POINTS, STAGES, type CourtConfig, type Point } from './config.js';
-import { CourtStore, type CourtPlace } from './store.js';
+import { CourtStore, newRef, type CourtPlace } from './store.js';
 import { locales } from '../locales/index.js';
 
 export interface Spot { x: number; y: number; z: number }
@@ -120,6 +120,7 @@ export async function register(sb: SpellBoxServerApi, options: CourtOptions = {}
 
   await CourtStore.migrate(sb);
   const store = new CourtStore(sb, clock);
+  for (const row of await store.reviews()) log.error(`Court reconciliation required: ${row.ref}`, row);
   const reset = await store.resetSessions();
   if (reset) log.info(`${reset} hearing(s) were cut short by a restart: back on the list`);
   let places: CourtPlace[] = await store.places();
@@ -172,11 +173,12 @@ export async function register(sb: SpellBoxServerApi, options: CourtOptions = {}
   const roomOf = (name: string | null | undefined) => rooms().get(String(name ?? '')) ?? [...rooms().values()][0]!;
 
   const sessions = new Map<string, Session>();
+  const reserved = new Map<string, Set<string>>();
   const sessionOf = (caseRef: string) => [...sessions.values()].find((s) => s.caseRef === caseRef);
   const benchOf = (p: SpellBoxPlayer) => [...sessions.values()].find((s) => s.judgeId === p.citizenId);
   const inRoom = (s: Session, p: SpellBoxPlayer) => {
     const at = world.position(p.source);
-    return !s.centre || !at || dist(at, s.centre) <= config.room.radius;
+    return !s.centre || (!!at && dist(at, s.centre) <= config.room.radius);
   };
   const inCourt = (s: Session) => sb.getPlayers().filter((p) => inRoom(s, p));
   const announce = (s: Session, key: string, vars: (p: SpellBoxPlayer) => TranslationVars | undefined = () => undefined, kind: 'info' | 'success' | 'warning' | 'error' = 'info') => {
@@ -200,10 +202,12 @@ export async function register(sb: SpellBoxServerApi, options: CourtOptions = {}
   };
 
   const endSession = (s: Session) => {
+    if (sessions.get(s.room) !== s) return;
+    sessions.delete(s.room);
+    reserved.delete(s.room);
     unchain(s);
     for (const cid of s.present) { const p = online(cid); if (p) track(p, null); }
     s.present.clear();
-    sessions.delete(s.room);
   };
 
   /* ================================================================== telling people */
@@ -328,14 +332,28 @@ export async function register(sb: SpellBoxServerApi, options: CourtOptions = {}
     if (by && grounds.length < 10) return fail(tr(by, 'appeal.needsGrounds'));
     const full = await room(who.citizenId, by);
     if (full) return full;
-    if (by && config.appeals.fee > 0) {
-      const reason = tr(by, 'appeal.ledger');
-      const paid = by.money.get('purse') >= config.appeals.fee ? by.money.remove('purse', config.appeals.fee, reason) : by.money.get('gringotts') >= config.appeals.fee && by.money.remove('gringotts', config.appeals.fee, reason);
-      if (!paid) return fail(tr(by, 'appeal.noFee', { fee: coins(by, config.appeals.fee) }));
-    }
     const name = by ? fullName(by) : who.name;
-    let c = await store.addCase({ kind: 'appeal', citizenId: who.citizenId, accused: who.name, charges: source.charges, summary: grounds, filedBy: name, filedByCitizenId: by?.citizenId ?? null, sourceCaseRef: source.ref });
-    await store.write(c.ref, name, 'appealed', '', { ref: source.ref });
+    const amount = config.appeals.fee;
+    const account = by && by.money.get('purse') >= amount ? 'purse' : 'gringotts';
+    const fee = by && amount > 0 ? { payer: by.citizenId, account, amount } : undefined;
+    const caseRef = newRef('T');
+    let c: CourtCase;
+    try {
+      // Insert first. A rejected reservation never needs a compensating credit.
+      c = await store.addCase({ kind: 'appeal', citizenId: who.citizenId, accused: who.name, charges: source.charges, summary: grounds, filedBy: name, filedByCitizenId: by?.citizenId ?? null, sourceCaseRef: ref }, caseRef, fee);
+      if (by && fee) {
+        if (!by.money.remove(account, amount, tr(by, 'appeal.ledger') + ' ' + caseRef)) {
+          await store.cancelFee(caseRef);
+          return fail(tr(by, 'appeal.noFee', { fee: coins(by, amount) }));
+        }
+        await store.transition(caseRef, 'pending', 'filed', { paid: true });
+      }
+    } catch (e) {
+      log.error(`Appeal reservation or payment: ${caseRef} against ${ref}`, e);
+      if (await store.appealOf(ref)) return fail(by ? tr(by, 'appeal.already') : 'Already appealed.');
+      return fail(`Appeal unavailable (${caseRef})`);
+    }
+    await store.write(c.ref, name, 'appealed', '', { ref }).catch((e) => log.error(`Appeal record ${caseRef}`, e));
     if (by && by.citizenId !== who.citizenId) c = (await store.patch(c.ref, { defender: { citizenId: by.citizenId, name } })) ?? c;
     by?.notify(tr(by, 'appeal.done', { ref: c.ref }), 'success');
     staffLog('court appeal', c.accused, `${c.ref} against ${source.ref}`, name);
@@ -351,21 +369,22 @@ export async function register(sb: SpellBoxServerApi, options: CourtOptions = {}
     const p = online(d.citizenId);
     const reason = p ? tr(p, 'aid.ledger', { ref: c.ref }) : sb.i18n.t(sb.i18n.default, 'court.aid.ledger', { ref: c.ref });
     const ok = p ? p.money.add('gringotts', config.defence.legalAid, reason) : await sb.money.addOffline(d.citizenId, 'gringotts', config.defence.legalAid, reason);
+    if (!ok) throw new Error('Legal aid rejected: ' + c.ref);
     if (ok && p) p.notify(tr(p, 'aid.paid', { amount: coins(p, config.defence.legalAid), ref: c.ref }), 'success');
   };
 
   /** Closes a case for good, whatever way it ended, and sees everyone told. */
-  const finish = async (c: CourtCase, verdict: NonNullable<CourtCase['verdict']>, by: string, extra: { convicted?: string[]; sentence?: CourtCase['sentence']; aurorCaseRef?: string | null; judgment?: string } = {}): Promise<CourtCase | undefined> => {
-    const done = await store.patch(c.ref, { status: 'closed', stage: null, verdict, closedAt: store.now(), judge: sessionOf(c.ref)?.judgeName ?? c.judge, ...extra }, c.status);
+  const finish = async (c: CourtCase, verdict: NonNullable<CourtCase['verdict']>, by: string, extra: { convicted?: string[]; sentence?: CourtCase['sentence']; aurorCaseRef?: string | null; judgment?: string } = {}, reservedDecision = false): Promise<CourtCase | undefined> => {
+    const done = await store.patch(c.ref, { status: 'closed', stage: null, verdict, closedAt: store.now(), judge: sessionOf(c.ref)?.judgeName ?? c.judge, ...extra }, reservedDecision ? 'review' : c.status);
     if (!done) return undefined;
     const s = sessionOf(c.ref);
-    await store.write(c.ref, by, `verdict.${verdict}`, extra.judgment ?? '', { count: extra.convicted?.length ?? 0 });
+    await store.write(c.ref, by, `verdict.${verdict}`, extra.judgment ?? '', { count: extra.convicted?.length ?? 0 }).catch((e) => log.error(`Verdict record ${c.ref}`, e));
     if (s) {
-      announce(s, `closed.${verdict}`, () => ({ ref: c.ref, name: c.accused }), verdict === 'guilty' || verdict === 'upheld' ? 'error' : 'success');
       endSession(s);
+      announce(s, `closed.${verdict}`, () => ({ ref: c.ref, name: c.accused }), verdict === 'guilty' || verdict === 'upheld' ? 'error' : 'success');
     }
     for (const cid of parties(done)) if (!s || !online(cid)) tell(cid, `closed.${verdict}`, { ref: c.ref, name: c.accused });
-    await payAid(done).catch((e) => log.error('legal aid', e));
+    if (!reservedDecision) await payAid(done).catch((e) => log.error(`Legal aid ${c.ref}`, e));
     staffLog('court verdict', c.accused, `${c.ref} ${verdict}`, by);
     sb.emit('wizengamot:closed', done);
     void paintBoards();
@@ -426,7 +445,8 @@ export async function register(sb: SpellBoxServerApi, options: CourtOptions = {}
 
   async function adjourn(s: Session, by: string, why: 'bench' | 'left' | 'stopping') {
     const c = await store.patch(s.caseRef, { status: 'filed', stage: null }, 'session');
-    await store.write(s.caseRef, by, 'adjourned', '', { why });
+    if (!c) return;
+    await store.write(s.caseRef, by, 'adjourned', '', { why }).catch((e) => log.error(`Adjournment record ${s.caseRef}`, e));
     announce(s, why === 'left' ? 'session.adjournedLeft' : 'session.adjourned', () => ({ ref: s.caseRef }), 'warning');
     endSession(s);
     if (c) sb.emit('wizengamot:session', c, 'adjourned');
@@ -819,10 +839,10 @@ export async function register(sb: SpellBoxServerApi, options: CourtOptions = {}
     if (c.citizenId === p.citizenId || c.prosecutor?.citizenId === p.citizenId || c.defender?.citizenId === p.citizenId) return fail(tr(p, 'session.conflict'));
     if (c.kind === 'trial' && config.session.needsProsecutor && !c.prosecutor) return fail(tr(p, 'session.noProsecutor'));
     const where = i.room ? roomOf(String(i.room)) : roomOf(c.room);
-    if (sessions.has(where.name)) return fail(tr(p, 'session.roomBusy', { room: where.label }));
+    if (reserved.has(where.name)) return fail(tr(p, 'session.roomBusy', { room: where.label }));
     const mine = world.position(p.source);
     const bench = where.points.bench;
-    if (bench && mine && dist(mine, bench.position) > config.room.radius) return fail(tr(p, 'session.notAtBench', { room: where.label }));
+    if (bench && (!mine || !(dist(mine, bench.position) <= config.room.radius))) return fail(tr(p, 'session.notAtBench', { room: where.label }));
     const s: Session = {
       room: where.name, roomLabel: where.label, centre: bench?.position ?? mine, caseRef: c.ref, accusedId: c.citizenId, judgeId: p.citizenId, judgeName: fullName(p),
       stage: 'opening', startedAt: clock(), absent: false, chained: false, present: new Set(), objection: null, vote: null, voting: false, contempt: new Map(), lastOrder: 0,
@@ -837,10 +857,29 @@ export async function register(sb: SpellBoxServerApi, options: CourtOptions = {}
       if (!i.absent) return { ok: false, reason: tr(p, 'session.confirmAbsent', { name: c.accused }), confirmAbsent: true };
       s.absent = true;
     }
-    const now = await store.patch(c.ref, { status: 'session', stage: 'opening', room: where.name, judge: s.judgeName }, 'filed');
-    if (!now) return fail(tr(p, 'session.already'));
-    sessions.set(where.name, s);
-    await store.write(c.ref, s.judgeName, 'opened', '', { room: where.label, absent: s.absent ? 1 : 0 });
+    const people = new Set([s.judgeId, ...parties(c)]);
+    if ([...reserved.values()].some((ids) => [...people].some((id) => ids.has(id)))) return fail(tr(p, 'session.busy'));
+    reserved.set(s.room, people);
+    let now: CourtCase | undefined;
+    try {
+      now = await store.patch(c.ref, { status: 'session', stage: 'opening', room: where.name, judge: s.judgeName }, 'filed');
+      if (!now || now.status !== 'session') return fail(tr(p, 'session.already'));
+      const judge = online(s.judgeId);
+      const accused = online(s.accusedId);
+      if (!judge || judge.source !== p.source || !can(judge, c.kind === 'appeal' ? 'overturn' : 'preside') ||
+          (bench && !inRoom(s, judge)) || (!!accused && inRoom(s, accused)) === s.absent ||
+          parties(now).some((id) => !people.has(id)) || (config.session.needsProsecutor && c.kind === 'trial' && !now.prosecutor)) {
+        return fail(tr(p, 'session.conflict'));
+      }
+      sessions.set(s.room, s);
+    } finally {
+      if (sessions.get(s.room) !== s) {
+        reserved.delete(s.room);
+        await store.patch(c.ref, { status: 'filed', stage: null, room: c.room, judge: c.judge }, 'session')
+          .catch((e) => log.error(`Opening rollback ${c.ref}`, e));
+      }
+    }
+    await store.write(c.ref, s.judgeName, 'opened', '', { room: where.label, absent: s.absent ? 1 : 0 }).catch((e) => log.error(`Opening record ${c.ref}`, e));
     announce(s, 'session.opened', () => ({ ref: c.ref, name: c.accused, judge: s.judgeName, room: where.label }), 'warning');
     for (const cid of parties(c)) { const o = online(cid); if (o && !inRoom(s, o)) o.notify(tr(o, 'session.openedAway', { ref: c.ref, room: where.label }), 'warning'); }
     await tick();
@@ -984,32 +1023,74 @@ export async function register(sb: SpellBoxServerApi, options: CourtOptions = {}
     const needsVote = voteNeeded(s, c);
     if (needsVote && !s.vote) return fail(tr(p, 'vote.needed'));
 
+    // Only the caller that moved session -> review can perform effects. A crash leaves
+    // the case off the docket with the last attempted operation for reconciliation.
+    const decide = async (verdict: NonNullable<CourtCase['verdict']>, details: Record<string, unknown>,
+      apply: (step: <T>(name: string, run: () => T | Promise<T>) => Promise<T>) => Promise<NonNullable<Parameters<typeof finish>[3]>>) => {
+      const audit = { by, judgment, verdict, details, pending: '', failed: false, results: {} as Record<string, unknown> };
+      let status = 'review';
+      const step = async <T>(name: string, run: () => T | Promise<T>): Promise<T> => {
+        audit.pending = name;
+        await store.transition(c.ref, status, status, audit);
+        const result = await run();
+        audit.results[name] = result ?? true;
+        audit.pending = '';
+        if (result === false || (result && typeof result === 'object' && 'ok' in result && !result.ok)) {
+          audit.failed = true;
+          log.error(`Court effect rejected: ${c.ref} ${name}`, result);
+        }
+        await store.transition(c.ref, status, status, audit);
+        return result;
+      };
+      if (sessionOf(c.ref) !== s) return fail(tr(p, 'case.none'));
+      let claimed = false;
+      try {
+        await store.transition(c.ref, 'session', 'review', audit);
+        claimed = true;
+        const extra = await apply(step);
+        const done = await finish(c, verdict, by, { judgment, ...extra }, true);
+        if (!done) throw new Error('Verdict close rejected');
+        status = 'closed';
+        if (done.defender && config.defence.legalAid > 0) await step(`aid ${done.defender.citizenId} ${config.defence.legalAid}`, () => payAid(done));
+        if (!audit.failed) return back(p, c.ref);
+      } catch (e) {
+        log.error(`Court reconciliation required: ${c.ref} ${audit.pending}`, e);
+      } finally {
+        if (claimed) endSession(s);
+      }
+      return fail(`Court review required (${c.ref})`);
+    };
+
     if (c.kind === 'appeal') {
       const overturn = !!i.overturn;
       if (needsVote && (s.vote!.result === 'clear') !== overturn) return fail(tr(p, 'vote.against'));
-      if (!overturn) { const done = await finish(c, 'upheld', by, { judgment }); return done ? back(p, c.ref) : fail(tr(p, 'case.none')); }
-      const r = await a.pardon(c.sourceCaseRef ?? '', undefined, signed(p));
-      if (!r.ok) return r;
-      if (config.appeals.refundFines && r.record.finePaid > 0) {
-        const target = online(c.citizenId);
-        const reason = target ? tr(target, 'appeal.refundLedger', { ref: c.ref }) : sb.i18n.t(sb.i18n.default, 'court.appeal.refundLedger', { ref: c.ref });
-        if (target) target.money.add('gringotts', r.record.finePaid, reason); else await sb.money.addOffline(c.citizenId, 'gringotts', r.record.finePaid, reason);
-      }
-      const done = await finish(c, 'overturned', by, { judgment, aurorCaseRef: r.record.ref });
-      return done ? back(p, c.ref) : fail(tr(p, 'case.none'));
+      if (!overturn) return decide('upheld', {}, async () => ({}));
+      return decide('overturned', { source: c.sourceCaseRef }, async (step) => {
+        const r = await step('pardon', () => a.pardon(c.sourceCaseRef ?? '', undefined, signed(p)));
+        if (!r.ok) throw new Error(r.reason);
+        if (config.appeals.refundFines && r.record.finePaid > 0) {
+          await step(`refund ${c.citizenId} gringotts ${r.record.finePaid}`, () => {
+            const target = online(c.citizenId);
+            const reason = target ? tr(target, 'appeal.refundLedger', { ref: c.ref }) : sb.i18n.t(sb.i18n.default, 'court.appeal.refundLedger', { ref: c.ref });
+            return target ? target.money.add('gringotts', r.record.finePaid, reason) : sb.money.addOffline(c.citizenId, 'gringotts', r.record.finePaid, reason);
+          });
+        }
+        return { aurorCaseRef: r.record.ref };
+      });
     }
 
     const convicted = Array.isArray(i.convicted) ? [...new Set(i.convicted.map(String))].filter((id) => c.charges.includes(id)) : [];
     if (needsVote && (s.vote!.result === 'convict') !== convicted.length > 0) return fail(tr(p, 'vote.against'));
     const target = online(c.citizenId);
     if (!convicted.length) {
-      // Cleared. Unless the bench says otherwise they walk out: ropes off, wand back.
-      if (i.release !== false && target) {
-        unchain(s);
-        try { if (a.isRestrained(target)) a.release(target); if (!a.hasWand(target)) a.returnWand(target); } catch (e) { log.error('releasing the accused', e); }
-      }
-      const done = await finish(c, 'not_guilty', by, { judgment });
-      return done ? back(p, c.ref) : fail(tr(p, 'case.none'));
+      return decide('not_guilty', { release: i.release !== false }, async (step) => {
+        if (i.release !== false && target) {
+          unchain(s);
+          if (a.isRestrained(target)) await step('release', () => a.release(target));
+          if (!a.hasWand(target)) await step('wand', () => a.returnWand(target));
+        }
+        return {};
+      });
     }
 
     const outcome = String(i.outcome ?? '') as AurorCase['outcome'];
@@ -1028,20 +1109,17 @@ export async function register(sb: SpellBoxServerApi, options: CourtOptions = {}
       if (cap < 1) return fail(tr(p, 'sentence.noTime'));
       minutes = Math.min(cap, Math.max(1, Number.isFinite(askedTime) ? askedTime : carriesTime));
     } else if (outcome === 'cell' && Number.isFinite(askedTime)) minutes = Math.max(1, askedTime);
-    // The chair lets go first, or it would hold them in the dock while the Aurors took them away.
-    const wasChained = s.chained;
-    if (outcome === 'cell' || outcome === 'azkaban') unchain(s);
-    const r = await a.charge({ citizenId: c.citizenId, charges: convicted, outcome, notes: `Wizengamot ${c.ref}. ${judgment}`.trim().slice(0, 1000), minutes, cell: i.cell ? String(i.cell) : undefined, fine, as: signed(p) });
-    if (!r.ok) {
-      if (wasChained && target && !s.chained) { const dock = roomOf(s.room).points.dock?.position ?? world.position(target.source); if (dock && world.hold(target.source, CHAINS, dock, config.dock.radius)) s.chained = true; }
-      return r;
-    }
-    if (away && i.warrant && config.sentence.absentWarrant) {
-      const wr = await a.warrant({ citizenId: c.citizenId, charges: convicted, reason: `Wizengamot ${c.ref}`, as: signed(p) });
-      if (wr.ok) await store.write(c.ref, by, 'warrant', '', { ref: wr.warrant.ref });
-    }
-    const done = await finish(c, 'guilty', by, { judgment, convicted, sentence: { outcome, fine: r.record.fine, minutes: r.record.minutes }, aurorCaseRef: r.record.ref });
-    return done ? back(p, c.ref) : fail(tr(p, 'case.none'));
+    const warrant = away && !!i.warrant && config.sentence.absentWarrant;
+    return decide('guilty', { convicted, outcome, fine, minutes, warrant }, async (step) => {
+      if (outcome === 'cell' || outcome === 'azkaban') unchain(s);
+      const r = await step('charge', () => a.charge({ citizenId: c.citizenId, charges: convicted, outcome, notes: `Wizengamot ${c.ref}. ${judgment}`.trim().slice(0, 1000), minutes, cell: i.cell ? String(i.cell) : undefined, fine, as: signed(p) }));
+      if (!r.ok) throw new Error(r.reason);
+      if (warrant) {
+        const wr = await step('warrant', () => a.warrant({ citizenId: c.citizenId, charges: convicted, reason: `Wizengamot ${c.ref}`, as: signed(p) }));
+        if (wr.ok) await store.write(c.ref, by, 'warrant', '', { ref: wr.warrant.ref }).catch((e) => log.error(`Warrant record ${c.ref}`, e));
+      }
+      return { convicted, sentence: { outcome, fine: r.record.fine, minutes: r.record.minutes }, aurorCaseRef: r.record.ref };
+    });
   }, 1);
 
   /* ---- the heads of the bench and of chambers: hiring, ranks, letting go ---- */
@@ -1109,7 +1187,7 @@ export async function register(sb: SpellBoxServerApi, options: CourtOptions = {}
       const name = slug(args[1] ?? '');
       const point = args[2]?.toLowerCase();
       if (!name) return chat(source, USAGE);
-      if (sessions.has(name)) return chat(source, 'That courtroom is sitting right now. Try again when the hearing is over.');
+      if (reserved.has(name)) return chat(source, 'That courtroom is sitting right now. Try again when the hearing is over.');
       const n = await store.removePlace(name, point);
       places = await store.places();
       return chat(source, n ? `Removed ${n} point(s) from ${name}.` : `Nothing called that in ${name}.`);

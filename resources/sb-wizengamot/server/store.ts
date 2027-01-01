@@ -141,28 +141,63 @@ export class CourtStore {
             .execute();
         },
       },
+      '005_decisions': {
+        async up(d: any) {
+          await d.schema.alterTable('sb_wizengamot_cases').addColumn('audit', 'text').execute();
+          await d.schema.alterTable('sb_wizengamot_cases').addColumn('fee', 'text').execute();
+          // Preserve historical judgments. A decided appeal takes precedence over a pending one.
+          const rows = await d.selectFrom('sb_wizengamot_cases').selectAll().where('kind', '=', 'appeal').orderBy('id').execute();
+          const seen = new Map<string, string>();
+          for (const row of rows.sort((a: any, b: any) => Number(b.status === 'closed') - Number(a.status === 'closed'))) {
+            const source = row.source_case?.trim().toUpperCase();
+            if (!source) continue;
+            const original = seen.get(source);
+            if (!original) seen.set(source, row.ref);
+            const changes = original ? {
+              source_case: null, audit: JSON.stringify({ duplicate: source, original, reviewFee: true }),
+              ...(row.status === 'closed' ? {} : { status: 'closed', stage: null, verdict: 'dismissed', closed_at: new Date().toISOString(), judgment: 'Duplicate of ' + original }),
+            } : { source_case: source };
+            await d.updateTable('sb_wizengamot_cases').set(changes).where('id', '=', row.id).execute();
+          }
+          await d.schema.createIndex('sb_wizengamot_source').unique().on('sb_wizengamot_cases').column('source_case').execute();
+        },
+      },
     });
+  }
+
+  async reviews() {
+    return this.db.selectFrom('sb_wizengamot_cases').select(['ref', 'audit', 'fee'])
+      .where((eb: any) => eb.or([eb('status', 'in', ['pending', 'review']), eb('audit', 'like', '%"reviewFee":true%'), eb('audit', 'like', '%"failed":true%'), eb('audit', 'like', '%"pending":"aid %')])).execute();
+  }
+
+  async transition(ref: string, from: string, status: string, audit: unknown) {
+    const result = await this.db.updateTable('sb_wizengamot_cases').set({ status, audit: JSON.stringify(audit) })
+      .where('ref', '=', ref).where('status', '=', from).executeTakeFirst();
+    if (!Number(result.numUpdatedRows)) throw new Error('Court transition rejected: ' + ref);
+  }
+
+  async cancelFee(ref: string) {
+    await this.db.deleteFrom('sb_wizengamot_cases').where('ref', '=', ref).where('status', '=', 'pending').execute();
   }
 
   /* ---------------- cases ---------------- */
 
-  async addCase(c: { kind: CourtCase['kind']; citizenId: string; accused: string; charges: string[]; summary: string; filedBy: string; filedByCitizenId: string | null; sourceCaseRef: string | null }): Promise<CourtCase> {
-    const ref = newRef('T');
+  async addCase(c: { kind: CourtCase['kind']; citizenId: string; accused: string; charges: string[]; summary: string; filedBy: string; filedByCitizenId: string | null; sourceCaseRef: string | null }, ref = newRef('T'), fee?: unknown): Promise<CourtCase> {
     await this.db.insertInto('sb_wizengamot_cases').values({
       ref, kind: c.kind, citizen_id: c.citizenId, accused: c.accused.slice(0, 80), charges: JSON.stringify(c.charges.slice(0, 30)), summary: c.summary.slice(0, 1000),
-      filed_by: c.filedBy.slice(0, 80), filed_by_citizen: c.filedByCitizenId, source_case: c.sourceCaseRef, status: 'filed', convicted: '[]', judgment: '', created_at: this.now(),
+      filed_by: c.filedBy.slice(0, 80), filed_by_citizen: c.filedByCitizenId, source_case: c.sourceCaseRef?.trim().toUpperCase() ?? null, status: fee ? 'pending' : 'filed', fee: fee ? JSON.stringify(fee) : null, convicted: '[]', judgment: '', created_at: this.now(),
     }).execute();
-    return (await this.caseByRef(ref))!;
+    return (await this.caseByRef(ref, true))!;
   }
 
-  async caseByRef(ref: string): Promise<CourtCase | undefined> {
+  async caseByRef(ref: string, internal = false): Promise<CourtCase | undefined> {
     const r = await this.db.selectFrom('sb_wizengamot_cases').selectAll().where('ref', '=', String(ref ?? '').trim().toUpperCase()).executeTakeFirst();
-    return r ? toCase(r) : undefined;
+    return r && (internal || !['pending', 'review'].includes(r.status)) ? toCase(r) : undefined;
   }
 
   /** Everything not closed, oldest first: that's the order the court hears them in. */
   async open(limit = 200): Promise<CourtCase[]> {
-    const rows = await this.db.selectFrom('sb_wizengamot_cases').selectAll().where('status', '!=', 'closed').orderBy('id', 'asc').limit(limit).execute();
+    const rows = await this.db.selectFrom('sb_wizengamot_cases').selectAll().where('status', 'in', ['session', 'filed']).orderBy('id', 'asc').limit(limit).execute();
     return rows.map(toCase);
   }
 
@@ -172,7 +207,7 @@ export class CourtStore {
   }
 
   async casesFor(citizenId: string, limit = 50): Promise<CourtCase[]> {
-    const rows = await this.db.selectFrom('sb_wizengamot_cases').selectAll().where('citizen_id', '=', citizenId).orderBy('id', 'desc').limit(limit).execute();
+    const rows = await this.db.selectFrom('sb_wizengamot_cases').selectAll().where('citizen_id', '=', citizenId).where('status', 'not in', ['pending', 'review']).orderBy('id', 'desc').limit(limit).execute();
     return rows.map(toCase);
   }
 
@@ -183,7 +218,7 @@ export class CourtStore {
   }
 
   /** Changes a case that `from` says is still where the caller thinks it is. Undefined when someone got there first. */
-  async patch(ref: string, p: CasePatch, from?: CourtCase['status']): Promise<CourtCase | undefined> {
+  async patch(ref: string, p: CasePatch, from?: CourtCase['status'] | 'review'): Promise<CourtCase | undefined> {
     const set: Record<string, unknown> = {};
     if ('prosecutor' in p) { set.prosecutor_citizen = p.prosecutor?.citizenId ?? null; set.prosecutor_name = p.prosecutor?.name.slice(0, 80) ?? null; }
     if ('defender' in p) { set.defender_citizen = p.defender?.citizenId ?? null; set.defender_name = p.defender?.name.slice(0, 80) ?? null; }
@@ -203,6 +238,7 @@ export class CourtStore {
     const key = String(ref ?? '').trim().toUpperCase();
     let q = this.db.updateTable('sb_wizengamot_cases').set(set).where('ref', '=', key);
     if (from) q = q.where('status', '=', from);
+    else q = q.where('status', 'in', ['filed', 'session']);
     const r = await q.executeTakeFirst();
     if (from && Number(r?.numUpdatedRows ?? 0) < 1) return undefined;
     return this.caseByRef(key);
