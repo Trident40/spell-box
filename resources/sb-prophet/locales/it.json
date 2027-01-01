@@ -99,7 +99,7 @@
   "prophet.ui.confirm": "Conferma",
   "prophet.ui.cancel": "Annulla",
   "prophet.ui.back": "Indietro",
-  "prophet.ui.keys": "1-6 pagine · Esc chiude",
+  "prophet.ui.keys": "1-{count} pagine · Esc chiude",
   "prophet.ui.ear.left": "Il quotidiano più ammaliante del mondo magico",
   "prophet.ui.ear.right": "Via gufo fino alla tua tavola della colazione",
   "prophet.ui.issue": "Edizione n. {number}",

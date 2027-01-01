@@ -48,6 +48,9 @@ const page = deskEl.querySelector('.page') as HTMLElement;
 
 let mode: 'paper' | 'newsroom' = 'paper';
 let busy = false;
+let session = 0;
+let selection = 0;
+let teardown: ReturnType<typeof setTimeout> | undefined;
 
 /* ---------------- talking to the client ---------------- */
 
@@ -110,6 +113,9 @@ function dialog(opts: { title?: string; body: Kid[]; confirm?: string; input?: b
       el('div', { class: 'row end' }, button(t('prophet.ui.cancel'), 'btn-ghost', () => done(null)), yes),
     ));
     shade.addEventListener('mousedown', (e) => { if (e.target === shade) done(null); });
+    if (opts.input) box.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing && closeDialog === done) { e.preventDefault(); yes.click(); }
+    });
     closeDialog = done;
     root.append(shade);
     (opts.input ? box : yes).focus();
@@ -130,10 +136,12 @@ const why = (r: any) => r?.reason ?? t(r?.slow ? 'prophet.ui.slow' : 'prophet.ui
 /** One request at a time. Shows why it failed, keeps a fresh newsroom when one comes back, and says the server's own words when it has some. */
 async function act(name: string, input: unknown, success?: (r: any) => string): Promise<any> {
   if (busy) return null;
+  const opened = session;
   busy = true;
   root.classList.add('busy');
   try {
     const r = await call(name, input);
+    if (opened !== session) return null;
     if (!r?.ok) { toast(why(r), 'err'); return r; }
     if (r.state) room = r.state;
     const said = success ? success(r) : r.message;
@@ -309,9 +317,12 @@ function drawCounter(v: PaperView) {
 
 async function openEdition(number: number, stand: string | null) {
   if (busy) return;
+  const opened = session;
   busy = true;
   try {
+    const request = ++selection;
     const r = await call('read', { edition: number, ...(stand ? { stand } : {}) });
+    if (request !== selection) return;
     if (!r?.ok) { toast(why(r), 'err'); return; }
     paper = r.view;
     leaf = 0;
@@ -387,7 +398,8 @@ function drawRail() {
     room.me.barred ? ribbon(t('prophet.ui.barred'), 'red', 'lock') : null,
   );
   const nav = deskEl.querySelector('.tabs') as HTMLElement;
-  fill(nav, ...tabsFor().map((x, i) => {
+  const tabs = tabsFor();
+  fill(nav, ...tabs.map((x, i) => {
     const count = x.count?.() ?? 0;
     const b = el('button', { class: `tab${tab === x.id ? ' on' : ''}`, type: 'button', title: `${t(`prophet.ui.tab.${x.id}`)} (${i + 1})` },
       glyph(x.icon), el('span', { class: 'label' }, t(`prophet.ui.tab.${x.id}`)), count ? el('span', { class: 'sb-seal' }, String(count)) : el('kbd', {}, String(i + 1)));
@@ -395,7 +407,7 @@ function drawRail() {
     b.addEventListener('click', () => void go(x.id));
     return b;
   }));
-  (deskEl.querySelector('.keys') as HTMLElement).textContent = t('prophet.ui.keys');
+  (deskEl.querySelector('.keys') as HTMLElement).textContent = t('prophet.ui.keys', { count: tabs.length });
 }
 
 const storyRow = (s: Story, onOpen: () => void, ...extra: Kid[]) => {
@@ -434,15 +446,17 @@ function drawStories() {
   );
 }
 
-async function fetchStory(id: number): Promise<FullStory | null> {
+async function fetchStory(id: number, request: number): Promise<FullStory | null> {
   const r = await call('story', { id });
+  if (request !== selection) return null;
   if (!r?.ok) { toast(why(r), 'err'); return null; }
   return r.story as FullStory;
 }
 
 async function openMine(s: Story) {
-  const full = await fetchStory(s.id);
-  if (!full) return;
+  const request = ++selection;
+  const full = await fetchStory(s.id, request);
+  if (request !== selection || full?.id !== s.id) return;
   if ((s.status === 'draft' || s.status === 'returned') && can('write')) startWriting(full);
   else { over = { kind: 'proof', story: full }; drawRoom(true); }
 }
@@ -675,8 +689,9 @@ function drawProof(s: FullStory) {
 /* ---------------- the editors' desk ---------------- */
 
 async function openProof(s: Story) {
-  const full = await fetchStory(s.id);
-  if (!full) return;
+  const request = ++selection;
+  const full = await fetchStory(s.id, request);
+  if (request !== selection || full?.id !== s.id) return;
   previewOf = null;
   over = { kind: 'proof', story: full };
   drawRoom(true);
@@ -744,7 +759,9 @@ let pressTouched = false;
 /* ---------------- the archive ---------------- */
 
 async function openArchive(e: EditionRow) {
+  const request = ++selection;
   const r = await call('edition', { number: e.number });
+  if (request !== selection) return;
   if (!r?.ok) { toast(why(r), 'err'); return; }
   over = { kind: 'edition', edition: r.edition, stories: r.articles };
   drawRoom(true);
@@ -783,7 +800,9 @@ function drawEdition(e: EditionRow, stories: Story[]) {
     if (r?.ok) await openArchive(e);
   };
   const read = async () => {
+    const request = ++selection;
     const r = await call('read', { edition: e.number });
+    if (request !== selection) return;
     if (!r?.ok) { toast(why(r), 'err'); return; }
     paper = r.view; leaf = 0; fromNewsroom = true;
     showPaper();
@@ -867,6 +886,7 @@ function drawOffice() {
 }
 
 function drawRoom(top = false) {
+  if (top) selection++;
   if (!room) return;
   if (!tabsFor().some((x) => x.id === tab)) tab = tabsFor()[0]?.id ?? 'archive';
   drawRail();
@@ -885,6 +905,7 @@ function drawRoom(top = false) {
  * ===================================================================================== */
 
 function showPaper() {
+  selection++;
   mode = 'paper';
   deskEl.hidden = true;
   reader.hidden = false;
@@ -901,6 +922,10 @@ function showNewsroom() {
 }
 
 on('open', (p: { mode: 'paper' | 'newsroom'; view?: PaperView; state?: Newsroom }) => {
+  clearTimeout(teardown);
+  session++;
+  selection++;
+  closeDialog?.(null);
   root.hidden = false;
   root.classList.remove('leaving');
   if (p.mode === 'paper' && p.view) { paper = p.view; leaf = 0; fromNewsroom = false; showPaper(); }
@@ -910,8 +935,11 @@ on('open', (p: { mode: 'paper' | 'newsroom'; view?: PaperView; state?: Newsroom 
 on('close', () => {
   if (root.hidden) return;
   closeDialog?.(null);
+  session++;
+  selection++;
+  clearTimeout(teardown);
   root.classList.add('leaving');
-  setTimeout(() => { root.hidden = true; root.classList.remove('leaving'); fill(sheet); fill(page); }, 260);
+  teardown = setTimeout(() => { root.hidden = true; root.classList.remove('leaving'); fill(sheet); fill(page); }, 260);
 });
 
 async function wantClose() {
@@ -923,10 +951,9 @@ for (const b of Array.from(root.querySelectorAll('.close'))) b.addEventListener(
 root.querySelector('.veil')!.addEventListener('mousedown', () => { if (mode === 'paper') void wantClose(); });
 
 window.addEventListener('keydown', (e) => {
-  if (root.hidden) return;
+  if (root.hidden || root.classList.contains('leaving')) return;
   if (closeDialog) {
     if (e.key === 'Escape') { e.preventDefault(); closeDialog(null); }
-    else if (e.key === 'Enter' && !(e.target as HTMLElement)?.isContentEditable) { e.preventDefault(); (root.querySelector('.ask .btn-gold') as HTMLButtonElement | null)?.click(); }
     return;
   }
   if (e.key === 'Escape') {

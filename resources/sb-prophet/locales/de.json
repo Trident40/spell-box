@@ -99,7 +99,7 @@
   "prophet.ui.confirm": "Bestätigen",
   "prophet.ui.cancel": "Abbrechen",
   "prophet.ui.back": "Zurück",
-  "prophet.ui.keys": "1-6 Seiten · Esc schließt",
+  "prophet.ui.keys": "1-{count} Seiten · Esc schließt",
   "prophet.ui.ear.left": "Das betörende Blatt der Wahl in der Zaubererwelt",
   "prophet.ui.ear.right": "Per Eule an deinen Frühstückstisch",
   "prophet.ui.issue": "Ausgabe Nr. {number}",

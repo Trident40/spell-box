@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   formatCoins, getAdmin, getJobs, getOwlPost, onMenu, parseCoins,
   type ProphetArticleInfo, type ProphetEditionInfo, type Result, type SpellBoxJobsApi, type SpellBoxOwlPostApi, type SpellBoxPlayer,
@@ -10,7 +11,7 @@ import {
   type Block, type Picture, type Refusal, type Section,
 } from '../shared/article.js';
 import { DEFAULTS, ID, PROPHET_JOB, prophetSchema, type ProphetConfig, type Spot } from './config.js';
-import { createStore, prophetMigrations, type Article, type Ban, type Edition, type Stand } from './store.js';
+import { createStore, prophetMigrations, type Article, type Ban, type Edition, type Operation, type Stand } from './store.js';
 
 /** What sb-prophet needs from the game. main.ts has the real one; tests pass a fake (or none). */
 export interface ProphetWorld {
@@ -385,54 +386,109 @@ export async function register(sb: SpellBoxServerApi, options: ProphetOptions): 
 
   /* ---------------- going to press ---------------- */
 
-  const payWriters = async (stories: Article[], e: Edition) => {
-    for (const [i, a] of stories.entries()) {
-      const amount = config.pay.perArticle + (i === 0 ? config.pay.leadBonus : 0);
-      if (!a.authorId || amount <= 0) continue;
-      const online = sb.getPlayerByCitizenId(a.authorId);
-      if (online) {
-        online.money.add('gringotts', amount, tr(online, 'pay.reason', { number: e.number }));
-        online.notify(tr(online, i === 0 ? 'pay.lead' : 'pay.printed', { headline: a.headline, amount: coinText(online, amount), number: e.number }), 'success');
-      } else await sb.money.addOffline(a.authorId, 'gringotts', amount, sb.i18n.t(sb.i18n.default, 'prophet.pay.reason', { number: e.number }));
+  const report = (op: Operation, error: unknown) =>
+    log.error(`Prophet ${op.ref} (${op.phase}, ${op.citizen_id}, ${op.account}, ${op.amount} Knuts)`, error);
+
+  const refresh = async () => {
+    state.till = (await store.state()).till;
+    await reload();
+  };
+
+  // Claim before calling core. Only an explicit refusal makes a credit safe to repeat.
+  const credit = async (op: Operation) => {
+    await store.advance(op, 'credit');
+    const player = sb.getPlayerByCitizenId(op.citizen_id);
+    const key = op.kind === 'writer' ? 'pay.reason' : op.kind === 'owl' ? 'owl.reason' : 'buy.reason';
+    const reason = `${op.ref} ${sb.i18n.t(player?.source ?? sb.i18n.default, 'prophet.' + key, { number: op.edition })}`;
+    const paid = player ? player.money.add(op.account, op.amount, reason)
+      : await sb.money.addOffline(op.citizen_id, op.account, op.amount, reason);
+    if (paid === false) {
+      await store.advance(op, 'owed');
+      report(op, 'credit refused, still owed');
+      return;
+    }
+    if (paid !== true) throw new Error('Unconfirmed credit');
+    await store.advance(op, 'done');
+    if (player && op.kind === 'writer') {
+      const a = await store.article(op.article);
+      if (a && still(player)) player.notify(tr(player, a.position === 0 ? 'pay.lead' : 'pay.printed',
+        { headline: a.headline, amount: coinText(player, op.amount), number: op.edition }), 'success');
     }
   };
 
-  /** Brings the new edition to everyone who asked for it by owl, and takes the cover price from their vault. */
+  const recover = async (citizenId?: string, issue?: number) => {
+    for (const op of await store.pending(citizenId)) {
+      if (issue !== undefined && (op.kind !== 'writer' || op.edition !== issue)) continue;
+      try {
+        if (op.phase === 'owed') await credit(op);
+        else if (op.phase === 'sold' || op.phase === 'release') {
+          await store.post(op);
+          await refresh();
+        } else report(op, 'outcome unknown, reconcile manually before retrying');
+      } catch (err) { report(op, err); }
+    }
+  };
+  await recover();
+
+  const sell = async (e: Edition, citizenId: string, account: Operation['account'], reason: string,
+    deliver: () => Promise<boolean>, buyer?: SpellBoxPlayer) => {
+    const op: Operation = {
+      ref: buyer ? 'stand-' + randomUUID() : `owl-${e.number}-${citizenId}`,
+      kind: buyer ? 'stand' : 'owl', phase: 'debit', citizen_id: citizenId, account, amount: e.price, edition: e.number, article: 0,
+    };
+    try {
+      if (buyer && (await store.pending(citizenId)).some((r) => r.edition === e.number && (r.kind === 'stand' || r.kind === 'owl'))) return 'blocked';
+      await store.begin(op);
+      if (e.price) {
+        const player = sb.getPlayerByCitizenId(citizenId);
+        const memo = op.ref + ' ' + reason;
+        let paid = buyer ? still(buyer) && buyer.money.remove(account, e.price, memo)
+          : player ? player.money.remove(account, e.price, memo) : await sb.money.addOffline(citizenId, account, -e.price, memo);
+        if (paid === false && !buyer && player) {
+          op.account = 'purse';
+          await store.advance(op, 'fallback');
+          paid = still(player) && player.money.remove('purse', e.price, memo);
+        }
+        if (paid === false) {
+          await store.advance(op, 'done');
+          return 'short';
+        }
+        if (paid !== true) throw new Error('Unconfirmed debit');
+      }
+      await store.advance(op, 'delivery');
+      const arrived = await deliver();
+      if (arrived === false) {
+        await store.advance(op, e.price ? 'owed' : 'done');
+        if (e.price) await credit(op);
+        return 'blocked';
+      }
+      if (arrived !== true) throw new Error('Unconfirmed delivery');
+      await store.advance(op, 'sold');
+      await store.post(op);
+      await refresh();
+      return 'sold';
+    } catch (err) {
+      report(op, err);
+      return 'blocked';
+    }
+  };
+
   const deliver = async (e: Edition) => {
-    if (!config.subscriptions || !subscribers.size) return;
-    let delivered = 0;
+    if (!config.subscriptions) return;
     for (const citizenId of [...subscribers]) {
       const online = sb.getPlayerByCitizenId(citizenId);
-      const lang = online ? online.language() : sb.i18n.default;
-      const text = (key: string, vars?: TranslationVars) => sb.i18n.t(online ? online.source : lang, `prophet.${key}`, vars);
-      const reason = text('owl.reason', { number: e.number });
       const owl = owlPost();
-      // Nowhere to leave it: they're away and there's no owl post. Nothing is charged.
       if (!owl && !online) continue;
-      let paid = e.price === 0;
-      if (!paid && online) paid = online.money.remove('gringotts', e.price, reason) || online.money.remove('purse', e.price, reason);
-      else if (!paid) paid = await sb.money.addOffline(citizenId, 'gringotts', -e.price, reason);
-      if (!paid) { online?.notify(text('owl.unpaid', { number: e.number }), 'error'); continue; }
-      let arrived = false;
-      try {
-        if (owl) arrived = (await owl.send({ from: { name: text('masthead') }, to: citizenId, subject: text('owl.subject', { number: e.number }), body: text('owl.body', { headline: e.headline }), items: [{ name: PAPER_ITEM, count: 1, metadata: copyFor(e) }] })).ok;
-        else if (online && still(online)) arrived = online.items.add(PAPER_ITEM, 1, copyFor(e));
-      } catch (err) { log.error('delivering the paper', err); }
-      if (!arrived) {
-        if (e.price > 0) { if (online && still(online)) online.money.add('gringotts', e.price, reason); else await sb.money.addOffline(citizenId, 'gringotts', e.price, reason); }
-        continue;
-      }
-      delivered++;
-      if (online && !owl) online.notify(text('owl.arrived', { number: e.number }), 'success');
+      const text = (key: string, vars?: TranslationVars) => sb.i18n.t(online?.source ?? sb.i18n.default, `prophet.${key}`, vars);
+      const result = await sell(e, citizenId, 'gringotts', text('owl.reason', { number: e.number }), async () => {
+        if (owl) return (await owl.send({ from: { name: text('masthead') }, to: citizenId, subject: text('owl.subject', { number: e.number }), body: text('owl.body', { headline: e.headline }), items: [{ name: PAPER_ITEM, count: 1, metadata: copyFor(e) }] })).ok;
+        return !!online && still(online) && online.items.add(PAPER_ITEM, 1, copyFor(e));
+      });
+      if (result === 'short') online?.notify(text('owl.unpaid', { number: e.number }), 'error');
+      if (result !== 'sold') continue;
+      if (online && !owl && still(online)) online.notify(text('owl.arrived', { number: e.number }), 'success');
       sb.emit('prophet:bought', online ?? null, e.number, e.price, null);
     }
-    if (!delivered) return;
-    await desk(async () => {
-      state.till += delivered * e.price;
-      await store.saveState(state);
-      await store.addSold(e.number, delivered);
-      await reload();
-    });
   };
 
   const publish = (p: SpellBoxPlayer | null, order: unknown, byName: string) => desk(async () => {
@@ -450,14 +506,14 @@ export async function register(sb: SpellBoxServerApi, options: ProphetOptions): 
       if (!a || a.status !== 'approved') return say('press.changed');
       stories.push(a);
     }
-    const edition = await store.publish({ headline: stories[0]!.headline, publishedBy: byName, price: price() }, stories.map((a) => a.id));
+    const edition = await store.publish({ headline: stories[0]!.headline, publishedBy: byName, price: price() }, stories, config.pay);
     await reload();
-    await payWriters(stories, edition);
+    await recover(undefined, edition.number);
     const done: ProphetEditionInfo = { ...edition, articles: stories.map((a) => ({ ...info(a), status: 'published' as const, edition: edition.number })) };
     if (config.edition.announce) for (const o of sb.getPlayers()) o.notify(tr(o, 'press.out', { number: edition.number, headline: edition.headline }), 'info');
     adminLog('prophet edition', `No. ${edition.number}`, `"${edition.headline}", ${stories.length} stor${stories.length === 1 ? 'y' : 'ies'}`, byName);
     sb.emit('prophet:published', done);
-    later('delivering the paper', deliver(edition));
+    later('delivering the paper', desk(() => deliver(edition)));
     return { ok: true as const, edition: done, message: p ? tr(p, 'press.done', { number: edition.number }) : '', state: p ? await newsroomState(p) : null };
   });
 
@@ -499,15 +555,9 @@ export async function register(sb: SpellBoxServerApi, options: ProphetOptions): 
     if (held(p).includes(e.number)) return no(p, 'stand.have');
     const account = i.pay === 'gringotts' ? 'gringotts' : 'purse';
     const reason = tr(p, 'buy.reason', { number: e.number });
-    if (e.price > 0 && !p.money.remove(account, e.price, reason)) return no(p, 'buy.short', { price: coinText(p, e.price) });
-    if (!p.items.add(PAPER_ITEM, 1, copyFor(e))) {
-      if (e.price > 0) p.money.add(account, e.price, reason);
-      return no(p, 'buy.full');
-    }
-    state.till += e.price;
-    await store.saveState(state);
-    await store.addSold(e.number, 1);
-    await reload();
+    const result = await sell(e, p.citizenId, account, reason, async () => still(p) && p.items.add(PAPER_ITEM, 1, copyFor(e)), p);
+    if (result === 'short') return no(p, 'buy.short', { price: coinText(p, e.price) });
+    if (result !== 'sold') return no(p, 'buy.full');
     sb.emit('prophet:bought', p, e.number, e.price, s.id);
     const fresh = recent.find((x) => x.number === e.number) ?? e;
     return { ok: true as const, message: tr(p, 'buy.done', { number: e.number }), view: await paperView(p, fresh, s) };
@@ -542,18 +592,36 @@ export async function register(sb: SpellBoxServerApi, options: ProphetOptions): 
     if (!can(p, 'manage')) return no(p, 'noPower');
     const n = knuts(i.price);
     if (n === null || n < 0 || n > config.maxPrice) return no(p, 'price.bad', { max: coinText(p, config.maxPrice) });
+    await store.savePrice(n);
     state.price = n;
-    await store.saveState(state);
     return { ok: true, message: tr(p, 'price.set', { price: coinText(p, n) }), state: await newsroomState(p) };
   }), 2);
   callback('till', (p, i) => desk(async () => {
     if (!can(p, 'till')) return no(p, 'noPower');
     const n = knuts(i.amount);
-    if (n === null || n <= 0 || n > state.till) return no(p, 'till.bad');
-    if (!p.money.add('gringotts', n, tr(p, 'till.reason'))) return no(p, 'till.bad');
-    state.till -= n;
-    await store.saveState(state);
-    adminLog('prophet till', fullName(p), formatCoins(n, 'short'), fullName(p));
+    if (n === null || !Number.isSafeInteger(n) || n <= 0 || n > state.till) return no(p, 'till.bad');
+    const op: Operation = {
+      ref: 'till-' + randomUUID(), kind: 'till', phase: 'credit', citizen_id: p.citizenId,
+      amount: n, account: 'gringotts', edition: 0, article: 0,
+    };
+    try {
+      await store.begin(op);
+      state.till -= n;
+      const paid = still(p) && can(p, 'till') && p.money.add('gringotts', n, op.ref + ' ' + tr(p, 'till.reason'));
+      if (paid === false) {
+        await store.advance(op, 'release');
+        await store.post(op);
+        await refresh();
+        return no(p, 'till.bad');
+      }
+      if (paid !== true) throw new Error('Unconfirmed till credit');
+      await store.advance(op, 'done');
+    } catch (err) {
+      report(op, err);
+      await refresh();
+      return no(p, 'till.bad');
+    }
+    adminLog('prophet till', fullName(p), op.ref + ' ' + formatCoins(n, 'short'), fullName(p));
     return { ok: true, message: tr(p, 'till.done', { amount: coinText(p, n) }), state: await newsroomState(p) };
   }), 1);
   callback('edition', async (p, i) => {
@@ -618,7 +686,10 @@ export async function register(sb: SpellBoxServerApi, options: ProphetOptions): 
     return { ok: true, message: tr(p, 'staff.offered', { name: fullName(t) }) };
   }, 2);
 
-  sb.on('player:loaded', (p: SpellBoxPlayer) => pushState(p));
+  sb.on('player:loaded', (p: SpellBoxPlayer) => {
+    pushState(p);
+    later('recovering Prophet payments', desk(() => recover(p.citizenId)));
+  });
   sb.on('player:jobChanged', (p: SpellBoxPlayer) => pushState(p));
   sb.on('player:dutyChanged', (p: SpellBoxPlayer) => pushState(p));
 
@@ -766,7 +837,7 @@ export async function register(sb: SpellBoxServerApi, options: ProphetOptions): 
       case 'price': {
         const n = rest.length ? parseCoins(rest.join(' ')) : null;
         if (n === null || n < 0 || n > config.maxPrice) return say(source, `/prophetadmin price <amount up to ${formatCoins(config.maxPrice, 'short')}>, like 5k or 1s. It is ${formatCoins(price(), 'short')} now.`);
-        await desk(async () => { state.price = n; await store.saveState(state); });
+        await desk(async () => { await store.savePrice(n); state.price = n; });
         return say(source, `The next edition will cost ${formatCoins(n, 'short')}.`);
       }
       case 'till':

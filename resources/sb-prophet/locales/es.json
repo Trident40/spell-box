@@ -99,7 +99,7 @@
   "prophet.ui.confirm": "Confirmar",
   "prophet.ui.cancel": "Cancelar",
   "prophet.ui.back": "Volver",
-  "prophet.ui.keys": "1-6 páginas · Esc cierra",
+  "prophet.ui.keys": "1-{count} páginas · Esc cierra",
   "prophet.ui.ear.left": "El periódico más cautivador del mundo mágico",
   "prophet.ui.ear.right": "Por lechuza hasta tu mesa del desayuno",
   "prophet.ui.issue": "Edición n.º {number}",
