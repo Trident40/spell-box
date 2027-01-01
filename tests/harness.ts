@@ -89,7 +89,7 @@ export async function boot(options: { core?: Record<string, unknown>; school?: R
       if (r === 'sb-school') {
         // The school day runs on the wall clock, so tests that aren't about it switch it off.
         world.school = await registerSchool(remote, {
-          resourceDir: resourceDir(r), config: options.school ?? { day: { enabled: false } }, random: () => 0.6,
+          resourceDir: resourceDir(r), config: options.school ?? { day: { enabled: false } },
           ...(options.now ? { now: options.now } : {}), ...(options.places ? { places: options.places } : {}), ...(options.world ? { world: options.world } : {}),
           sortingRunning: () => !!exports['sb-sorting'], sortingCheckMs: 0,
         });

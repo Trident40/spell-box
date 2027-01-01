@@ -30,7 +30,6 @@ export interface SchoolOptions {
   resourceDir: string;
   /** Replace config/school.json (tests). */
   config?: unknown;
-  random?: () => number;
   /** Replace config/places.json (tests). */
   places?: unknown;
   /** Whether sb-sorting (the Sorting Hat) is running. Only used to tell an owner who still has the old `sorting` setting what to do. */
@@ -80,7 +79,6 @@ export function applySchoolPreset(config: SchoolConfig): SchoolConfig {
 
 export async function register(sb: SpellBoxServerApi, options: SchoolOptions): Promise<School> {
   const log = sb.logger('sb-school');
-  const random = options.random ?? Math.random;
   const config = applySchoolPreset(options.config !== undefined
     ? schoolConfigSchema.parse(options.config)
     : loadConfig(options.resourceDir, 'school', schoolConfigSchema, defaultSchool, (m) => log.info(m)));
