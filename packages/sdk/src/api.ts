@@ -192,6 +192,9 @@ export interface SpellBoxEvents {
   'owlpost:sent': [from: string | null, to: string, id: number];
   /** sb-owlpost: the recipient was notified in play or when loading their character. */
   'owlpost:delivered': [to: string, unread: number];
+  'ministry:issued': [holder: SpellBoxPlayer, record: Licence];
+  'ministry:revoked': [citizenId: string, kind: LicenceKind, recordId: string];
+  'ministry:exam': [citizenId: string, passed: boolean];
   'mirrors:ringing': [call: MirrorCall];
   'mirrors:connected': [call: MirrorCall];
   'mirrors:ended': [call: MirrorCall, reason: MirrorEnd];
@@ -1808,4 +1811,22 @@ export interface SpellBoxMirrorsApi {
   open(player: SpellBoxPlayer): Result;
   current(player: SpellBoxPlayer): MirrorCall | undefined;
   end(player: SpellBoxPlayer): Result;
+}
+
+export type LicenceKind = 'apparition' | 'broom' | 'trade';
+export interface Licence {
+  id: string;
+  citizenId: string;
+  kind: LicenceKind;
+  issuedAt: number;
+  expiresAt: number;
+  issuerId: string;
+  revokedAt: number | null;
+}
+export interface SpellBoxMinistryApi {
+  /** Synchronous, false until the character's register has loaded. */
+  has(player: SpellBoxPlayer, kind: LicenceKind): boolean;
+  /** Latest paper of each kind, including expired or revoked papers. */
+  list(player: SpellBoxPlayer): Licence[];
+  open(player: SpellBoxPlayer): void;
 }
