@@ -1,4 +1,5 @@
 import { formatCoins, getJobs, parseCoins, type GearSlot, type ItemDefinition, type Result, type ShopBuyCheck, type ShopInfo, type ShopPriceModifier, type SpellBoxPlayer, type SpellBoxJobsApi, type SpellBoxServerApi, type SpellBoxShopsApi, type SpellBoxThirdEyeApi, type TranslationVars } from '@spellbox/sdk';
+import { randomUUID } from 'node:crypto';
 import { loadConfig } from '@spellbox/sdk/config';
 import { locales } from '../locales/index.js';
 import { GARMENTS } from './clothing.js';
@@ -588,6 +589,25 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
 
   /* ---------------- selling to the shop ---------------- */
 
+  function paySeller(p: SpellBoxPlayer, amount: number, reason: string, reference: string) {
+    const before = p.money.get('purse');
+    let refused = false;
+    try {
+      const result = p.money.add('purse', amount, reason);
+      if (result === true) return 'paid';
+      refused = result === false;
+    } catch (e) {
+      log.error(`Seller payout threw ${reference} amount=${amount}`, e);
+    }
+    // A lost reply can follow a successful credit. Only an explicit refusal
+    // with no balance change is safe to compensate or retry.
+    const delta = p.money.get('purse') - before;
+    if (delta === amount) return 'paid';
+    if (refused && delta === 0) return 'refused';
+    log.error(`Verify seller payout before compensating ${reference} amount=${amount} purseChange=${delta}`);
+    return 'unknown';
+  }
+
   function sellTo(p: SpellBoxPlayer, s: Shop, item: string, count: number, expected: number): Reply {
     if (!atCounter(p, s)) return no(p, 'notHere');
     if (s.kind === 'deed' && !s.state.owner) return no(p, 'emptyPremises');
@@ -597,14 +617,40 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
     if (w.wanted !== null && count > w.wanted) return no(p, 'onlyWants', { count: w.wanted, item: itemLabel(p.source, item) });
     if (w.price !== expected) return no(p, 'pricesChanged');
     if (p.items.count(item) < count) return no(p, 'youHaveOnly', { count: p.items.count(item), item: itemLabel(p.source, item) });
-    const total = w.price * count;
+    let total = w.price * count;
     if (s.kind !== 'ministry' && s.state.till < total) return no(p, 'tillShort');
     let line = s.kind === 'ministry' ? undefined : s.state.stock.find((l) => l.item === item);
     if (s.kind !== 'ministry' && !line && s.state.stock.length >= config.maxListings) return no(p, 'shelvesFull');
+    // Core removes from the last matching slot first, possibly taking only part of a stack.
+    const stacks = p.items.list().filter((stack) => stack.name === item).reverse();
+    const reason = tr(p, 'ledger.soldTo', { shop: s.label });
+    const ref = randomUUID();
+    const reference = `ref=${ref} shop=${s.id} seller=${p.citizenId} item=${item}`;
     if (!p.items.remove(item, count)) return no(p, 'youHaveOnly', { count: p.items.count(item), item: itemLabel(p.source, item) });
-    if (total > 0 && !p.money.add('purse', total, tr(p, 'ledger.soldTo', { shop: s.label }))) {
-      p.items.add(item, count);
-      return no(p, 'refused');
+    if (total > 0) {
+      const result = paySeller(p, total, reason, reference);
+      if (result === 'unknown') return no(p, 'refused');
+      if (result === 'refused') {
+        let left = count;
+        for (const stack of stacks) {
+          const n = Math.min(left, stack.count);
+          left -= n;
+          const part = { name: item, count: n, metadata: stack.metadata };
+          try {
+            if ((p.items.put(part, stack.slot) ?? p.items.put(part)) !== null) count -= n;
+          } catch (e) {
+            log.error(`Verify seller inventory and payout ${reference} slot=${stack.slot} amount=${count * w.price}`, e);
+            return no(p, 'refused');
+          }
+          if (!left) break;
+        }
+        if (!count) return no(p, 'refused');
+        total = w.price * count;
+        log.warn(`Could not return goods, retrying seller payout ${reference} count=${count} amount=${total}`);
+        const recovery = paySeller(p, total, `${reason} (ref=${ref})`, reference);
+        if (recovery === 'refused') log.error(`Unpaid seller ${reference} count=${count} owed=${total}`);
+        if (recovery !== 'paid') return no(p, 'refused');
+      }
     }
     if (s.kind !== 'ministry') {
       if (!line) { line = { item, count: 0, price: 0 }; s.state.stock.push(line); }
