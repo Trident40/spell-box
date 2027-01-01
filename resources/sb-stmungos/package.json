@@ -1,6 +1,6 @@
 {
   "name": "sb-stmungos",
-  "version": "0.2.38",
+  "version": "0.2.39",
   "private": true,
   "description": "Spell-Box St Mungo's: the Healer job. The wounded wait for a Healer, Healers treat with spells and potions, ward beds, patient notes and the Healer's Office.",
   "license": "MIT",

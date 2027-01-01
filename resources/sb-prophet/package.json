@@ -1,6 +1,6 @@
 {
   "name": "sb-prophet",
-  "version": "0.2.38",
+  "version": "0.2.39",
   "private": true,
   "description": "Spell-Box Daily Prophet: reporters write, editors publish editions, and everyone reads the paper from a newsstand.",
   "license": "MIT",

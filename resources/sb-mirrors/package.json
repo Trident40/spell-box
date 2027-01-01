@@ -1,6 +1,6 @@
 {
   "name": "sb-mirrors",
-  "version": "0.2.38",
+  "version": "0.2.39",
   "private": true,
   "description": "Two-way mirrors for written conversations and correspondence.",
   "license": "MIT",

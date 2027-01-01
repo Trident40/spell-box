@@ -1,6 +1,6 @@
 {
   "name": "sb-sorting",
-  "version": "0.2.38",
+  "version": "0.2.39",
   "private": true,
   "description": "Spell-Box Sorting Hat: sorts new students at random, by the Hat's questions or by their own choice, with an optional school supplies list to buy first. Optional: leave it out and staff (or your own resource) sort students.",
   "license": "MIT",
