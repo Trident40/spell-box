@@ -43,6 +43,7 @@ Spell-Box is split up into pieces. There's a core that holds the important stuff
 | [`sb-gringotts`](resources/sb-gringotts) | The bank: deposits, withdrawals, transfers between vaults, statements. |
 | [`sb-owlpost`](resources/sb-owlpost) | Send letters from anywhere and post parcels at Owl Post Offices. |
 | [`sb-creatures`](resources/sb-creatures) | Creature pens to feed, groom and calm, wild creatures to tame with a W/A/S/D key game, and stops for keeper rounds. |
+| [`sb-potions`](resources/sb-potions) | Herbology and Potions: herb plots to plant, water and pick, wild ingredients to gather, and cauldrons that brew potions which really do something. Feeds the shops and gives healers their medicine. Optional. |
 | [`sb-shops`](resources/sb-shops) | Shops: Ministry-stocked counters, trade shops run by a job, and deed shops players buy, staff and keep the till of. Buying, selling to the shop, a ledger and the Ministry's levy. |
 | [`sb-housing`](resources/sb-housing) | Homes: houses players buy outright, on a Gringotts mortgage, or rent. A front door that really locks, keys for friends, a storage chest, and eviction when the payments stop. |
 | [`sb-inventory`](resources/sb-inventory) | The satchel (I): items, clothes you wear, a hotbar, trunks, chests and the ground. Item pictures by [hogwarts-icons](https://github.com/denizwp/hogwarts-icons) by denizwp. |
@@ -117,7 +118,7 @@ Found a bug or got an idea? Open an issue, PRs are very welcome.
 
 ## Thanks
 
-The item pictures in the satchel come from [hogwarts-icons](https://github.com/denizwp/hogwarts-icons) by [denizwp](https://github.com/denizwp). They load from denizwp's CDN when the satchel opens, they aren't part of this repo, and they're not covered by our MIT licence. Cheers for letting us use them 🙏
+The item pictures in the satchel, and the plant and cauldron pictures in `sb-potions`, come from [hogwarts-icons](https://github.com/denizwp/hogwarts-icons) by [denizwp](https://github.com/denizwp). They load from denizwp's CDN when a screen opens, they aren't part of this repo, and they're not covered by our MIT licence. Cheers for letting us use them 🙏
 
 ## License
 

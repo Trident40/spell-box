@@ -40,6 +40,7 @@ export const RESOURCES = {
   shops: 'sb-shops',
   wizengamot: 'sb-wizengamot',
   housing: 'sb-housing',
+  potions: 'sb-potions',
   stMungos: 'sb-stmungos',
 } as const;
 
@@ -175,6 +176,23 @@ export function getCrime(): import('./api.js').SpellBoxCrimeApi | undefined {
 /** sb-shops on the server, or undefined when the server doesn't run it. */
 export function getShops(): SpellBoxShopsApi | undefined {
   return optional(RESOURCES.shops, 'shops');
+}
+
+/** sb-potions on the server, or undefined when the server doesn't run it. */
+export function getPotions(): import('./api.js').SpellBoxPotionsApi | undefined {
+  return optional(RESOURCES.potions, 'potions');
+}
+
+/**
+ * Runs `add` with sb-potions' API now if it is up, and again whenever it (re)starts, so it doesn't
+ * matter which of you starts first. Does nothing on a server without sb-potions.
+ *
+ *   onPotions(sb, (potions) => potions.defineRecipe('draught_of_purity', { makes: 'draught_of_purity', count: 1, inputs: { unicorn_hair: 1 }, seconds: 120, level: 3 }));
+ */
+export function onPotions(sb: SpellBoxServerApi, add: (potions: import('./api.js').SpellBoxPotionsApi) => void): void {
+  const run = () => { const potions = getPotions(); if (potions) add(potions); };
+  try { run(); } catch { /* sb-potions isn't up yet: potions:ready brings us back */ }
+  sb.on('potions:ready', run);
 }
 
 /** sb-stmungos on the server, or undefined when the server doesn't run it. */

@@ -77,6 +77,12 @@ const world: ShopsWorld = {
       return true;
     } catch { return false; }
   },
+  potion(player, item) {
+    let potions: { get?(item: string): unknown; drink?(player: SpellBoxPlayer, item: string): Promise<boolean> } | undefined;
+    try { potions = Imports.get(RESOURCES.potions)?.potions as typeof potions; } catch { return undefined; }
+    if (!potions?.drink || !potions.get?.(item)) return undefined;
+    return potions.drink(player, item);
+  },
   wear(player, item) {
     const inv = inventory();
     const slot = player.items.list().find((i) => i.name === item)?.slot;
