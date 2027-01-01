@@ -51,6 +51,7 @@ Spell-Box is split up into pieces. There's a core that holds the important stuff
 | [`sb-auror`](resources/sb-auror) | Aurors and the Magical Law Enforcement Patrol: Incarcerous, escorting, searches, wands, holding cells, Azkaban, fines, warrants, criminal records and wanted posters, all from the Auror Office (F5). |
 | [`sb-prophet`](resources/sb-prophet) | The Daily Prophet: reporters write stories in the newsroom, editors approve them and send editions to press, and everyone buys the paper at a newsstand or has it brought by owl. |
 | [`sb-crime`](resources/sb-crime) | Life on the wrong side of the Ministry: contraband, back-alley fences, illicit brewing, binding ropes, robbery and smuggling runs, with the Aurors investigating. Adults only. |
+| [`sb-stmungos`](resources/sb-stmungos) | St Mungo's Healers: the fallen lie gravely wounded until a Healer brings them round (Rennervate, Episkey or a potion), with ward beds, patient notes, a hospital dispensary and the Healer's Office (K). Optional. |
 | [`sb-menu`](resources/sb-menu) | The quick menu: one key lists everything your character can open right now, plus every Spell-Box key. Other resources add their own entries. |
 | [`sb-admin`](resources/sb-admin) | Staff menu (F7) and web panel: bans, warns, reports, spectate, noclip, live console, staff roles. |
 

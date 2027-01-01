@@ -5,6 +5,7 @@ export * from './focus.js';
 export * from './errors.js';
 export * from './i18n.js';
 export * from './prophet.js';
+export * from './stmungos.js';
 export { SPELLBOX_VERSION } from './version.js';
 export { createManagedView, type ManagedView, type ManagedViewOptions } from './view.js';
 export { createDatabase, type SpellBoxDatabase, type SqlBridge } from './database.js';
@@ -38,6 +39,7 @@ export const RESOURCES = {
   auror: 'sb-auror',
   shops: 'sb-shops',
   prophet: 'sb-prophet',
+  stMungos: 'sb-stmungos',
 } as const;
 
 function required<T>(resource: string, name: string): T {
@@ -172,6 +174,11 @@ export function getCrime(): import('./api.js').SpellBoxCrimeApi | undefined {
 /** sb-shops on the server, or undefined when the server doesn't run it. */
 export function getShops(): SpellBoxShopsApi | undefined {
   return optional(RESOURCES.shops, 'shops');
+}
+
+/** sb-stmungos on the server, or undefined when the server doesn't run it. */
+export function getStMungos(): import('./stmungos.js').SpellBoxStMungosApi | undefined {
+  return optional(RESOURCES.stMungos, 'stmungos');
 }
 
 /**
