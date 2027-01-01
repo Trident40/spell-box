@@ -1,3 +1,4 @@
+import { liveKey } from '@spellbox/sdk';
 import { createManagedView, getSpellBoxClient, getSpellBoxUi, catchErrors } from '@spellbox/sdk';
 import type { DeltaView, ViewDelta } from '../server/delta.js';
 
@@ -15,9 +16,8 @@ catchErrors('sb-inventory');
 
 const URL = 'fw://resources/sb-inventory/dist/ui/index.html';
 const core = getSpellBoxClient();
-// 5 to 9: free in the game (1-4 cast spells; Z X C V B are ancient magic, walk, the compass path
-// and dismount) and in ArcaneMP. The game's key names for digits aren't documented, so each
-// default is tried under the spellings we know until one is accepted.
+// The game switches spell sets on both 5–8 and F1–F4. Keep 5–9 for the hotbar.
+// Digit names vary by build, so try each known spelling until one is accepted.
 const HOTBAR_KEYS = [['5', 'five', 'digit5'], ['6', 'six', 'digit6'], ['7', 'seven', 'digit7'], ['8', 'eight', 'digit8'], ['9', 'nine', 'digit9']];
 
 declare const console: { warn(...a: unknown[]): void };
@@ -214,16 +214,58 @@ core.onPlayerData(() => holdGameMenus(true));
 
 /* ---------------- keys ---------------- */
 
+// The hotbar bindings last for this resource, across character changes. Install all four
+// replacements before taking the game's set keys. Key.bind respects chat and game screens.
+const setKeys = new Map<string, () => void>();
+let held = false;
+let stopped = false;
+function releaseSetKeys() {
+  if (held) safe('restore set keys', () => Spells.setLoadoutKeysEnabled(true), undefined);
+  held = false;
+  for (const [key, select] of setKeys) safe('remove set key', () => Key.unbind(key, 'down', select), false);
+  setKeys.clear();
+}
+
+function protectHotbar(on: boolean) {
+  if (stopped || on === held) return;
+  if (!on) return releaseSetKeys();
+  if (typeof Spells === 'undefined' || typeof Spells.setLoadoutKeysEnabled !== 'function'
+    || typeof Spells.setCurrentLoadout !== 'function' || typeof Key === 'undefined') return;
+  for (let i = 0; i < 4; i++) {
+    const key = 'f' + (i + 1);
+    const select = () => {
+      if (!held || open || !core.getPlayerData() || core.focus?.report().owner) return;
+      safe('select spell set', () => Spells.setCurrentLoadout(i), false);
+    };
+    if (!safe('bind ' + key, () => Key.bind(key, 'down', select), false)) return releaseSetKeys();
+    setKeys.set(key, select);
+  }
+  held = safe('hold set keys', () => { Spells.setLoadoutKeysEnabled(false); return true; }, false);
+  if (!held) releaseSetKeys();
+}
+
 if (typeof Keybinds !== 'undefined') {
   // A proper keybind, so it shows up under Controls and players can move it. I is just the
   // default: it's the key everyone already reaches for, and the game's own page is blocked anyway.
   keybindOk = safe('satchel key define', () => { Keybinds.define('satchel', { label: 'Open satchel', category: 'Spell-Box', key: 'i' }); return true; }, false);
+  let hasHotbar = false;
   HOTBAR_KEYS.forEach((names, i) => {
     for (const key of names) {
-      try { Keybinds.define(`hotbar${i + 1}`, { label: `Satchel hotbar ${i + 1}`, category: 'Spell-Box', key }); return; } catch { /* not a name this build knows */ }
+      try { Keybinds.define(`hotbar${i + 1}`, { label: `Satchel hotbar ${i + 1}`, category: 'Spell-Box', key }); hasHotbar = true; return; } catch { /* not a name this build knows */ }
     }
     console.warn(`[sb-inventory] hotbar ${i + 1}: no default key; set one under Controls`);
   });
+
+  if (hasHotbar) {
+    core.on('inventory:loadoutKeys', protectHotbar);
+    // A resource restarted while playing missed the initial server push.
+    if (core.getPlayerData()) void core.callbacks.trigger<boolean>('sb-inventory:loadoutKeys').then(protectHotbar).catch(() => {});
+    Events.on('resourceStop', (name: string) => {
+      if (name !== 'sb-inventory') return;
+      stopped = true;
+      releaseSetKeys();
+    });
+  }
 
   Events.on('keybindPressed', async (id: string) => {
     if (id === 'satchel') return toggleSatchel();
@@ -238,3 +280,9 @@ if (typeof Keybinds !== 'undefined') {
 
 // Character select (logout) closes it.
 core.on('characters', hide);
+
+// Read on each opening of the quick menu, after any changes in Controls.
+Exports.register('spellboxKeys', () => ({
+  satchel: satchelKey(),
+  hotbar: HOTBAR_KEYS.map(([digit], i) => liveKey('hotbar' + (i + 1), digit!) ?? '—').join(' · '),
+}));

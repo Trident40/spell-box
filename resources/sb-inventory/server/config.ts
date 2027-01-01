@@ -5,6 +5,8 @@ export interface InventoryConfig {
   maxWeight: number;
   /** How many of the first satchel slots are the hotbar (keys 1-N of the hotbar binds). */
   hotbar: number;
+  /** Keep 5–8 for the hotbar and use F1–F4 or the wheel to switch spell sets. */
+  blockLoadoutKeys: boolean;
   /** false: worn clothes are looks only (no offence, defence or traits). true: they keep the game's stats. */
   gearStats: boolean;
   /** Grey out the game's own Inventory and Gear pages, so the satchel is the only way to dress. */
@@ -46,6 +48,7 @@ export interface InventoryConfig {
 export const DEFAULTS: InventoryConfig = {
   maxWeight: 25_000,
   hotbar: 5,
+  blockLoadoutKeys: true,
   gearStats: false,
   blockGameMenus: true,
   mirrorLight: 1.8,
@@ -70,6 +73,7 @@ export const inventorySchema: ConfigSchema<InventoryConfig> = {
     const bool = (path: string[], v: unknown) => { if (typeof v !== 'boolean') issues.push({ path, message: 'should be true or false' }); };
     num(['maxWeight'], c.maxWeight, 0, 10_000_000);
     num(['hotbar'], c.hotbar, 0, 10, true);
+    bool(['blockLoadoutKeys'], c.blockLoadoutKeys);
     bool(['gearStats'], c.gearStats);
     bool(['blockGameMenus'], c.blockGameMenus);
     num(['mirrorLight'], c.mirrorLight, 0.2, 5);

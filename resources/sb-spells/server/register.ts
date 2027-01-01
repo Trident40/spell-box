@@ -1,3 +1,4 @@
+import { controlKey } from '@spellbox/sdk';
 import type { SpellBoxPlayer, SpellBoxServerApi, SpellBoxSpellsApi } from '@spellbox/sdk';
 import { loadConfig, type ConfigSchema } from '@spellbox/sdk/config';
 import { locales } from '../locales/index.js';
@@ -45,7 +46,7 @@ const configSchema: ConfigSchema<SpellsConfig> = {
       return bad('starterSpells', 'should be a list of spell names like "Lumos"');
     }
     if (typeof c.key !== 'string' || !/^[a-z0-9_]{1,24}$/.test(c.key) || ['f9', 'f12', 'escape'].includes(c.key)) return bad('key', 'should be a key name like "b" or "f6" (not f9, f12 or escape: the game keeps those)');
-    return { success: true, data: { lockSpells: c.lockSpells, starterSpells: [...new Set(c.starterSpells)], key: c.key } };
+    return { success: true, data: { lockSpells: c.lockSpells, starterSpells: [...new Set(c.starterSpells)], key: controlKey('spells.key', c.key, DEFAULTS.key) } };
   },
 };
 

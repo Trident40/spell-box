@@ -1,3 +1,4 @@
+import { controlKey } from '@spellbox/sdk';
 import { parseCoins, type ContrabandSeverity, type ItemCategory } from '@spellbox/sdk';
 import type { ConfigSchema } from '@spellbox/sdk/config';
 
@@ -297,7 +298,7 @@ export const crimeSchema: ConfigSchema<CrimeConfig> = {
         maxSeconds: num(rs, drs, 'maxSeconds', ['restraint'], 10, 3600), cooldownSeconds: num(rs, drs, 'cooldownSeconds', ['restraint'], 0), protectMinutes: num(rs, drs, 'protectMinutes', ['restraint'], 0),
         consentSeconds: num(rs, drs, 'consentSeconds', ['restraint'], 5, 120), yieldSeconds: num(rs, drs, 'yieldSeconds', ['restraint'], 5, 3600),
         yieldKey: typeof (rs.yieldKey ?? drs.yieldKey) === 'string' && /^[a-z0-9_]{0,24}$/i.test(rs.yieldKey ?? drs.yieldKey) && !['f9', 'f12', 'escape'].includes(String(rs.yieldKey ?? drs.yieldKey).toLowerCase())
-          ? String(rs.yieldKey ?? drs.yieldKey).toLowerCase() : (issues.push({ path: ['restraint', 'yieldKey'], message: 'should be a key name like "h", or "" for none (not f9, f12 or escape: the game keeps those)' }), ''),
+          ? controlKey('crime.restraint.yieldKey', String(rs.yieldKey ?? drs.yieldKey).toLowerCase(), '') : (issues.push({ path: ['restraint', 'yieldKey'], message: 'should be a key name like "h", or "" for none (not f9, f12 or escape: the game keeps those)' }), ''),
         allowForce: bool(rs, drs, 'allowForce', ['restraint']), untieMs: num(rs, drs, 'untieMs', ['restraint'], 0, 60_000),
       },
       robbery: {

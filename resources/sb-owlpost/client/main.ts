@@ -1,3 +1,4 @@
+import { liveKey } from '@spellbox/sdk';
 import { catchErrors, createManagedView, getSpellBoxClient } from '@spellbox/sdk';
 
 catchErrors('sb-owlpost');
@@ -82,3 +83,8 @@ defineKey(DEFAULT_KEY);
 core.on('owlpost:key', (p: { key?: string }) => {
   if (typeof p?.key === 'string' && p.key) defineKey(p.key.toLowerCase());
 });
+
+// Read on each opening of the quick menu, after any changes in Controls.
+Exports.register('spellboxKeys', () => ({
+  owlpost: direct || liveKey('owlpost', owlKey || null),
+}));

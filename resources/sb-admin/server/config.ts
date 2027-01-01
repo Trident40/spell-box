@@ -1,3 +1,4 @@
+import { controlKey } from '@spellbox/sdk';
 import type { ConfigSchema } from '@spellbox/sdk/config';
 
 /** config/admin.json. Every key is optional: anything left out keeps the default below. */
@@ -107,6 +108,7 @@ export const adminSchema: ConfigSchema<AdminConfig> = {
     };
 
     text(['menuKey'], c.menuKey, 32);
+    if (typeof c.menuKey === 'string') c.menuKey = controlKey('admin.menuKey', c.menuKey, DEFAULTS.menuKey);
     text(['bans', 'appeal'], c.bans.appeal, 200);
     bool(['bans', 'matchHardware'], c.bans.matchHardware);
     bool(['bans', 'matchIp'], c.bans.matchIp);

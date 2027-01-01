@@ -154,6 +154,8 @@ const bookKey = (): string | null => (keyDefined && typeof Keybinds !== 'undefin
 
 let lastToggle = 0;
 function toggleBook() {
+  // B dismounts. Broom includes transitions but does not cover creature mounts.
+  if (!bookOpen && typeof Broom !== 'undefined' && safe('broom', () => Broom.isMounted(), false)) return;
   const now = Date.now();
   if (now - lastToggle < 250) return;
   lastToggle = now;

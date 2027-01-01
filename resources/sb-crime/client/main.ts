@@ -1,3 +1,4 @@
+import { liveKey } from '@spellbox/sdk';
 import { catchErrors, createManagedView, getSpellBoxClient, getSpellBoxUi } from '@spellbox/sdk';
 
 // Errors in this script show up in the red error box (sb-core), labelled sb-crime.
@@ -86,6 +87,7 @@ core.on('crime:marker', (p: { key?: string; clear?: boolean; x?: number; y?: num
 /* ---------------- hands up ---------------- */
 
 let keyDefined = '';
+let yieldKeyVisible: boolean | undefined;
 function defineKey(key: string) {
   if (!key || keyDefined === key || typeof Keybinds === 'undefined') return;
   keyDefined = key;
@@ -98,9 +100,14 @@ if (typeof Events !== 'undefined') {
     core.callbacks.trigger<{ ok: boolean; reason?: string }>('sb-crime:yield').then((r) => { if (r && !r.ok && r.reason) notify(r.reason, 'error'); }).catch(() => { /* too quick */ });
   });
 }
-const hello = () => core.callbacks.trigger<{ ok: boolean; key?: string }>('sb-crime:hello').then((r) => { if (r?.key) defineKey(r.key); }).catch(() => { /* no character yet */ });
-core.onPlayerData(() => { if (!keyDefined) void hello(); });
+const hello = () => core.callbacks.trigger<{ ok: boolean; key?: string }>('sb-crime:hello').then((r) => { yieldKeyVisible = !!r?.key; if (r?.key) defineKey(r.key); }).catch(() => { /* no character yet */ });
+core.onPlayerData(() => { if (!keyDefined || yieldKeyVisible === undefined) void hello(); });
 void hello();
 
 // Character select (logout) closes it.
-core.on('characters', () => { if (open) hide(); safe('marker off', () => Blips.remove('sb-crime:run'), false); });
+core.on('characters', () => { yieldKeyVisible = undefined; if (open) hide(); safe('marker off', () => Blips.remove('sb-crime:run'), false); });
+
+// Read on each opening of the quick menu, after any changes in Controls.
+Exports.register('spellboxKeys', () => ({
+  crime_yield: yieldKeyVisible ? liveKey('crime_yield', keyDefined) : null,
+}));

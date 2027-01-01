@@ -1,3 +1,4 @@
+import { liveKey } from '@spellbox/sdk';
 import { catchErrors, createClientTranslator, createManagedView, getSpellBoxClient, getSpellBoxUi } from '@spellbox/sdk';
 import { locales } from '../locales/index.js';
 
@@ -140,3 +141,8 @@ core.on('characters', () => {
 
 // A resource restart (or this script arriving late) asks for the state itself.
 core.callbacks.trigger('sb-auror:hello').catch(() => { /* no character yet: it comes when one loads */ });
+
+// Read on each opening of the quick menu, after any changes in Controls.
+Exports.register('spellboxKeys', () => ({
+  auror: liveKey('auror', keyDefined || null),
+}));

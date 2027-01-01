@@ -1,3 +1,4 @@
+import { controlKey } from '@spellbox/sdk';
 import { parseCoins } from '@spellbox/sdk';
 import type { ConfigSchema } from '@spellbox/sdk/config';
 
@@ -289,6 +290,7 @@ export const aurorSchema: ConfigSchema<AurorConfig> = {
     };
     if (['f9', 'f12', 'escape'].includes(c.key)) issues.push({ path: ['key'], message: 'the game keeps f9, f12 and escape for itself: pick another key' });
     if (issues.length) return { success: false, error: { issues } };
+    c.key = controlKey('auror.key', c.key, DEFAULTS.key);
     return { success: true, data: c };
   },
 };

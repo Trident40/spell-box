@@ -1,3 +1,4 @@
+import { controlKey } from '@spellbox/sdk';
 import { loadConfig, type ConfigSchema } from '@spellbox/sdk/config';
 
 export const defaults = {
@@ -18,6 +19,7 @@ const schema: ConfigSchema<Config> = {
       } else if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 ||
         value > (k === 'messageChars' ? 1000 : k === 'contactLimit' ? 200 : 10000)) return bad(k);
     }
+    v.key = controlKey('mirrors.key', v.key, '');
     return { success: true, data: v };
   },
 };

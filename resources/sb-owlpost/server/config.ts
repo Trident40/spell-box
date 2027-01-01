@@ -1,3 +1,4 @@
+import { controlKey } from '@spellbox/sdk';
 import { parseCoins } from '@spellbox/sdk';
 import { loadConfig, type ConfigSchema } from '@spellbox/sdk/config';
 
@@ -57,7 +58,7 @@ const schema: ConfigSchema<Config> = {
         || ![o.x, o.y, o.z].every(Number.isFinite)) return fail('offices');
       ids.add(o.id);
     }
-    return { success: true, data: { key: key.toLowerCase(), limits, office, parcel, offices, delivery, postage: { letter, parcel: rate } } };
+    return { success: true, data: { key: controlKey('owlpost.key', key.toLowerCase(), defaults.key), limits, office, parcel, offices, delivery, postage: { letter, parcel: rate } } };
   },
 };
 

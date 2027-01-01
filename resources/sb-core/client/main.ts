@@ -1,3 +1,4 @@
+import { liveKey } from '@spellbox/sdk';
 import { catchErrors, createManagedView, focusProblems, SOURCE_LANGUAGE, type ErrorInput, type LanguageState, type PlayerData, type SpellBoxClientApi, type Unsubscribe } from '@spellbox/sdk';
 import { createErrorCenter, type ErrorCenter, type ErrorViewState } from './errors.js';
 import { createFocusManager } from './focus.js';
@@ -329,3 +330,8 @@ if (typeof Keybinds !== 'undefined') {
 }
 
 Exports.register('client', api);
+
+// Read on each opening of the quick menu, after any changes in Controls.
+Exports.register('spellboxKeys', () => ({
+  errors: liveKey('errors', 'f10'),
+}));

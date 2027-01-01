@@ -31,7 +31,8 @@
       "dist/ui/**"
     ],
     "exports": [
-      "stmungos"
+      "stmungos",
+      "spellboxKeys"
     ],
     "resourceDependencies": [
       {

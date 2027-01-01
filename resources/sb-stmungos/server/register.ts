@@ -691,7 +691,7 @@ export async function register(sb: SpellBoxServerApi, options: MungosOptions = {
 
   onMenu(sb, (menu) => {
     menu.registerEntry({ id: 'stmungos:office', label: 'mungos.menu.office', description: 'mungos.menu.officeAbout', glyph: 'heart', section: 'work', order: 55, visible: (p) => powersOf(p).length > 0, command: 'healer', key: 'stmungos:office' });
-    menu.registerKey({ id: 'stmungos:office', label: 'mungos.menu.key', key: config.key, order: 65, visible: (p) => isHealer(p) });
+    menu.registerKey({ id: 'stmungos:office', label: 'mungos.menu.key', resource: 'sb-stmungos', bind: 'mungos', key: config.key, order: 65, visible: (p) => isHealer(p) });
   });
 
   /* ================================================================== the office screen */

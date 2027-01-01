@@ -53,12 +53,13 @@ function keyText(key: string): string {
  * asks the resource that owns the key (its client's `spellboxKeys` export) and falls back to the
  * default the server sent when it doesn't offer one.
  */
-function currentKey(k: KeyLine): string {
-  if (k.id === 'menu') return menuKey() ?? k.key;
+function currentKey(k: KeyLine): string | null {
+  if (k.id === 'menu') return keyDefined ? menuKey() : k.key;
   if (!k.resource) return k.key;
   const theirs = maybe(() => (Imports.get(k.resource!) as { spellboxKeys?: () => Record<string, string | null> } | undefined)?.spellboxKeys?.(), undefined);
   const live = theirs?.[k.bind];
-  return typeof live === 'string' && live ? live : k.key;
+  if (live === null) return null;
+  return typeof live === 'string' ? live : k.key;
 }
 
 /* ---------------- the menu ---------------- */
@@ -66,7 +67,12 @@ function currentKey(k: KeyLine): string {
 function show(data: View | undefined) {
   if (view.id < 0 || !data || !Array.isArray(data.sections)) return;
   if (typeof data.key === 'string' && data.key) defineKey(data.key);
-  const keys = (data.keys ?? []).map((k) => ({ id: k.id, label: k.label, hold: k.hold, key: keyText(currentKey(k)) }));
+  const keys = (data.keys ?? []).flatMap((k) => {
+    const value = currentKey(k);
+    if (!value) return [];
+    const key = k.id === 'hotbar' ? value.split(' · ').map(keyText).join(' · ') : keyText(value);
+    return [{ id: k.id, label: k.label, hold: k.hold, key }];
+  });
   view.emit('open', { ...data, keys });
   if (!open) { open = true; view.take('screen', 'quick menu'); }
 }

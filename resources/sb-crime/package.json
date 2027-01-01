@@ -31,7 +31,8 @@
       "dist/ui/**"
     ],
     "exports": [
-      "crime"
+      "crime",
+      "spellboxKeys"
     ],
     "resourceDependencies": [
       {

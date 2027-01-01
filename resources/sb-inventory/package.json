@@ -31,7 +31,8 @@
       "dist/ui/**"
     ],
     "exports": [
-      "inventory"
+      "inventory",
+      "spellboxKeys"
     ],
     "resourceDependencies": [
       {

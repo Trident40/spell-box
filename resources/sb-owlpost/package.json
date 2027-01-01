@@ -31,7 +31,8 @@
       "dist/ui/**"
     ],
     "exports": [
-      "owlPost"
+      "owlPost",
+      "spellboxKeys"
     ],
     "resourceDependencies": [
       {

@@ -1,3 +1,4 @@
+import { controlKey } from '@spellbox/sdk';
 import { parseCoins, type JobDefinition } from '@spellbox/sdk';
 import type { ConfigSchema } from '@spellbox/sdk/config';
 
@@ -198,7 +199,7 @@ export const courtSchema: ConfigSchema<CourtConfig> = {
     void top;
 
     const c: CourtConfig = {
-      key,
+      key: controlKey('wizengamot.key', key, DEFAULTS.key),
       dutyRequired: flag('dutyRequired'),
       court: { job: str(court, 'job', JOB, jobHint), powers },
       defence: { job: str(defence, 'job', JOB, jobHint), grade: num(defence, 'grade', 0, 50), legalAid: money(defence, 'legalAid') },

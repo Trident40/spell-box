@@ -1,3 +1,4 @@
+import { controlKey } from '@spellbox/sdk';
 import { z } from 'zod';
 import { parseCoins } from '@spellbox/sdk';
 
@@ -175,7 +176,7 @@ export const schoolConfigSchema = z.object({
     /** Off: no screen and no key. The chat commands answer in chat like they used to. */
     enabled: z.boolean().default(true),
     /** The key that opens it. Players can move it under Controls. The game keeps escape, f9 and f12 for itself. */
-    key: z.string().regex(/^[a-z0-9_]{1,24}$/i).refine((k) => !['escape', 'f9', 'f12'].includes(k.toLowerCase()), 'the game keeps escape, f9 and f12 for itself: pick another key').default('o'),
+    key: z.string().regex(/^[a-z0-9_]{1,24}$/i).refine((k) => !['escape', 'f9', 'f12'].includes(k.toLowerCase()), 'the game keeps escape, f9 and f12 for itself: pick another key').transform((key) => controlKey('school.planner.key', key, 'o')).default('o'),
   }).prefault({}),
   prefects: z.object({
     /** School roles (set with /schoolrole) that count as prefects. */

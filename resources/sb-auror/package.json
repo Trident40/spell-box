@@ -31,7 +31,8 @@
       "dist/ui/**"
     ],
     "exports": [
-      "auror"
+      "auror",
+      "spellboxKeys"
     ],
     "resourceDependencies": [
       {

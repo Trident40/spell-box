@@ -1,3 +1,4 @@
+import { controlKey } from '@spellbox/sdk';
 import { coins, parseCoins, type JobDefinition } from '@spellbox/sdk';
 import type { ConfigSchema } from '@spellbox/sdk/config';
 import { LIMITS } from '../shared/article.js';
@@ -180,7 +181,7 @@ export const prophetSchema: ConfigSchema<ProphetConfig> = {
         stands: { reach: whole('stands.reach', s.reach, 50, 5000), backIssues: whole('stands.backIssues', s.backIssues, 0, 50) },
         subscriptions: flag('subscriptions', given.subscriptions ?? DEFAULTS.subscriptions),
         bannedWords: words('bannedWords', given.bannedWords ?? DEFAULTS.bannedWords, 500),
-        newsroom: { key },
+        newsroom: { key: controlKey('prophet.newsroom.key', key, '') },
       },
     };
   },

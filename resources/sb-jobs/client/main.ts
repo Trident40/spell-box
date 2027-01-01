@@ -1,3 +1,4 @@
+import { liveKey } from '@spellbox/sdk';
 import { createManagedView, getSpellBoxClient, getSpellBoxUi, catchErrors } from '@spellbox/sdk';
 
 // Errors in this script show up in the red error box (sb-core), labelled sb-jobs.
@@ -120,3 +121,8 @@ core.on('jobs:point', (p: { on?: boolean; x?: number; y?: number; z?: number; la
 
 // Character select (logout) closes it, and nothing of the round stays on the map.
 core.on('characters', () => { if (open) hide(); unmark(); });
+
+// Read on each opening of the quick menu, after any changes in Controls.
+Exports.register('spellboxKeys', () => ({
+  jobs: liveKey('jobs', defined.jobs || null), jobwork: liveKey('jobwork', defined.jobwork || null),
+}));

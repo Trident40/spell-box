@@ -1,3 +1,4 @@
+import { liveKey } from '@spellbox/sdk';
 import { catchErrors, createClientTranslator, createManagedView, getSpellBoxClient, type EyeEntityType, type EyeLocalContext, type EyeLocalOption, type SpellBoxThirdEyeClientApi } from '@spellbox/sdk';
 import {
   EV, checkTarget, dist, matches, normalize, optionKey, splitKey, worthAsking,
@@ -513,3 +514,8 @@ const api: SpellBoxThirdEyeClientApi = {
   close,
 };
 Exports.register('eye', api);
+
+// Read on each opening of the quick menu, after any changes in Controls.
+Exports.register('spellboxKeys', () => ({
+  eye: liveKey('eye', config?.key ?? 'lalt'),
+}));

@@ -1,3 +1,4 @@
+import { controlKey } from '@spellbox/sdk';
 import type { LifeStage, MenuEntry, MenuEntryView, MenuKey, SpellBoxMenuApi, SpellBoxPlayer, SpellBoxServerApi } from '@spellbox/sdk';
 import { loadConfig, type ConfigSchema } from '@spellbox/sdk/config';
 import { locales } from '../locales/index.js';
@@ -59,7 +60,7 @@ const configSchema: ConfigSchema<MenuConfig> = {
       entries.push({ ...e, command: String(e.command ?? '').replace(/^\//, '') });
     });
     if (issues.length) return { success: false, error: { issues } };
-    return { success: true, data: { key, showKeys: c.showKeys, hide: [...new Set(c.hide)], entries } };
+    return { success: true, data: { key: controlKey('menu.key', key, DEFAULTS.key), showKeys: c.showKeys, hide: [...new Set(c.hide)], entries } };
   },
 };
 

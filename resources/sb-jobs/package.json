@@ -31,7 +31,8 @@
       "dist/ui/**"
     ],
     "exports": [
-      "jobs"
+      "jobs",
+      "spellboxKeys"
     ],
     "resourceDependencies": [
       {

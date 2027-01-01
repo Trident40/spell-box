@@ -31,7 +31,8 @@
       "dist/ui/**"
     ],
     "exports": [
-      "eye"
+      "eye",
+      "spellboxKeys"
     ],
     "resourceDependencies": [
       {
