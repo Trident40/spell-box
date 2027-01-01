@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { waitForSpellBox, reportServerError } from '@spellbox/sdk';
-import { register, type AdminWorld } from './register.js';
+import { register, type AdminWorld, type DoorWorld } from './register.js';
 
 const resourceDir = path.resolve(__dirname, '..');
 const warn = (what: string, e: unknown) => console.warn(`[sb-admin] ${what}: ${(e as Error)?.message ?? e}`);
@@ -65,7 +65,13 @@ const world: AdminWorld = {
   },
 };
 
+/** The game's doors. Older servers have no Doors: then /doors and /door say so. */
+const doors: DoorWorld | undefined = typeof Doors === 'undefined' ? undefined : {
+  set: (selector, locked) => safe('holding a door', () => (locked === null ? Doors.clear(selector) : Doors.set(selector, { locked })), false),
+  held: (selector) => safe('reading a door', () => { const s = Doors.get(selector); return !!s && s.locked !== null; }, false),
+};
+
 waitForSpellBox()
-  .then((sb) => register(sb, { resourceDir, world }))
+  .then((sb) => register(sb, { resourceDir, world, ...(doors ? { doors } : {}) }))
   .then((h) => Exports.register('admin', h.api))
   .catch((e: Error) => { console.error(`[sb-admin] failed to start: ${e.message}`); reportServerError('sb-admin', e, { context: 'starting up' }); });

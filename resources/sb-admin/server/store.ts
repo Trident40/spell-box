@@ -184,6 +184,19 @@ export class AdminStore {
           await d.schema.alterTable('sb_admin_actions').addColumn('appeal_note', 'varchar(500)').execute();
         },
       },
+      // The game's doors and area locks staff hold open or shut for everyone (/door).
+      '005_doors': {
+        async up(d: any) {
+          await d.schema.createTable('sb_admin_doors')
+            .addColumn('selector', 'varchar(190)', (c: any) => c.primaryKey())
+            .addColumn('kind', 'varchar(8)', (c: any) => c.notNull())
+            .addColumn('name', 'varchar(120)', (c: any) => c.notNull())
+            .addColumn('unlocked', 'integer', (c: any) => c.notNull())
+            .addColumn('by_name', 'varchar(80)', (c: any) => c.notNull())
+            .addColumn('at', 'varchar(32)', (c: any) => c.notNull())
+            .execute();
+        },
+      },
     });
   }
 

@@ -121,6 +121,10 @@ The session number is the one from `/id`. Most commands also take a Spell-Box id
 | `/charselect <id>` | `admin.character` |
 | `/getloc [note]` | `admin.getloc` |
 | `/noclip` (or F8) | `admin.noclip` |
+| `/doors [metres]` | `admin.doors` |
+| `/door unlock\|lock\|reset <number>` | `admin.doors` |
+| `/door held` | `admin.doors` |
+| `/door area <lock id> open\|shut\|reset` | `admin.doors` |
 | `/report [id] <what happened>` | everyone |
 
 F7 and F8 are rebindable in the game's Controls.
@@ -128,6 +132,20 @@ F7 and F8 are rebindable in the game's Controls.
 `/getloc` prints where you stand and which way you face, written the way Spell-Box configs take a
 spot, for example `"position": { "x": 1200, "y": -340, "z": 85 }, "yaw": 90`. It's on your clipboard
 straight away and goes in the server console too.
+
+### The game's own doors
+
+Players join without a story save, so every door the story would have opened is locked for all of
+them (the Hogwarts kitchens are the one people hit first). Stand at the door and type `/doors`: you
+get a numbered list of the doors within 15 metres (`/doors 40` looks further), nearest first, with
+whether each is locked. `/door unlock 1` unlocks the first one for everyone, `/door lock 1` locks
+it, and `/door reset 1` hands it back to the game. What you choose is saved and put back after
+every restart. `/door held` lists everything staff are holding.
+
+A few places are shut by one of the game's area locks instead of a lock on the door itself. If you
+know its id, `/door area <lock id> open` opens it for everyone (`shut` closes it, `reset` lets go).
+
+Doors that belong to a home in sb-housing are left alone: the home's keys decide those.
 
 `/noclip`: WASD moves along where the camera looks, Space up, Ctrl down, Shift fast, Alt slow.
 Nobody can see you, bump into you or hurt you. Turn it off and you're put down on the ground.
@@ -148,7 +166,7 @@ Full permission list: `admin.panel`, `admin.players`, `admin.kick`, `admin.warn`
 `admin.notes`, `admin.history`, `admin.dm`, `admin.announce`, `admin.teleport`, `admin.spectate`,
 `admin.freeze`, `admin.heal`, `admin.noclip`, `admin.ghost`, `admin.ids`, `admin.money`,
 `admin.items`, `admin.jobs`, `admin.character`, `admin.school`, `admin.spells`, `admin.level`, `admin.reports`, `admin.world`, `admin.server`, `admin.web`,
-`admin.console`, `admin.roles`, `admin.getloc`. IPs and hardware ids only show to people with
+`admin.console`, `admin.roles`, `admin.getloc`, `admin.doors`. IPs and hardware ids only show to people with
 `admin.ban`.
 
 ## Config

@@ -3,12 +3,14 @@ import { type AdminRecord, type AdminResult, type SpellBoxAdminApi, type SpellBo
 import { loadConfig } from '@spellbox/sdk/config';
 import { createAdmin, PERMISSIONS, type Actor, type ActResult, type Admin, type AdminWorld } from './actions.js';
 import { adminSchema, DEFAULTS, type AdminConfig } from './config.js';
+import { createDoors, type DoorWorld } from './doors.js';
 import { createStats, type Stats } from './stats.js';
 import { AdminStore } from './store.js';
 import { createWebPanel, type WebPanel } from './web.js';
 import { locales } from '../locales/index.js';
 
 export type { AdminWorld, Spot } from './actions.js';
+export type { DoorWorld } from './doors.js';
 
 /** A spot written the way Spell-Box configs take it (creator.json's scene uses exactly this). */
 export function formatSpot(here: { x: number; y: number; z: number; yaw: number }): string {
@@ -21,6 +23,8 @@ export interface AdminOptions {
   resourceDir?: string;
   config?: unknown;
   world?: AdminWorld;
+  /** The game's doors (/doors, /door). Left out, those commands say the server can't. */
+  doors?: DoorWorld;
   clock?: () => number;
   /** Start the web panel's HTTP server. Tests leave it off and call `web.handle` directly. */
   listen?: boolean;
@@ -33,6 +37,7 @@ export interface AdminHandle {
   web: WebPanel | undefined;
   stats: Stats;
   config: AdminConfig;
+  doors: import('./doors.js').Doors;
   stop(): Promise<void>;
 }
 
@@ -218,6 +223,17 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
     log.info(`getloc ${world!.name(source)} [${source}]${note ? ` "${note}"` : ''} map ${here.area}: ${spot}`);
   });
 
+  /* ---- the game's own doors: see what's near, hold one unlocked or locked for everyone ---- */
+
+  const doors = await createDoors(sb, {
+    world: options.doors, clock, actor: (s) => admin.actor(s), say, log: (m) => log.info(m),
+    record: (a, code, target, detail) => admin.recordCode(a, code, target, detail),
+  });
+  cmd('doors', 'admin.cmd.doors', 'admin.doors', (s, a) => doors.list(s, a));
+  cmd('door', 'admin.cmd.door', 'admin.doors', (s, a) => doors.door(s, a));
+  // The staff member's own game answers /doors with what is near them.
+  sb.callbacks.registerPreLogin('sb-admin:doorsNear', (source, input) => (sb.permissions.has(source, 'admin.doors') ? doors.near(source, input) : false), { perSecond: 2 });
+
   /* ---- noclip: fly through walls. Movement is on the admin's own client; the server hides them. ---- */
 
   sb.commands.register('noclip', { help: 'admin.cmd.noclip', permission: 'admin.noclip', preLogin: true }, (_p, _a, source) => run(source, 'noclip', {}));
@@ -310,7 +326,7 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
   log.info(`staff tools ready (${Object.keys(PERMISSIONS).length} permissions, ${store.activeBans().length} ban(s) in force)`);
 
   return {
-    api, admin, web, stats, config,
+    api, admin, web, stats, config, doors,
     async stop() { await web?.close(); },
   };
 }

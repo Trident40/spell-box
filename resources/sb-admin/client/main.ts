@@ -102,6 +102,25 @@ core.on('sb-admin:clipboard', (p: { text?: unknown }) => {
   if (typeof p?.text === 'string') safe('clipboard', () => Game.setClipboard((p.text as string).slice(0, 500)), false);
 });
 
+// /doors: the server asks which of the game's doors are near; it only shows the answer back to this staff member.
+core.on('sb-admin:doors', (p: { radius?: unknown }) => {
+  const radius = Math.min(6000, Math.max(200, Number(p?.radius) || 1500));
+  const doors = safe('listing doors', () => (typeof Doors === 'undefined' ? [] : Doors.list(radius))
+    .filter((d) => !!d.id)
+    .sort((a, b) => a.dist - b.dist)
+    .slice(0, 15)
+    .map((d) => ({ name: d.name, id: d.id, dist: d.dist / 100, locked: d.locked, level: d.lockLevel ?? null })), []);
+  void core.callbacks.trigger('sb-admin:doorsNear', { doors }).catch(() => { /* too quick */ });
+});
+
+// Area locks staff opened or shut for everyone (/door area). The game keeps them for the session.
+core.on('sb-admin:locks', (p: { locks?: unknown }) => {
+  if (!Array.isArray(p?.locks) || typeof Doors === 'undefined') return;
+  for (const l of p.locks.slice(0, 100) as { id?: unknown; unlocked?: unknown }[]) {
+    if (typeof l?.id === 'string' && l.id) { const id = l.id; safe('setting an area lock', () => Doors.setLock(id, l.unlocked === true), false); }
+  }
+});
+
 // The menu key. Defined as soon as the script loads (the game may only take new keybinds then),
 // so it's under Controls for everyone; the server decides whether pressing it opens anything.
 // We also listen to the key directly, in case the keybind never fires.
