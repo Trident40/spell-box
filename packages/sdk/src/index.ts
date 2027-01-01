@@ -4,6 +4,8 @@ export * from './money.js';
 export * from './focus.js';
 export * from './errors.js';
 export * from './i18n.js';
+export * from './wizengamot.js';
+export * from './prophet.js';
 export * from './stmungos.js';
 export { SPELLBOX_VERSION } from './version.js';
 export { createManagedView, type ManagedView, type ManagedViewOptions } from './view.js';
@@ -29,6 +31,7 @@ export const RESOURCES = {
   jobs: 'sb-jobs',
   admin: 'sb-admin',
   gringotts: 'sb-gringotts',
+  mirrors: 'sb-mirrors',
   owlPost: 'sb-owlpost',
   creatures: 'sb-creatures',
   inventory: 'sb-inventory',
@@ -37,6 +40,10 @@ export const RESOURCES = {
   thirdEye: 'sb-3rdeye',
   auror: 'sb-auror',
   shops: 'sb-shops',
+  wizengamot: 'sb-wizengamot',
+  housing: 'sb-housing',
+  potions: 'sb-potions',
+  prophet: 'sb-prophet',
   stMungos: 'sb-stmungos',
 } as const;
 
@@ -174,6 +181,23 @@ export function getShops(): SpellBoxShopsApi | undefined {
   return optional(RESOURCES.shops, 'shops');
 }
 
+/** sb-potions on the server, or undefined when the server doesn't run it. */
+export function getPotions(): import('./api.js').SpellBoxPotionsApi | undefined {
+  return optional(RESOURCES.potions, 'potions');
+}
+
+/**
+ * Runs `add` with sb-potions' API now if it is up, and again whenever it (re)starts, so it doesn't
+ * matter which of you starts first. Does nothing on a server without sb-potions.
+ *
+ *   onPotions(sb, (potions) => potions.defineRecipe('draught_of_purity', { makes: 'draught_of_purity', count: 1, inputs: { unicorn_hair: 1 }, seconds: 120, level: 3 }));
+ */
+export function onPotions(sb: SpellBoxServerApi, add: (potions: import('./api.js').SpellBoxPotionsApi) => void): void {
+  const run = () => { const potions = getPotions(); if (potions) add(potions); };
+  try { run(); } catch { /* sb-potions isn't up yet: potions:ready brings us back */ }
+  sb.on('potions:ready', run);
+}
+
 /** sb-stmungos on the server, or undefined when the server doesn't run it. */
 export function getStMungos(): import('./stmungos.js').SpellBoxStMungosApi | undefined {
   return optional(RESOURCES.stMungos, 'stmungos');
@@ -209,4 +233,23 @@ export function onMenu(sb: SpellBoxServerApi, add: (menu: import('./api.js').Spe
   const run = () => { const menu = getMenu(); if (menu) add(menu); };
   try { run(); } catch { /* sb-menu isn't up yet: menu:ready brings us back */ }
   sb.on('menu:ready', run);
+}
+
+/* ---------------- sb-housing ---------------- */
+
+/** sb-housing on the server, or undefined when the server doesn't run it. */
+export function getHousing(): import('./api.js').SpellBoxHousingApi | undefined {
+  return optional(RESOURCES.housing, 'housing');
+}
+
+/* ---------------- sb-prophet ---------------- */
+
+/** sb-prophet on the server, or undefined when the server doesn't run it. */
+export function getProphet(): import('./prophet.js').SpellBoxProphetApi | undefined {
+  return optional(RESOURCES.prophet, 'prophet');
+}
+
+/** Two-way mirrors are optional. */
+export function getMirrors(): import('./api.js').SpellBoxMirrorsApi | undefined {
+  return optional(RESOURCES.mirrors, 'mirrors');
 }

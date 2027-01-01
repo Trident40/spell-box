@@ -17,6 +17,11 @@ export interface ShopsWorld {
   tryOn?(source: number, slot: GearSlot, gearId: string | null): boolean;
   /** Gives back a share of full health (8 is 8%). False when the game can't say how they are. */
   heal?(source: number, percent: number): boolean;
+  /**
+   * Drinks a potion through the resource that knows what potions do (sb-potions), when one is
+   * running and knows this one. Undefined leaves the drinking to us.
+   */
+  potion?(player: SpellBoxPlayer, item: string): Promise<boolean> | undefined;
   /** Puts something from their satchel on them (sb-inventory). False when it isn't running or wouldn't. */
   wear?(player: SpellBoxPlayer, item: string): boolean | Promise<boolean>;
 }
@@ -1070,6 +1075,11 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
       if (!d.usable) { log.warn(`consumables: ${name} isn't marked usable in items.json, so it can't be eaten or drunk`); continue; }
       sb.items.useable(name, async (player) => {
         const p = sb.getPlayer(player.source) ?? player;
+        if (c.kind === 'potion') {
+          let brewed: Promise<boolean> | undefined;
+          try { brewed = world?.potion?.(p, name); } catch (e) { log.error('handing a potion to sb-potions failed', e); }
+          if (brewed) return brewed;
+        }
         const label = itemLabel(p.source, name);
         if (c.ofAge && !graduate(p)) { p.notify(tr(p, 'notOfAge', { item: label }), 'error'); return false; }
         if (c.seconds > 0 && !(await p.ui.progress(tr(p, c.kind === 'food' ? 'eat.eating' : 'eat.drinking', { item: label }), Math.round(c.seconds * 1000)))) return false;
@@ -1436,6 +1446,26 @@ export async function register(sb: SpellBoxServerApi, options: ShopsOptions): Pr
     },
     canBuy: (check) => { checks.push(check); },
     priceModifier: (m) => { modifiers.push(m); },
+    addCatalogue: (id, extra) => {
+      if (typeof id !== 'string' || !ID.test(id) || !extra || typeof extra.label !== 'string' || !extra.label.trim() || !extra.items || typeof extra.items !== 'object') return 0;
+      const list = config.catalogues[id] ?? (config.catalogues[id] = { label: extra.label.trim().slice(0, 60), items: {} });
+      let added = 0;
+      for (const [item, price] of Object.entries(extra.items)) {
+        const knuts = parseCoins(price);
+        // What the owner priced in config/shops.json stays as they wrote it.
+        if (Object.hasOwn(list.items, item) || !def(item) || knuts === null || knuts <= 0 || knuts > config.maxPrice) continue;
+        list.items[item] = knuts;
+        added++;
+      }
+      if (added) lists.delete(id);
+      const tpl = extra.template;
+      if (tpl && typeof tpl.label === 'string' && tpl.label.trim() && !config.templates[id]) {
+        config.templates[id] = { label: tpl.label.trim().slice(0, 60), kind: tpl.kind ?? 'ministry', type: tpl.type ?? 'general', catalogue: id };
+      }
+      // A Ministry shop that has never been opened fills from the list by itself; one that has is
+      // left as its staff arranged it (/shopadmin restock brings the new lines in).
+      return added;
+    },
   };
 
   return { api, config, hookEye, flush: () => store.flush() };

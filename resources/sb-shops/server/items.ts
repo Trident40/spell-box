@@ -30,8 +30,8 @@ export const SHOP_ITEMS: Record<string, Omit<ItemDefinition, 'name'>> = {
   hot_chocolate: { label: 'Hot Chocolate', weight: 300, stack: true, usable: true, consume: true, category: 'food' },
   tea: { label: 'Cup of Tea', weight: 250, stack: true, usable: true, consume: true, category: 'food' },
   ink_bottle: { label: 'Bottle of Ink', weight: 120, stack: true, usable: false, consume: false, category: 'tool' },
-  edurus_potion: { label: 'Edurus Potion', weight: 200, stack: true, usable: false, consume: false, category: 'potion', description: 'Hardens the skin for a while.' },
-  maxima_potion: { label: 'Maxima Potion', weight: 200, stack: true, usable: false, consume: false, category: 'potion', description: 'Puts more strength behind your spells.' },
+  edurus_potion: { label: 'Edurus Potion', weight: 200, stack: true, usable: true, consume: true, category: 'potion', description: 'Hardens the skin for a while.' },
+  maxima_potion: { label: 'Maxima Potion', weight: 200, stack: true, usable: true, consume: true, category: 'potion', description: 'Puts more strength behind your spells.' },
 };
 
 /** How eating or drinking something goes: how long it takes and how much of your health it gives back. */

@@ -186,12 +186,18 @@ export interface SpellBoxEvents {
   'auror:freed': [citizenId: string, kind: 'cell' | 'azkaban', early: boolean];
   /** sb-auror: a warrant was issued, or closed (`closedAt` set). */
   'auror:warrant': [warrant: AurorWarrant];
+  /** sb-auror: a case file was pardoned (the head of the Office, staff, or a court overturning it). */
+  'auror:pardoned': [record: AurorCase];
   /** sb-auror: an officer called for backup. */
   'auror:backup': [officer: SpellBoxPlayer, at: { x: number; y: number; z: number }];
   /** sb-owlpost: a letter was stored. A named system sender has no citizen id. */
   'owlpost:sent': [from: string | null, to: string, id: number];
   /** sb-owlpost: the recipient was notified in play or when loading their character. */
   'owlpost:delivered': [to: string, unread: number];
+  'mirrors:ringing': [call: MirrorCall];
+  'mirrors:connected': [call: MirrorCall];
+  'mirrors:ended': [call: MirrorCall, reason: MirrorEnd];
+  'mirrors:delivered': [recipientId: string, id: string];
   /** sb-auror: a crime report was opened (a robbery, a tip-off, anything a resource reported). */
   'auror:reported': [report: AurorReport];
   /** sb-auror: a crime report was closed. `caseRef` is set when it ended in a case file. */
@@ -206,8 +212,37 @@ export interface SpellBoxEvents {
   'crime:fenced': [player: SpellBoxPlayer, fence: string, side: 'bought' | 'sold', item: string, count: number, total: number];
   /** sb-crime: a smuggling run ended. */
   'crime:smuggled': [player: SpellBoxPlayer, outcome: 'delivered' | 'late' | 'lost', pay: number];
+  /** sb-potions: a cauldron was bottled. `count` is how many bottles came out. */
+  /** sb-potions has started (or restarted). Define your potions, recipes and plants now; `onPotions` listens for you. */
+  'potions:ready': [];
+  'potions:brewed': [player: SpellBoxPlayer, recipe: string, item: string, count: number];
+  /** sb-potions: a plant was picked. */
+  'potions:harvested': [player: SpellBoxPlayer, plant: string, item: string, count: number];
+  /** sb-potions: a potion took hold of `player`. `by` is who gave it to them, or null when they drank it themselves. */
+  'potions:drunk': [player: SpellBoxPlayer, item: string, by: SpellBoxPlayer | null];
+  /** sb-potions: a potion that treats something ("wounds", "poison"...) took hold. A hospital listens for this. */
+  'potions:cured': [player: SpellBoxPlayer, tags: string[], item: string, by: SpellBoxPlayer | null];
   /** A connected player's language changed (they picked one, or their browser's was detected). Redo any text you keep on their screen. */
   'player:languageChanged': [source: number, language: string];
+}
+
+/** sb-housing */
+export interface SpellBoxEvents {
+  /** sb-housing: a character bought, mortgaged or rented a home (or was handed its deed). */
+  'housing:movedIn': [homeId: string, citizenId: string, tenure: HomeTenure];
+  /** sb-housing: a home's resident left. `sold` is back to the Ministry, `transferred` is the deed handed to another character (a `housing:movedIn` follows). */
+  'housing:vacated': [homeId: string, citizenId: string, reason: 'sold' | 'transferred' | 'ended' | 'evicted' | 'repossessed' | 'staff'];
+  /** sb-housing: the last of a mortgage was paid (an instalment, or all at once). The home is `owned` from here. */
+  'housing:paidOff': [homeId: string, citizenId: string];
+  /** sb-housing: a rent or mortgage payment came due. `ok` false is a missed one. Knuts. */
+  'housing:payment': [homeId: string, citizenId: string, amount: number, ok: boolean];
+  /** sb-housing: a key was handed out (`given` true) or taken back. */
+  'housing:keyChanged': [homeId: string, citizenId: string, given: boolean];
+  /** sb-housing: the front door was locked or unlocked. `by` is null for a resource; `how` is 'forced' for Alohomora or the Ministry. */
+  'housing:locked': [homeId: string, locked: boolean, by: SpellBoxPlayer | null, how: 'key' | 'forced' | 'system'];
+  /** sb-housing: someone walked in through "Go inside", or back out. */
+  'housing:entered': [player: SpellBoxPlayer, homeId: string];
+  'housing:left': [player: SpellBoxPlayer, homeId: string];
 }
 
 /**
@@ -1544,14 +1579,27 @@ export interface SpellBoxAurorApi {
    * Writes a case file and carries it out: takes the fine, and for `cell` or `azkaban` puts them
    * away (they must be in play for that). `minutes` defaults to what the charges add up to.
    */
-  charge(input: { citizenId: string; charges: string[]; outcome: AurorCase['outcome']; notes?: string; minutes?: number; cell?: string; by?: SpellBoxPlayer }): Promise<AurorCaseResult>;
+  /**
+   * Without `by`, a trusted resource (a court) can also set the fine itself in Knuts (`fine`, not
+   * held to config fines.max) and sign the file with its own name (`as`) instead of "the Ministry".
+   */
+  charge(input: { citizenId: string; charges: string[]; outcome: AurorCase['outcome']; notes?: string; minutes?: number; cell?: string; by?: SpellBoxPlayer; fine?: number; as?: string }): Promise<AurorCaseResult>;
+  /** Every charge an officer can pick (config `charges` plus what resources added), with the label as configured. Fines in Knuts. */
+  charges(): { id: string; label: string; fine: number; minutes: number }[];
+  /**
+   * Pardons one case file. It stays on the record, marked as pardoned, and they're let out if that
+   * case is what's holding them. With `by` the officer needs the pardon power; without, `as` is the
+   * name on the file (default "the Ministry").
+   */
+  pardon(ref: string, by?: SpellBoxPlayer, as?: string): Promise<AurorCaseResult>;
   /** Where they're held, or null. */
   custody(citizenId: string): AurorCustody | null;
   /** Everyone in custody, in play or not. */
   prisoners(): Promise<AurorCustody[]>;
   /** Lets them out now (a pardon, staff). */
   free(citizenId: string, by?: SpellBoxPlayer): Promise<Result>;
-  warrant(input: { citizenId: string; charges: string[]; reason?: string; reward?: number; by?: SpellBoxPlayer }): Promise<AurorWarrantResult>;
+  /** Without `by`, `as` is who issued it (default "the Ministry"). */
+  warrant(input: { citizenId: string; charges: string[]; reason?: string; reward?: number; by?: SpellBoxPlayer; as?: string }): Promise<AurorWarrantResult>;
   closeWarrant(ref: string, reason: string, by?: SpellBoxPlayer): Promise<Result>;
   /** Open warrants, newest first. */
   wanted(): Promise<AurorWarrant[]>;
@@ -1652,6 +1700,94 @@ export interface SpellBoxShopsApi {
   canBuy(check: ShopBuyCheck): void;
   /** Changes what a customer pays: discounts, haggling, a house's favourite shop. */
   priceModifier(modifier: ShopPriceModifier): void;
+  /**
+   * Adds a price list (or more lines to one that exists) from another resource, so a Ministry shop
+   * can sell what that resource makes and a trade or deed shop can order it. Prices are Knuts or
+   * "1g 5s" text. What the owner wrote in config/shops.json wins, line by line. With `template` the
+   * list also becomes a ready-made shop for `/shopadmin create`. Shops already open get the new
+   * lines with `/shopadmin restock`. Says how many lines it added.
+   */
+  addCatalogue(id: string, catalogue: { label: string; items: Record<string, number | string>; template?: { label: string; kind?: ShopKind; type?: 'general' | 'clothing' | 'food' } }): number;
+}
+
+/* =====================================================================================
+ * sb-potions (server)
+ * ===================================================================================== */
+
+/** One thing a potion does: `{ type: 'heal', percent: 60 }`, `{ type: 'cure', tags: ['wounds'] }`... */
+export interface PotionEffect { type: string; [option: string]: unknown }
+
+/** A potion as `getPotions()` describes it. A plain copy. */
+export interface PotionInfo {
+  item: string;
+  label: string;
+  effects: PotionEffect[];
+  /** Everything its `cure` effects treat ("wounds", "poison"...). Empty for a potion that treats nothing. */
+  cures: string[];
+  /** The recipe that makes it, when there is one. */
+  recipe: string | null;
+}
+
+export interface PotionRecipeInfo { id: string; makes: string; count: number; inputs: Record<string, number>; seconds: number; level: number }
+export interface PotionPlantInfo { id: string; label: string; seed: string; gives: string; yield: number; minutes: number; size: 'small' | 'medium' | 'large'; level: number }
+
+/** What giving somebody a potion did. */
+export type PotionResult =
+  | { ok: true; item: string; healed: boolean; cured: string[] }
+  | { ok: false; reason: string };
+
+/** Where a character stands in a craft. `rank` 0 (Novice) to 4 (Master); `next` is the points the next rank starts at, or null at the top. */
+export interface PotionSkill { points: number; rank: number; title: string; next: number | null }
+
+/** Handed to an effect handler. `seconds` is the effect's own, when it has any. */
+export interface PotionEffectContext { player: SpellBoxPlayer; item: string; effect: PotionEffect; by: SpellBoxPlayer | null }
+
+/** What `getPotions()` returns: the `potions` export of sb-potions. */
+export interface SpellBoxPotionsApi {
+  /** Every potion that does something. */
+  list(): PotionInfo[];
+  get(item: string): PotionInfo | undefined;
+  /** Potions whose `cure` effects name this tag: `treats('wounds')`. */
+  treats(tag: string): PotionInfo[];
+  recipes(): PotionRecipeInfo[];
+  plants(): PotionPlantInfo[];
+  /**
+   * Gives a potion's effects to a player without touching anyone's satchel: a healer's treatment,
+   * a quest reward, a trap. `by` is who gave it (they get the credit in the events).
+   */
+  apply(target: SpellBoxPlayer, item: string, options?: { by?: SpellBoxPlayer }): Promise<PotionResult>;
+  /**
+   * Takes one `item` out of `from`'s satchel and gives its effects to `target`. Nothing is taken
+   * when it can't take hold. It doesn't check how far apart they stand or ask the target: do that first.
+   */
+  administer(from: SpellBoxPlayer, target: SpellBoxPlayer, item: string): Promise<PotionResult>;
+  /**
+   * Drinking, as it goes from the satchel: the moment it takes, then the effects. The bottle isn't
+   * taken (the item's own use does that). False when they stopped, or it couldn't take hold.
+   */
+  drink(player: SpellBoxPlayer, item: string): Promise<boolean>;
+  /** The timed potions at work on a player. `endsAt` is a timestamp in ms. */
+  active(player: SpellBoxPlayer): { item: string; endsAt: number }[];
+  /** Ends a timed potion early (or all of them), putting everything back. Says how many it ended. */
+  clear(player: SpellBoxPlayer, item?: string): number;
+  skill(player: SpellBoxPlayer, craft: 'potions' | 'herbology'): PotionSkill;
+  /** Adds skill points (a lesson, a quest). Returns the skill afterwards. */
+  addSkill(player: SpellBoxPlayer, craft: 'potions' | 'herbology', points: number): PotionSkill;
+  /**
+   * Makes an item a potion (or changes what one does). The item has to exist. Use it for a potion
+   * your resource adds: `definePotion('bruise_paste', { effects: [{ type: 'heal', percent: 10 }] })`.
+   */
+  definePotion(item: string, potion: { effects: PotionEffect[]; seconds?: number }): boolean;
+  /** Adds a recipe to every cauldron. False when the id is taken or an item in it doesn't exist. */
+  defineRecipe(id: string, recipe: Omit<PotionRecipeInfo, 'id'>): boolean;
+  /** Adds a plant to every plot. False when the id is taken or an item in it doesn't exist. */
+  definePlant(id: string, plant: Omit<PotionPlantInfo, 'id'>): boolean;
+  /**
+   * Teaches sb-potions a new kind of effect. Your handler runs when a potion with an effect of
+   * that `type` takes hold. Return a function and it runs when the effect's `seconds` are up (or
+   * the player leaves). Return `false` to say it did nothing.
+   */
+  registerEffect(type: string, handler: (ctx: PotionEffectContext) => void | boolean | (() => void)): void;
 }
 
 /* =====================================================================================
@@ -1790,4 +1926,80 @@ export interface SpellBoxCrimeApi {
   tie(by: SpellBoxPlayer, target: SpellBoxPlayer): Promise<Result>;
   /** Whether this character is on a smuggling run. */
   smuggling(player: SpellBoxPlayer): boolean;
+}
+
+/* =====================================================================================
+ * sb-housing (server)
+ * ===================================================================================== */
+
+/** How a home is held: bought outright, being paid off to Gringotts, or rented. */
+export type HomeTenure = 'owned' | 'mortgage' | 'rent';
+
+/** A home as `getHousing()` hands it out: a plain copy, changing it does nothing. Amounts in Knuts. */
+export interface HomeInfo {
+  id: string;
+  label: string;
+  /** What its resident calls it, if they've put a name on the door. */
+  plate: string | null;
+  spot: { area: string; x: number; y: number; z: number };
+  reach: number;
+  /** 0: not for sale. */
+  price: number;
+  /** One payment of rent. 0: not to let. */
+  rent: number;
+  /** The game's own door it locks, if it has one. */
+  door: string | null;
+  /** Whether "Go inside" takes you somewhere. */
+  hasInside: boolean;
+  /** Written into config/housing.json (so it can't be moved or taken down in game). */
+  fromConfig: boolean;
+  /** null while nobody lives there. */
+  tenure: HomeTenure | null;
+  resident: { citizenId: string; name: string } | null;
+  keys: { citizenId: string; name: string }[];
+  locked: boolean;
+  /** When the next rent or instalment is due (ISO), and how many were missed and are still unpaid. */
+  nextDue: string | null;
+  missed: number;
+  /** Knuts owed from missed payments. */
+  arrears: number;
+  /** Mortgage: Knuts still owed to Gringotts. */
+  owed: number;
+}
+
+/** Return a reason to stop someone taking a home (shown to them), or nothing to let it through. */
+export type HomeBuyCheck = (player: SpellBoxPlayer, home: HomeInfo, how: 'outright' | 'mortgage' | 'rent') => string | void | Promise<string | void>;
+
+/** What `getHousing()` returns: the `housing` export of sb-housing. */
+export interface SpellBoxHousingApi {
+  list(): HomeInfo[];
+  get(id: string): HomeInfo | undefined;
+  /** The homes a character lives in (owned, mortgaged or rented), in play or not. */
+  homesOf(citizenId: string): HomeInfo[];
+  /** Whether this character lives there or holds one of its keys. */
+  hasKey(citizenId: string, id: string): boolean;
+  /** The home a player walked into with "Go inside", or null. */
+  inside(player: SpellBoxPlayer): string | null;
+  /** Opens the home's page on their screen, wherever they are. */
+  open(player: SpellBoxPlayer, id: string): Promise<Result>;
+  /** Locks or unlocks the front door (a warrant, a story event). False when there's no such home, or nobody lives there. */
+  setLocked(id: string, locked: boolean): boolean;
+  /** Puts the resident out and the home back on the market. False when nobody lives there. */
+  evict(id: string): Promise<boolean>;
+  /** Lets another resource stop a sale or a let: a Ministry permit, a quest, a level. */
+  canBuy(check: HomeBuyCheck): void;
+}
+
+export type MirrorEnd = 'decline' | 'timeout' | 'hangup' | 'unavailable' | 'stop';
+export interface MirrorCall {
+  id: string;
+  caller: string;
+  callee: string;
+  phase: 'ringing' | 'connected';
+  expiresAt: number;
+}
+export interface SpellBoxMirrorsApi {
+  open(player: SpellBoxPlayer): Result;
+  current(player: SpellBoxPlayer): MirrorCall | undefined;
+  end(player: SpellBoxPlayer): Result;
 }
