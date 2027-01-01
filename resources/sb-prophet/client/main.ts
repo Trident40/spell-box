@@ -1,3 +1,4 @@
+import { liveKey } from '@spellbox/sdk';
 import { catchErrors, createManagedView, getSpellBoxClient, getSpellBoxUi } from '@spellbox/sdk';
 
 // Errors in this script show up in the red error box (sb-core), labelled sb-prophet.
@@ -82,3 +83,8 @@ core.on('characters', () => { staff = false; if (view.open) close(); });
 
 // A resource restart (or this script arriving late) asks for the state itself.
 core.callbacks.trigger('sb-prophet:hello').catch(() => { /* no character yet: it comes when one loads */ });
+
+// Read on each opening of the quick menu, after any changes in Controls.
+Exports.register('spellboxKeys', () => ({
+  prophet: staff ? liveKey('prophet', keyDefined || null) : null,
+}));

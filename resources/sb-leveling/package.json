@@ -31,7 +31,8 @@
       "dist/ui/**"
     ],
     "exports": [
-      "leveling"
+      "leveling",
+      "spellboxKeys"
     ],
     "resourceDependencies": [
       {

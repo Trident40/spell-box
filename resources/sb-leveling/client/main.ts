@@ -1,3 +1,4 @@
+import { liveKey } from '@spellbox/sdk';
 import { createManagedView, getSpellBoxClient, catchErrors, type LevelInfo } from '@spellbox/sdk';
 import { nativeLevel } from '../server/curve.js';
 
@@ -250,3 +251,8 @@ Exports.register('leveling', {
   /** The level as this client last heard it, or null before a character is in play. */
   get: () => (info ? { ...info } : null),
 });
+
+// Read on each opening of the quick menu, after any changes in Controls.
+Exports.register('spellboxKeys', () => ({
+  level: liveKey('level', LEVEL_KEY),
+}));

@@ -258,3 +258,4 @@ export function getMirrors(): import('./api.js').SpellBoxMirrorsApi | undefined 
 export function getMinistry(): import('./api.js').SpellBoxMinistryApi | undefined {
   return optional(RESOURCES.ministry, 'ministry');
 }
+export * from './keys.js';

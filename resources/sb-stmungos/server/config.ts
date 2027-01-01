@@ -1,3 +1,4 @@
+import { controlKey } from '@spellbox/sdk';
 import { parseCoins } from '@spellbox/sdk';
 import type { ConfigSchema } from '@spellbox/sdk/config';
 
@@ -211,7 +212,7 @@ export const mungosSchema: ConfigSchema<MungosConfig> = {
     else if (['f9', 'f12', 'escape'].includes(key.toLowerCase())) issues.push({ path: ['key'], message: 'the game keeps f9, f12 and escape for itself: pick another key' });
 
     const c: MungosConfig = {
-      key: typeof key === 'string' ? key.toLowerCase() : D.key,
+      key: typeof key === 'string' ? controlKey('stmungos.key', key.toLowerCase(), DEFAULTS.key) : D.key,
       dutyRequired: bool(r, D, 'dutyRequired', ['dutyRequired']),
       staff,
       reach: num(r, D, 'reach', ['reach'], 50, 2000),

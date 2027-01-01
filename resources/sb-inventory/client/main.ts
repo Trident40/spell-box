@@ -1,3 +1,4 @@
+import { liveKey } from '@spellbox/sdk';
 import { createManagedView, getSpellBoxClient, getSpellBoxUi, catchErrors } from '@spellbox/sdk';
 import type { DeltaView, ViewDelta } from '../server/delta.js';
 
@@ -238,3 +239,9 @@ if (typeof Keybinds !== 'undefined') {
 
 // Character select (logout) closes it.
 core.on('characters', hide);
+
+// Read on each opening of the quick menu, after any changes in Controls.
+Exports.register('spellboxKeys', () => ({
+  satchel: satchelKey(),
+  hotbar: HOTBAR_KEYS.map(([digit], i) => liveKey('hotbar' + (i + 1), digit!) ?? '—').join(' · '),
+}));

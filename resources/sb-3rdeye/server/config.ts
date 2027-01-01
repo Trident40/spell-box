@@ -1,3 +1,4 @@
+import { controlKey } from '@spellbox/sdk';
 import { parseCoins } from '@spellbox/sdk';
 import type { ConfigSchema } from '@spellbox/sdk/config';
 
@@ -131,7 +132,7 @@ export const eyeSchema: ConfigSchema<EyeConfig> = {
     if (maxCoin === null || maxCoin < 0) issues.push({ path: ['interactions', 'maxCoin'], message: 'should be an amount like "100g", or 0 for no limit' });
 
     const c: EyeConfig = {
-      key: str('key'),
+      key: controlKey('3rdeye.key', str('key'), DEFAULTS.key),
       mode: mode === 'toggle' ? 'toggle' : 'hold',
       selectKey: str('selectKey'),
       rayLength: top('rayLength', 100),

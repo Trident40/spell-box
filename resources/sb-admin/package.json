@@ -37,7 +37,8 @@
     ],
     "errorBehavior": "stop",
     "exports": [
-      "admin"
+      "admin",
+      "spellboxKeys"
     ]
   }
 }

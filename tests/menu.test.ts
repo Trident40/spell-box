@@ -44,7 +44,7 @@ describe('sb-menu', () => {
     assert.match(v.me.line, /Year 1/);
     assert.equal(v.me.name, 'Ada Pennyfeather');
     // Keys: the staff ones stay out, the satchel hint points at a key that is listed.
-    assert.deepEqual(v.keys.map((k) => k.id), ['menu', 'satchel', 'hotbar', 'spellbook', 'eye', 'errors']);
+    assert.deepEqual(v.keys.map((k) => k.id), ['menu', 'satchel', 'hotbar', 'spellbook', 'eye', 'errors', 'level', 'planner', 'jobs', 'jobwork']);
     assert.equal(v.sections[0]!.entries[0]!.key, 'satchel');
     assert.equal(v.keys.find((k) => k.id === 'eye')!.hold, true);
   });
@@ -60,12 +60,23 @@ describe('sb-menu', () => {
     assert.ok(!ids(v).includes('staff'));
   });
 
+  it('keeps a previously valid owner file bootable and warns on an excluded key', async (t) => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    await start({ config: { key: 'F19' } });
+    await student();
+    const v = await call(1, 'sb-menu:open') as MenuView;
+    assert.equal(v.key, 'f6');
+    assert.ok(warn.mock.calls.some((c) => String(c.arguments[0]).includes('f19')));
+    assert.equal(new Set(v.keys.map((k) => k.id)).size, v.keys.length);
+    assert.equal(v.keys.find((k) => k.id === 'satchel')?.resource, 'sb-inventory');
+  });
+
   it('only lists a resource that is installed', async () => {
     await start({ resources: ['sb-characters', 'sb-school', 'sb-jobs'] });
     await adult();
     const v = await call(1, 'sb-menu:open') as MenuView;
     assert.deepEqual(ids(v), ['timetable', 'housecup', 'job', 'jobs', 'language', 'characters']);
-    assert.deepEqual(v.keys.map((k) => k.id), ['menu', 'errors']);
+    assert.deepEqual(v.keys.map((k) => k.id), ['menu', 'errors', 'jobs', 'jobwork']);
   });
 
   it('shows staff their menu, bosses their staff and officers the Auror Office', async () => {

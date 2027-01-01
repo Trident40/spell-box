@@ -1,3 +1,4 @@
+import { controlKey } from '@spellbox/sdk';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ConfigSchema } from '@spellbox/sdk/config';
@@ -67,8 +68,8 @@ const configSchema: ConfigSchema<JobsConfig> = {
     };
     const key = (k: 'key' | 'workKey'): string => {
       const v = r[k] ?? DEFAULT_CONFIG[k];
-      if (typeof v === 'string' && (v === '' || KEY.test(v.toLowerCase()))) return v.toLowerCase();
-      issues.push({ path: [k], message: 'needs to be a key name like "j" or "f9" ("" for no key)' });
+      if (typeof v === 'string' && (v === '' || KEY.test(v.toLowerCase()))) return controlKey('jobs.' + k, v.toLowerCase(), '');
+      issues.push({ path: [k], message: 'needs to be a key name like "j" or "g" ("" for no key)' });
       return DEFAULT_CONFIG[k];
     };
     const t = obj(r.tasks);

@@ -1,3 +1,4 @@
+import { liveKey } from '@spellbox/sdk';
 import { catchErrors, createManagedView, getSpellBoxClient, getSpellBoxUi } from '@spellbox/sdk';
 
 // Errors in this script show up in the red error box (sb-core), labelled sb-wizengamot.
@@ -28,8 +29,10 @@ const view = createManagedView(core, {
 
 // Only court staff and advocates get a key. Everyone else has /court and the quick menu.
 let keyDefined = '';
+let courtKeyVisible = false;
 core.on('sb-wizengamot:me', (p: { staff?: boolean; key?: string }) => {
   const key = String(p?.key ?? '');
+  courtKeyVisible = !!p?.staff && !!key;
   if (!p?.staff || !key || keyDefined === key || typeof Keybinds === 'undefined') return;
   keyDefined = key;
   safe('court key', () => Keybinds.define('court', { label: 'Wizengamot papers (court staff)', category: 'Spell-Box', key }), undefined);
@@ -74,3 +77,8 @@ core.on('characters', () => closeCourt());
 
 // A resource restart (or this script arriving late) asks whether this character gets the key.
 core.callbacks.trigger('sb-wizengamot:hello').catch(() => { /* no character yet: it comes when one loads */ });
+
+// Read on each opening of the quick menu, after any changes in Controls.
+Exports.register('spellboxKeys', () => ({
+  court: courtKeyVisible ? liveKey('court', keyDefined || null) : null,
+}));

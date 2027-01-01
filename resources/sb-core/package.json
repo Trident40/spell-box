@@ -35,7 +35,8 @@
     ],
     "exports": [
       "core",
-      "client"
+      "client",
+      "spellboxKeys"
     ],
     "errorBehavior": "stop",
     "priority": -1000

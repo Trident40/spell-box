@@ -1,3 +1,4 @@
+import { liveKey } from '@spellbox/sdk';
 import { catchErrors, createManagedView, getSpellBoxClient, getSpellBoxUi } from '@spellbox/sdk';
 
 // Errors in this script show up in the red error box (sb-core), labelled sb-stmungos.
@@ -140,3 +141,8 @@ core.on('characters', () => {
 
 // A resource restart (or this script arriving late) asks for the state itself.
 core.callbacks.trigger('sb-stmungos:hello').catch(() => { /* no character yet: it comes when one loads */ });
+
+// Read on each opening of the quick menu, after any changes in Controls.
+Exports.register('spellboxKeys', () => ({
+  mungos: state?.healer ? liveKey('mungos', state.key) : null,
+}));

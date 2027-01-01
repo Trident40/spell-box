@@ -1,3 +1,4 @@
+import { liveKey } from '@spellbox/sdk';
 import { createManagedView, getSpellBoxClient, catchErrors } from '@spellbox/sdk';
 
 // Errors in this script show up in the red error box (sb-core), labelled sb-admin.
@@ -354,3 +355,8 @@ core.on('characters', () => {
   stopNoclip();
   if (spec) { clearInterval(spec.timer); spec = null; float(false, 'spectate'); emit('spectate', { on: false }); }
 });
+
+// Read on each opening of the quick menu, after any changes in Controls.
+Exports.register('spellboxKeys', () => ({
+  admin: liveKey('admin', menuKey), noclip: liveKey('noclip', 'f8'),
+}));

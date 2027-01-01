@@ -1,3 +1,4 @@
+import { liveKey } from '@spellbox/sdk';
 import { createManagedView, getSpellBoxClient, getSpellBoxUi, catchErrors, createClientTranslator } from '@spellbox/sdk';
 import { locales } from '../locales/index.js';
 
@@ -246,3 +247,8 @@ if (typeof Events !== 'undefined') {
     void openPlanner();
   });
 }
+
+// Read on each opening of the quick menu, after any changes in Controls.
+Exports.register('spellboxKeys', () => ({
+  planner: plannerOn ? liveKey('planner', plannerKey || DEFAULT_KEY) : null,
+}));

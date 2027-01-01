@@ -31,7 +31,8 @@
       "dist/ui/**"
     ],
     "exports": [
-      "wizengamot"
+      "wizengamot",
+      "spellboxKeys"
     ],
     "resourceDependencies": [
       {
