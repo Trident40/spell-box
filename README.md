@@ -43,6 +43,7 @@ Spell-Box is split up into pieces. There's a core that holds the important stuff
 | [`sb-owlpost`](resources/sb-owlpost) | Send letters from anywhere and post parcels at Owl Post Offices. |
 | [`sb-creatures`](resources/sb-creatures) | Creature pens to feed, groom and calm, wild creatures to tame with a W/A/S/D key game, and stops for keeper rounds. |
 | [`sb-shops`](resources/sb-shops) | Shops: Ministry-stocked counters, trade shops run by a job, and deed shops players buy, staff and keep the till of. Buying, selling to the shop, a ledger and the Ministry's levy. |
+| [`sb-housing`](resources/sb-housing) | Homes: houses players buy outright, on a Gringotts mortgage, or rent. A front door that really locks, keys for friends, a storage chest, and eviction when the payments stop. |
 | [`sb-inventory`](resources/sb-inventory) | The satchel (I): items, clothes you wear, a hotbar, trunks, chests and the ground. Item pictures by [hogwarts-icons](https://github.com/denizwp/hogwarts-icons) by denizwp. |
 | [`sb-leveling`](resources/sb-leveling) | One level per character, 1 to 100, earned by time actually spent playing (AFK doesn't count), with a proper level-up moment and `/level`. |
 | [`sb-billboards`](resources/sb-billboards) | Signs, posters, notices and live boards anywhere in the world, put up by staff with a ghost outline you aim like building. Designs, your own pictures by link (GIFs too), images and web pages. |

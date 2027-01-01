@@ -1,0 +1,266 @@
+/* sb-housing: the notice on a front door. One midnight card in the middle of the screen, candlelight
+   gold for what matters, a parchment sheet for the home's papers. */
+
+#home { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; animation: fade-in .2s var(--ease); }
+#home.leaving { animation: fade-out .2s var(--ease) forwards; }
+#home.entering .house { animation: rise .32s var(--ease) both; }
+
+.veil { position: absolute; inset: 0; background: radial-gradient(ellipse 70% 70% at 50% 50%, rgba(5,6,14,.55), rgba(5,6,14,.85)); }
+
+.house {
+  position: relative; display: flex; flex-direction: column; gap: 12px;
+  width: min(1100px, 94vw); max-height: min(780px, 92vh); padding: 24px 28px 12px; --corner: 22px;
+  background:
+    radial-gradient(120% 50% at 50% 0%, rgba(212,175,55,.08), transparent 60%),
+    linear-gradient(180deg, rgba(20,22,44,.96), rgba(8,9,20,.97));
+  border: 1px solid rgba(212,175,55,.24);
+  box-shadow: 0 30px 90px rgba(0,0,0,.7), var(--sheen);
+}
+.house::before { content: ''; position: absolute; inset: 5px; border: 1px solid rgba(212,175,55,.08); pointer-events: none; }
+/* The papers keep one height, so going from tab to tab doesn't make the card jump. */
+.house.papers { height: min(700px, 92vh); }
+
+/* ---------- header ---------- */
+.house header { display: flex; align-items: center; gap: 16px; }
+.crest {
+  width: 52px; height: 52px; flex: none; display: grid; place-items: center; border-radius: 50%; color: var(--gold-hi); font-size: 26px;
+  background: radial-gradient(circle at 35% 30%, rgba(212,175,55,.3), rgba(10,11,24,.9) 70%);
+  box-shadow: inset 0 0 0 1px rgba(244,220,138,.45), 0 0 0 4px rgba(212,175,55,.06), 0 6px 18px rgba(0,0,0,.5);
+}
+.titles { flex: 1; min-width: 0; }
+.titles .name { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.titles h2 { margin: 0; min-width: 0; font-family: var(--display); font-weight: 600; font-size: 23px; letter-spacing: .11em; text-transform: uppercase; color: var(--gold-hi); text-shadow: 0 0 18px rgba(212,175,55,.25); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.titles .sub { display: flex; align-items: center; gap: 12px; font-style: italic; color: var(--text-dim); font-size: 17px; min-width: 0; }
+.sub .street { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--display); font-style: normal; font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: var(--gold); padding-right: 12px; border-right: 1px solid rgba(212,175,55,.25); }
+.sub .sb-ribbon { flex: none; font-size: 9px; }
+.sub .lic { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.name .sb-stamp { font-size: 10px; flex: none; }
+.name .sb-ribbon { flex: none; }
+.wallet { display: flex; flex: none; }
+.purse { text-align: right; padding: 0 16px; border-left: 1px solid rgba(212,175,55,.18); }
+.purse .coins { font-size: 17px; gap: .7em; letter-spacing: .02em; justify-content: flex-end; }
+.purse > span:not(.coins) { display: block; font-family: var(--display); font-size: 10px; letter-spacing: .22em; text-transform: uppercase; color: var(--text-dim); }
+.x { width: 38px; height: 38px; flex: none; display: grid; place-items: center; cursor: pointer; border-radius: 50%; background: transparent; border: 1px solid var(--hairline); color: var(--text-dim); font-size: 16px; transition: color .2s, border-color .2s; }
+.x:hover { color: var(--gold-hi); border-color: var(--gold); }
+.house > .ornament { margin: -4px 0 0; }
+
+/* ---------- tabs ---------- */
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.tab {
+  display: inline-flex; align-items: center; gap: 8px; cursor: pointer; padding: 8px 16px 7px; border-radius: 3px;
+  background: rgba(10,11,24,.6); border: 1px solid rgba(212,175,55,.18); color: var(--text-dim);
+  font-family: var(--display); font-size: 12px; letter-spacing: .16em; text-transform: uppercase; transition: color .15s, border-color .15s, background .15s;
+}
+.tab .sb-glyph { font-size: 17px; }
+.tab:hover { color: var(--gold-hi); border-color: rgba(212,175,55,.45); }
+.tab .badge { font-style: normal; min-width: 20px; padding: 1px 6px; border-radius: 10px; font-size: 11px; letter-spacing: 0; text-align: center; background: var(--gold); color: #1a1206; box-shadow: 0 0 10px rgba(212,175,55,.35); }
+.tab .badge.red { background: var(--err); color: #fff3ef; box-shadow: 0 0 10px rgba(224,103,90,.45); }
+.tab.on .badge { background: #1a1206; color: var(--gold-hi); }
+.tab.on .badge.red { background: #7a1c12; color: #ffe6d2; }
+.tab:focus-visible, .btn:focus-visible { outline: 1px solid var(--gold-hi); outline-offset: 2px; }
+.tab.on { color: #1a1206; background: linear-gradient(180deg, var(--gold-hi), var(--gold)); border-color: var(--gold-hi); box-shadow: 0 4px 14px rgba(212,175,55,.28); }
+
+.body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 6px 4px 0; }
+.stack { display: flex; flex-direction: column; gap: 16px; }
+.block { display: flex; flex-direction: column; gap: 10px; }
+.block h3, .offer h3, .plain h3 { margin: 0; font-family: var(--display); font-weight: 500; font-size: 13px; letter-spacing: .22em; text-transform: uppercase; color: var(--gold); }
+.hint { margin: 0; color: var(--text-dim); font-style: italic; font-size: 16px; }
+.fine { margin: 0; color: var(--text-dim); font-size: 14px; font-style: italic; text-align: center; }
+.fine.left { text-align: left; }
+
+/* ---------- buttons ---------- */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
+.btn .sb-glyph { font-size: 1.35em; margin: -.2em 0; }
+.btn.wide { width: 100%; padding: 12px 10px; font-size: 12.5px; letter-spacing: .12em; }
+.btn.small { padding: 8px 15px; font-size: 11px; }
+.btn.danger:hover { border-color: var(--err); color: #ffcbc3; }
+.btn.armed { border-color: var(--err) !important; color: #ffcbc3 !important; background: rgba(224,103,90,.12) !important; }
+.btn-gold.armed { color: #1a1206 !important; background: linear-gradient(180deg, #ffe7a8, #e3b552) !important; border-color: #fff3c4 !important; box-shadow: 0 0 0 1px rgba(0,0,0,.4), 0 0 26px rgba(244,220,138,.55); }
+
+/* ---------- the notice: what's on offer ---------- */
+.lede { margin: 0; text-align: center; font-style: italic; font-size: 19px; color: var(--text); }
+.offers { display: grid; gap: 16px; grid-template-columns: repeat(3, 1fr); }
+.offers.n2 { grid-template-columns: repeat(2, minmax(0, 340px)); justify-content: center; }
+.offers.n1 { grid-template-columns: minmax(0, 380px); justify-content: center; }
+.offer {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 20px 18px 18px; text-align: center;
+  border: 1px solid rgba(212,175,55,.22); border-radius: 4px;
+  background: radial-gradient(circle at 50% 0%, rgba(54,58,104,.5), rgba(10,11,24,.85) 75%);
+  transition: border-color .18s, box-shadow .18s, transform .18s var(--ease);
+}
+.offer:not(.off):hover { border-color: rgba(244,220,138,.6); box-shadow: 0 10px 26px rgba(0,0,0,.45), 0 0 18px rgba(212,175,55,.14); transform: translateY(-2px); }
+.offer.off .oprice, .offer.off .ocrest { opacity: .6; }
+.ocrest {
+  width: 58px; height: 58px; display: grid; place-items: center; border-radius: 50%; color: var(--gold-hi); font-size: 30px; flex: none;
+  background: radial-gradient(circle at 35% 30%, rgba(212,175,55,.26), rgba(10,11,24,.9) 72%);
+  box-shadow: inset 0 0 0 1px rgba(244,220,138,.4), 0 0 0 4px rgba(212,175,55,.05);
+}
+.offer h3 { font-size: 14px; color: var(--gold-hi); margin-top: 2px; }
+.oprice { display: flex; flex-direction: column; align-items: center; gap: 0; min-height: 54px; justify-content: center; }
+.owhen { font-style: italic; color: var(--text-dim); font-size: 16px; line-height: 1.1; }
+.olines { flex: 1; display: flex; flex-direction: column; gap: 2px; justify-content: center; min-height: 52px; }
+.olines p { margin: 0; font-size: 17px; line-height: 1.25; color: var(--text); }
+.olines .sum { color: var(--text-dim); font-style: italic; font-size: 16px; }
+.offer .sb-ribbon { margin-bottom: 2px; }
+.offer .btn { margin-top: 4px; }
+
+.smallprint { display: flex; flex-direction: column; gap: 5px; padding: 12px 16px 2px; border-top: 1px solid rgba(212,175,55,.14); }
+.smallprint p { margin: 0; display: flex; gap: 10px; align-items: baseline; font-size: 16px; line-height: 1.3; color: var(--text-dim); }
+.smallprint .sb-glyph { color: var(--gold); font-size: 15px; transform: translateY(2px); }
+
+.warn {
+  display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-radius: 4px; color: #ffd9d2;
+  border: 1px solid rgba(224,103,90,.5); background: linear-gradient(180deg, rgba(224,103,90,.14), rgba(224,103,90,.05));
+}
+.warn > .sb-glyph { font-size: 26px; color: #ef7a6c; }
+.warn p { margin: 0; font-size: 17px; line-height: 1.3; }
+.warn .wtext { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.warn .wtext b { font-family: var(--display); font-weight: 600; font-size: 12px; letter-spacing: .2em; text-transform: uppercase; color: #ffcbc3; }
+.warn .wtext .coins { font-size: 17px; vertical-align: baseline; }
+.warn .wfine { font-style: italic; font-size: 15px; color: #e8b3aa; }
+.warn .btn { flex: none; }
+
+/* ---------- somebody else's door, empty states ---------- */
+.plain { display: grid; justify-items: center; gap: 12px; padding: 34px 20px 30px; text-align: center; }
+.plain > .sb-glyph { font-size: 42px; color: rgba(212,175,55,.35); }
+.plain h3 { font-size: 15px; color: var(--gold-hi); }
+.plain p { margin: 0; max-width: 520px; font-size: 18px; line-height: 1.35; font-style: italic; color: var(--text-dim); }
+.plain .btn { margin-top: 6px; }
+
+/* ---------- the door: coming and going ---------- */
+.doorbar { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; padding-top: 12px; border-top: 1px solid rgba(212,175,55,.14); }
+
+/* ---------- papers ---------- */
+.deedwrap { display: grid; grid-template-columns: minmax(280px, 360px) 1fr; gap: 30px; align-items: start; padding: 6px 4px 16px 6px; }
+.deed {
+  position: relative; padding: 34px 30px 26px; text-align: center; color: var(--parchment-ink); transform: rotate(-.6deg);
+  background:
+    radial-gradient(ellipse at 20% 10%, rgba(255,255,255,.35), transparent 50%),
+    radial-gradient(ellipse at 80% 90%, rgba(120,80,30,.25), transparent 55%),
+    linear-gradient(180deg, #f2e6c6, #e2cf9f);
+  border-radius: 3px; box-shadow: 0 18px 40px rgba(0,0,0,.55), inset 0 0 40px rgba(120,80,30,.25);
+}
+.deed::before { content: ''; position: absolute; inset: 10px; border: 1px solid rgba(42,28,12,.35); outline: 1px solid rgba(42,28,12,.18); outline-offset: 3px; pointer-events: none; }
+.deed-kicker { margin: 0; font-family: var(--display); font-size: 11px; letter-spacing: .3em; text-transform: uppercase; opacity: .75; }
+.deed h2 { margin: 8px 0 4px; font-family: var(--display); font-size: 24px; letter-spacing: .08em; line-height: 1.2; overflow-wrap: anywhere; }
+.deed-street { margin: 0; font-family: var(--display); font-size: 11px; letter-spacing: .2em; text-transform: uppercase; opacity: .7; }
+.deed-body { margin: 12px 0 16px; font-size: 18px; font-style: italic; line-height: 1.35; }
+.deed-since { margin: 0; padding-top: 12px; border-top: 1px solid rgba(42,28,12,.3); font-family: var(--display); font-size: 11.5px; font-weight: 600; letter-spacing: .18em; text-transform: uppercase; font-variant-numeric: lining-nums; }
+.deed-seal {
+  position: absolute; right: -14px; bottom: -16px; width: 60px; height: 60px; display: grid; place-items: center; color: rgba(255,220,200,.9); font-size: 28px;
+  background: radial-gradient(circle at 34% 30%, #d8634f 0, #a52b22 45%, #74170f 100%);
+  border-radius: 47% 53% 44% 56% / 55% 44% 56% 45%;
+  box-shadow: inset 0 0 0 3px rgba(255,190,160,.16), inset 0 -3px 5px rgba(0,0,0,.4), 0 3px 8px rgba(0,0,0,.5);
+}
+
+.fact { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.flabel { font-family: var(--display); font-size: 10.5px; letter-spacing: .22em; text-transform: uppercase; color: var(--text-dim); }
+.fact b { font-family: var(--display); font-weight: 600; font-size: 22px; letter-spacing: .04em; color: var(--gold-hi); text-shadow: 0 0 14px rgba(212,175,55,.3); font-variant-numeric: lining-nums; }
+.fact em { color: var(--text-dim); font-size: 16px; line-height: 1.15; }
+.facts2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.facts2 .fact, .loan { padding: 14px 18px; border: 1px solid rgba(212,175,55,.2); border-radius: 4px; background: radial-gradient(120% 140% at 0% 0%, rgba(212,175,55,.1), rgba(10,11,24,.6) 60%); }
+.loan { display: flex; flex-direction: column; gap: 10px; }
+.loanrow { display: flex; justify-content: space-between; gap: 14px; }
+.loanrow .fact:last-child { text-align: right; align-items: flex-end; }
+.loanrow .coins { font-size: 18px; }
+.bar { height: 8px; border-radius: 4px; overflow: hidden; background: rgba(5,6,14,.8); box-shadow: inset 0 0 0 1px rgba(212,175,55,.25); }
+.bar i { display: block; height: 100%; min-width: 4px; border-radius: 4px; background: linear-gradient(90deg, var(--gold-lo), var(--gold) 60%, var(--gold-hi)); box-shadow: 0 0 10px rgba(212,175,55,.5); }
+.loanfoot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.settled { display: flex; align-items: center; gap: 14px; padding: 16px 18px; border: 1px solid rgba(111,191,115,.4); border-radius: 4px; background: linear-gradient(180deg, rgba(111,191,115,.12), rgba(111,191,115,.04)); color: #cfeed2; }
+.settled .sb-glyph { font-size: 24px; color: var(--ok); }
+.settled p { margin: 0; font-size: 18px; font-style: italic; }
+.leaf { display: flex; flex-direction: column; gap: 30px; min-width: 0; }
+.deedwrap .smallprint { padding: 12px 2px 0; border-bottom: 0; gap: 7px; }
+.leaf .smallprint p { font-size: 15px; }
+
+/* ---------- lists (keys, who's near) ---------- */
+.bhead { display: flex; align-items: center; gap: 14px; min-height: 32px; }
+.bhead .btn { margin-left: auto; }
+.list { display: flex; flex-direction: column; gap: 8px; }
+.row {
+  display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 8px 12px;
+  border: 1px solid rgba(212,175,55,.14); border-radius: 4px; background: rgba(10,11,24,.55);
+}
+.row:hover { border-color: rgba(212,175,55,.3); }
+.ric { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 50%; color: var(--gold-hi); font-size: 17px; background: rgba(212,175,55,.08); box-shadow: inset 0 0 0 1px rgba(212,175,55,.3); }
+.row .what { display: flex; flex-direction: column; min-width: 0; }
+.row .what b { font-family: var(--display); font-weight: 500; font-size: 14px; letter-spacing: .05em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .what span { color: var(--text-dim); font-style: italic; font-size: 15px; }
+.doit { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
+
+/* ---------- the payment book ---------- */
+.ledger { display: flex; flex-direction: column; }
+.lline { display: grid; grid-template-columns: 22px 130px 1fr auto; gap: 14px; align-items: center; padding: 8px 6px; border-bottom: 1px solid rgba(212,175,55,.08); font-size: 17px; }
+.lic { color: var(--gold); display: grid; }
+.lwhen { color: var(--text-dim); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lwhat { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lsum { display: inline-flex; align-items: baseline; gap: 10px; justify-content: flex-end; }
+.lsum .coins { font-size: 14px; }
+.lsum em { font-size: 14px; color: #ffcbc3; }
+.k-missed .lic, .k-missed .lwhat { color: #ffcbc3; }
+.k-missed .coins, .k-missed .cn { color: #e8a79d; text-decoration: line-through; text-decoration-color: rgba(255,203,195,.6); }
+.k-paidOff .lic, .k-paidOff .lwhat, .k-arrears .lic { color: #a9dcae; }
+
+/* ---------- the deed ---------- */
+.picker { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 10px 12px; border: 1px dashed rgba(212,175,55,.25); border-radius: 4px; }
+.picker .input { font-size: 18px; padding: 6px 2px; }
+.picker .input.plate { flex: 1; min-width: 200px; font-family: var(--display); font-size: 16px; letter-spacing: .08em; }
+.picker .input.plate::placeholder { font-family: var(--body); letter-spacing: 0; font-size: 18px; }
+.picker select.input { min-width: 220px; flex: 1; }
+.input.coin { width: 120px; }
+.picker:has(.coinbox) { padding-bottom: 20px; }
+.parting { padding-top: 14px; border-top: 1px solid rgba(224,103,90,.25); }
+.parting h3 { color: #f0a79c; }
+.parting > .btn { align-self: flex-start; }
+.sellrow { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+
+/* ---------- footer ---------- */
+.house footer { display: flex; align-items: center; justify-content: center; min-height: 28px; gap: 10px; flex: none; }
+.note { opacity: 0; transition: opacity .2s; font-style: italic; font-size: 17px; text-align: center; }
+.note.on { opacity: 1; }
+.note.ok { color: #a9dcae; }
+.note.err { color: #ffcbc3; }
+.quill { color: var(--gold); font-size: 18px; animation: sb-flicker 1.2s ease-in-out infinite; }
+
+/* ---------- coins: gold Galleons, silver Sickles, bronze Knuts ---------- */
+.coins { display: inline-flex; align-items: baseline; gap: .5em; font-family: var(--display); font-variant-numeric: lining-nums tabular-nums; white-space: nowrap; color: var(--gold-hi); }
+.cn { display: inline-flex; align-items: center; gap: .28em; }
+.cn .disc { width: .72em; height: .72em; border-radius: 50%; flex: none; align-self: center; box-shadow: inset 0 -1px 2px rgba(0,0,0,.45), inset 0 1px 1px rgba(255,255,255,.45), 0 0 4px rgba(0,0,0,.4); }
+.cn.g .disc { background: radial-gradient(circle at 35% 30%, #fff3c4, #e2b43c 45%, #8a6214); }
+.cn.s .disc { background: radial-gradient(circle at 35% 30%, #ffffff, #c4c8d4 45%, #6b7080); }
+.cn.k .disc { background: radial-gradient(circle at 35% 30%, #ffd9b8, #c27a45 45%, #6e3a18); }
+.cn.s { color: #e2e5ee; }
+.cn.k { color: #e9b48d; }
+.coins.big { font-size: 24px; text-shadow: 0 0 14px rgba(212,175,55,.3); }
+.coins.tiny { font-size: 12px; gap: .4em; }
+.coinbox { position: relative; display: inline-flex; flex-direction: column; align-items: stretch; }
+.coinbox .reads { position: absolute; top: 100%; left: 0; right: 0; margin-top: 2px; text-align: center; pointer-events: none; min-height: 14px; opacity: 0; transition: opacity .15s; }
+.coinbox:focus-within .reads { opacity: 1; }
+.coinbox .reads .bad { color: #ffcbc3; font-family: var(--display); font-size: 12px; }
+
+/* ---------- small screens, big screens ---------- */
+@media (max-width: 1100px) {
+  .wallet .purse { padding: 0 10px; }
+  .titles h2 { font-size: 20px; letter-spacing: .08em; }
+  .deedwrap { grid-template-columns: minmax(240px, 300px) 1fr; gap: 24px; }
+}
+@media (max-width: 860px) {
+  .offers, .offers.n2 { grid-template-columns: 1fr; }
+  .deedwrap { grid-template-columns: 1fr; }
+  .wallet { display: none; }
+}
+@media (max-height: 760px) {
+  .house { padding: 18px 24px 8px; gap: 10px; }
+  .offer { padding: 14px 16px 14px; gap: 6px; }
+  .ocrest { width: 48px; height: 48px; font-size: 25px; }
+  .oprice { min-height: 46px; }
+  .olines { min-height: 44px; }
+  .plain { padding: 22px 20px 20px; }
+}
+@media (min-width: 2200px) {
+  .house { width: min(1280px, 90vw); max-height: min(980px, 88vh); }
+  .house.papers { height: min(860px, 88vh); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .offer, #home.entering .house { animation: none !important; transition: none !important; }
+}
