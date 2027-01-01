@@ -60,6 +60,7 @@
   "characters.create.houseOnRecord": "Det gamle huset ditt er registrert.",
   "characters.create.sortRandom": "Valghatten bestemmer huset ditt i det øyeblikket du kommer. Ikke noe press.",
   "characters.create.sortStaff": "En professor fordeler deg når du kommer til slottet. Se ordentlig ut.",
+  "characters.create.sortArrival": "Valghatten venter på deg på slottet. Du blir fordelt etter at du har kommet frem.",
   "characters.create.sortNone": "Historien din begynner i det øyeblikket du kommer. Hvor den går, er opp til deg.",
   "characters.create.quizIntro": "Valghatten har noen spørsmål til deg. Svar ærlig. Den merker det.",
   "characters.create.quizProgress": "Spørsmål {n} av {total}",

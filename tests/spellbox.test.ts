@@ -63,7 +63,7 @@ describe('characters', () => {
   });
 
   it('lets players pick their house when the server allows it', async () => {
-    await start({ school: { sorting: 'choice' } });
+    await start({ sorting: { mode: 'choice' } });
     await playable(w, 1, 'acc-1', 'female slytherin');
     assert.equal(w.sb.getPlayer(1)!.data.school.house, 'Slytherin');
   });

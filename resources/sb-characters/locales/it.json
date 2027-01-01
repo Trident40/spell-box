@@ -60,6 +60,7 @@
   "characters.create.houseOnRecord": "La tua vecchia Casa è registrata.",
   "characters.create.sortRandom": "Il Cappello Parlante deciderà la tua Casa appena arrivi. Nessuna pressione.",
   "characters.create.sortStaff": "Un professore ti smisterà quando arriverai al castello. Fatti trovare in ordine.",
+  "characters.create.sortArrival": "Il Cappello Parlante ti aspetta al castello. Ti smisterà dopo il tuo arrivo.",
   "characters.create.sortNone": "La tua storia comincia appena arrivi. Dove ti porterà dipende da te.",
   "characters.create.quizIntro": "Il Cappello Parlante ha qualche domanda per te. Rispondi con sincerità. Se ne accorge.",
   "characters.create.quizProgress": "Domanda {n} di {total}",

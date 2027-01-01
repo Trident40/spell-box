@@ -41,7 +41,7 @@ The rules (slots, name checks, the house, saving) all live in sb-core and sb-sch
 
 ## The Sorting Hat's questions
 
-When sb-school has `"sorting": "quiz"`, the Sorting step is the Hat asking its questions one at a time. Click an answer or press its number; *Back* is the question before. After the last one the Hat thinks it over and calls the house, with the crest. They can sit under it again before moving on to the letter.
+When sb-sorting sorts by quiz in the creator (`"mode": "quiz"`, `"when": "creation"`), the Sorting step is the Hat asking its questions one at a time. Click an answer or press its number; *Back* is the question before. After the last one the Hat thinks it over and calls the house, with the crest. They can sit under it again before moving on to the letter.
 
 ## Waking up
 
