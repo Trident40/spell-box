@@ -39,6 +39,7 @@ export const RESOURCES = {
   auror: 'sb-auror',
   shops: 'sb-shops',
   wizengamot: 'sb-wizengamot',
+  housing: 'sb-housing',
   stMungos: 'sb-stmungos',
 } as const;
 
@@ -211,4 +212,11 @@ export function onMenu(sb: SpellBoxServerApi, add: (menu: import('./api.js').Spe
   const run = () => { const menu = getMenu(); if (menu) add(menu); };
   try { run(); } catch { /* sb-menu isn't up yet: menu:ready brings us back */ }
   sb.on('menu:ready', run);
+}
+
+/* ---------------- sb-housing ---------------- */
+
+/** sb-housing on the server, or undefined when the server doesn't run it. */
+export function getHousing(): import('./api.js').SpellBoxHousingApi | undefined {
+  return optional(RESOURCES.housing, 'housing');
 }

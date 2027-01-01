@@ -212,6 +212,25 @@ export interface SpellBoxEvents {
   'player:languageChanged': [source: number, language: string];
 }
 
+/** sb-housing */
+export interface SpellBoxEvents {
+  /** sb-housing: a character bought, mortgaged or rented a home (or was handed its deed). */
+  'housing:movedIn': [homeId: string, citizenId: string, tenure: HomeTenure];
+  /** sb-housing: a home's resident left. `sold` is back to the Ministry, `transferred` is the deed handed to another character (a `housing:movedIn` follows). */
+  'housing:vacated': [homeId: string, citizenId: string, reason: 'sold' | 'transferred' | 'ended' | 'evicted' | 'repossessed' | 'staff'];
+  /** sb-housing: the last of a mortgage was paid (an instalment, or all at once). The home is `owned` from here. */
+  'housing:paidOff': [homeId: string, citizenId: string];
+  /** sb-housing: a rent or mortgage payment came due. `ok` false is a missed one. Knuts. */
+  'housing:payment': [homeId: string, citizenId: string, amount: number, ok: boolean];
+  /** sb-housing: a key was handed out (`given` true) or taken back. */
+  'housing:keyChanged': [homeId: string, citizenId: string, given: boolean];
+  /** sb-housing: the front door was locked or unlocked. `by` is null for a resource; `how` is 'forced' for Alohomora or the Ministry. */
+  'housing:locked': [homeId: string, locked: boolean, by: SpellBoxPlayer | null, how: 'key' | 'forced' | 'system'];
+  /** sb-housing: someone walked in through "Go inside", or back out. */
+  'housing:entered': [player: SpellBoxPlayer, homeId: string];
+  'housing:left': [player: SpellBoxPlayer, homeId: string];
+}
+
 /**
  * A money account on a character: the purse they carry and their Gringotts vault, plus any extra
  * ones the server lists under economy.accounts in sb-core's config/core.json.
@@ -1805,4 +1824,66 @@ export interface SpellBoxCrimeApi {
   tie(by: SpellBoxPlayer, target: SpellBoxPlayer): Promise<Result>;
   /** Whether this character is on a smuggling run. */
   smuggling(player: SpellBoxPlayer): boolean;
+}
+
+/* =====================================================================================
+ * sb-housing (server)
+ * ===================================================================================== */
+
+/** How a home is held: bought outright, being paid off to Gringotts, or rented. */
+export type HomeTenure = 'owned' | 'mortgage' | 'rent';
+
+/** A home as `getHousing()` hands it out: a plain copy, changing it does nothing. Amounts in Knuts. */
+export interface HomeInfo {
+  id: string;
+  label: string;
+  /** What its resident calls it, if they've put a name on the door. */
+  plate: string | null;
+  spot: { area: string; x: number; y: number; z: number };
+  reach: number;
+  /** 0: not for sale. */
+  price: number;
+  /** One payment of rent. 0: not to let. */
+  rent: number;
+  /** The game's own door it locks, if it has one. */
+  door: string | null;
+  /** Whether "Go inside" takes you somewhere. */
+  hasInside: boolean;
+  /** Written into config/housing.json (so it can't be moved or taken down in game). */
+  fromConfig: boolean;
+  /** null while nobody lives there. */
+  tenure: HomeTenure | null;
+  resident: { citizenId: string; name: string } | null;
+  keys: { citizenId: string; name: string }[];
+  locked: boolean;
+  /** When the next rent or instalment is due (ISO), and how many were missed and are still unpaid. */
+  nextDue: string | null;
+  missed: number;
+  /** Knuts owed from missed payments. */
+  arrears: number;
+  /** Mortgage: Knuts still owed to Gringotts. */
+  owed: number;
+}
+
+/** Return a reason to stop someone taking a home (shown to them), or nothing to let it through. */
+export type HomeBuyCheck = (player: SpellBoxPlayer, home: HomeInfo, how: 'outright' | 'mortgage' | 'rent') => string | void | Promise<string | void>;
+
+/** What `getHousing()` returns: the `housing` export of sb-housing. */
+export interface SpellBoxHousingApi {
+  list(): HomeInfo[];
+  get(id: string): HomeInfo | undefined;
+  /** The homes a character lives in (owned, mortgaged or rented), in play or not. */
+  homesOf(citizenId: string): HomeInfo[];
+  /** Whether this character lives there or holds one of its keys. */
+  hasKey(citizenId: string, id: string): boolean;
+  /** The home a player walked into with "Go inside", or null. */
+  inside(player: SpellBoxPlayer): string | null;
+  /** Opens the home's page on their screen, wherever they are. */
+  open(player: SpellBoxPlayer, id: string): Promise<Result>;
+  /** Locks or unlocks the front door (a warrant, a story event). False when there's no such home, or nobody lives there. */
+  setLocked(id: string, locked: boolean): boolean;
+  /** Puts the resident out and the home back on the market. False when nobody lives there. */
+  evict(id: string): Promise<boolean>;
+  /** Lets another resource stop a sale or a let: a Ministry permit, a quest, a level. */
+  canBuy(check: HomeBuyCheck): void;
 }
