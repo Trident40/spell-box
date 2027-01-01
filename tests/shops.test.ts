@@ -173,6 +173,95 @@ describe('sb-shops', () => {
     assert.equal(shop.buys[0]!.wanted, 0);
   });
 
+  const payoutFixture = async () => {
+    const logs: string[] = [];
+    await start({ logSink: (line) => logs.push(line) });
+    await adult(1);
+    await adult(2);
+    const boss = w.sb.getPlayer(1)!;
+    const seller = w.sb.getPlayer(2)!;
+    const item = 'edurus_potion';
+    boss.setJob('three_broomsticks', 2);
+    boss.money.set('purse', coins(5), 'test');
+    await visit(1, 'pippins');
+    assert.ok((await call(1, 'sb-shops:want', { shop: 'pippins', item, price: coins(1), wanted: 3 })).ok);
+    assert.ok((await call(1, 'sb-shops:till', { shop: 'pippins', action: 'deposit', amount: coins(5) })).ok);
+    await visit(2, 'pippins');
+    assert.ok(seller.items.add(item, 2, { batch: 'first' }));
+    assert.ok(seller.items.add(item, 2, { batch: 'last' }));
+    const sell = () => call(2, 'sb-shops:sell', { shop: 'pippins', item, count: 3, price: coins(1) });
+    return { seller, sell, logs, balance: seller.money.get('purse'), shop: () => getShops()!.get('pippins')! };
+  };
+
+  it('restores the original stacks when seller payout is refused', async () => {
+    const { seller, sell, shop } = await payoutFixture();
+    const before = seller.items.list();
+    seller.money.add = () => false;
+    assert.equal((await sell()).ok, false);
+    assert.deepEqual(seller.items.list(), before);
+    assert.equal(shop().till, coins(5));
+    assert.equal(shop().buys[0]!.wanted, 3);
+    assert.deepEqual(shop().stock, []);
+  });
+
+  it('recovers a refused seller payout only for stacks that could not be returned', async () => {
+    const { seller, sell, shop, balance } = await payoutFixture();
+    const { put } = seller.items;
+    seller.items.put = (stack, slot) => stack.metadata?.batch === 'last' ? null : put(stack, slot);
+    const { add } = seller.money;
+    const attempts: number[] = [];
+    seller.money.add = (account, amount, reason) => {
+      attempts.push(amount);
+      return attempts.length > 1 && add(account, amount, reason);
+    };
+    assert.equal((await sell()).ok, true);
+    assert.deepEqual(attempts, [coins(3), coins(2)]);
+    assert.equal(seller.money.get('purse'), balance + coins(2));
+    assert.equal(seller.items.count('edurus_potion'), 2);
+    assert.equal(shop().till, coins(3));
+    assert.equal(shop().buys[0]!.wanted, 1);
+    assert.deepEqual(shop().stock, [{ item: 'edurus_potion', count: 2, price: 0 }]);
+  });
+
+  it('logs a reference and exact debt when both restoration and seller payout fail', async () => {
+    const { seller, sell, logs, shop } = await payoutFixture();
+    seller.items.put = () => null;
+    seller.money.add = () => false;
+    assert.equal((await sell()).ok, false);
+    const debt = logs.find((line) => line.includes('owed=' + coins(3)));
+    assert.ok(debt && debt.includes(seller.citizenId) && debt.includes('pippins') && debt.includes('edurus_potion'));
+    assert.match(debt, /ref=\S+/);
+    assert.equal(shop().till, coins(5));
+    assert.deepEqual(shop().stock, []);
+  });
+
+  it('does not repeat a seller payout or return goods after a credit throws post-commit', async () => {
+    const { seller, sell, shop, balance } = await payoutFixture();
+    const { add } = seller.money;
+    seller.money.add = (...args) => { add(...args); throw new Error('lost reply'); };
+    assert.equal((await sell()).ok, true);
+    assert.equal(seller.money.get('purse'), balance + coins(3));
+    assert.equal(seller.items.count('edurus_potion'), 1);
+    assert.equal(shop().till, coins(2));
+  });
+
+  it('flags an ambiguous seller payout for review without another credit', async () => {
+    const { seller, sell, logs, shop, balance } = await payoutFixture();
+    const { add } = seller.money;
+    let attempts = 0;
+    seller.money.add = (account, _amount, reason) => {
+      attempts++;
+      add(account, coins(1), reason);
+      return false;
+    };
+    assert.equal((await sell()).ok, false);
+    assert.equal(attempts, 1);
+    assert.equal(seller.money.get('purse'), balance + coins(1));
+    assert.equal(seller.items.count('edurus_potion'), 1);
+    assert.equal(shop().till, coins(5));
+    assert.ok(logs.some((line) => line.includes('ref=') && line.includes('purseChange=' + coins(1))));
+  });
+
   it('sells a deed, lets the Proprietor hire, grade and fire, and buys it back', async () => {
     await start();
     await adult(1);
