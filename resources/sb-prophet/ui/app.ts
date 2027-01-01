@@ -68,8 +68,8 @@ on('reply', ({ id, result }: { id: number; result: unknown }) => { const done = 
 const money = (n: number) => formatCoins(n, 'long', language());
 const short = (n: number) => formatCoins(n, 'short', language());
 const locale = () => (language() === 'no' ? 'nb' : language());
-const longDate = (iso: string) => { try { return new Date(iso).toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); } catch { return iso.slice(0, 10); } };
-const when = (iso: string) => { try { return new Date(iso).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' }); } catch { return iso.slice(0, 16).replace('T', ' '); } };
+const longDate = (iso: string) => { try { if (Number.isNaN(Date.parse(iso))) return ''; return new Date(iso).toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); } catch { return iso.slice(0, 10); } };
+const when = (iso: string) => { try { if (Number.isNaN(Date.parse(iso))) return ''; return new Date(iso).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' }); } catch { return iso.slice(0, 16).replace('T', ' '); } };
 const fill = (node: HTMLElement, ...kids: Kid[]) => node.replaceChildren(...(kids.filter(Boolean) as (Node | string)[]));
 const sectionName = (id: string) => t(`prophet.section.${id}`);
 const stamp = (text: string, colour: string) => el('span', { class: `sb-stamp ${colour}` }, text);
