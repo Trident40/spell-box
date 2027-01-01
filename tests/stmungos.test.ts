@@ -22,7 +22,7 @@ function fakeGame() {
   const did: string[] = [];
   const world: MungosWorld = {
     position: (s) => (w.host.getPlayer(s) ? pos.get(s) ?? { x: 0, y: 0, z: 0 } : null),
-    area: () => 'Overland',
+    area: () => 'Overland', virtualWorld: () => 0,
     vitals: (s) => ({ hp: hp.get(s) ?? 100, max: 100 }),
     isDead: (s) => dead.has(s),
     holdDeath: (s, on) => { if (on) held.add(s); else held.delete(s); },
@@ -436,6 +436,51 @@ describe('sb-stmungos: Healers at work', () => {
 });
 
 describe('sb-stmungos: with the Aurors', () => {
+  it('serialises curse reports independently of editable notes', async () => {
+    const game = await law();
+    const h = healer(await adult(1, 'acc-1'));
+    const p = await adult(2, 'acc-2');
+    healer(await adult(3, 'acc-3'));
+    healer(await adult(4, 'acc-4'));
+    game.fall(2, 'curse');
+    assert.ok((await mungos().revive(p, h)).ok);
+    const { ref } = (await mungos().records(p.citizenId))[0]!;
+    const notes = '[R-TEST]'.padEnd(500, 'x');
+    await call(1, 'sb-stmungos:write', { ref, notes });
+    const sent = await Promise.all([1, 3].map((id) => call(id, 'sb-stmungos:report', { ref })));
+    assert.equal(sent.filter((r) => r.ok).length, 1);
+    assert.equal((await m.store.recordByRef(ref))!.notes, notes);
+    await call(1, 'sb-stmungos:write', { ref, notes: '' });
+    assert.equal((await call(4, 'sb-stmungos:report', { ref })).ok, false);
+  });
+
+  it('rejects a direct report of an accident', async () => {
+    const game = await law();
+    const h = healer(await adult(1, 'acc-1'));
+    const p = await adult(2, 'acc-2');
+    game.fall(2);
+    await mungos().revive(p, h);
+    const { ref } = (await mungos().records(p.citizenId))[0]!;
+    assert.equal((await call(1, 'sb-stmungos:report', { ref })).ok, false);
+  });
+
+  it('keeps a durable reservation when the Aurors file but linking fails', async () => {
+    const game = await law();
+    const h = healer(await adult(1, 'acc-1'));
+    const p = await adult(2, 'acc-2');
+    healer(await adult(3, 'acc-3'));
+    game.fall(2, 'curse');
+    await mungos().revive(p, h);
+    const { ref } = (await mungos().records(p.citizenId))[0]!;
+    m.store.linkReport = async () => { throw Error('link failed'); };
+    assert.ok((await call(1, 'sb-stmungos:report', { ref })).ok);
+    assert.equal((await call(3, 'sb-stmungos:report', { ref })).ok, false);
+    const file = await call(3, 'sb-stmungos:notes', { citizenId: p.citizenId });
+    assert.equal(file.records[0].reported, true);
+    const { getAuror } = await import('@spellbox/sdk');
+    assert.equal((await getAuror()!.reports()).length, 1);
+  });
+
   const law = async () => {
     const pos = new Map<number, Spot>();
     const aurorWorld: AurorWorld = {
@@ -496,5 +541,128 @@ describe('sb-stmungos: the 3rd eye and the quick shutdown', () => {
     m.flush();
     assert.ok(!game.held.has(1));
     assert.equal(p.metadata.get<{ down: boolean }>('mungos')!.down, false);
+  });
+});
+
+describe('sb-stmungos: Office safeguards', () => {
+  for (const location of ['area', 'world', 'unknown', 'reach']) {
+    it('refuses care outside the same known location: ' + location, async () => {
+      const game = await start();
+      const h = healer(await adult(1, 'acc-1'));
+      const p = await adult(2, 'acc-2');
+      game.fall(2);
+      if (location === 'area') game.world.area = String;
+      if (location === 'world') game.world.virtualWorld = Number;
+      if (location === 'unknown') game.world.virtualWorld = () => null;
+      if (location === 'reach') game.at(2, 301);
+      assert.equal((await mungos().revive(p, h)).ok, false);
+    });
+  }
+
+  for (const kind of ['revive', 'treat'] as const) {
+    it('rechecks live duty after casting ' + kind, async () => {
+      const game = await start({ [kind]: { castMs: 1000 } });
+      const h = healer(await adult(1, 'acc-1'));
+      const p = await adult(2, 'acc-2');
+      if (kind === 'revive') game.fall(2); else game.hp.set(2, 10);
+      const pending = mungos()[kind](p, h);
+      await wait();
+      h.setDuty(false);
+      await w.host.callClient(1, 'spellbox:uiResult', { id: pushed(1, 'ui').at(-1).id, value: true });
+      assert.equal((await pending).ok, false);
+      assert.equal(game.did.length, 0);
+    });
+  }
+
+  it('excludes incapacitated responders and drops claims on duty loss', async () => {
+    const game = await start();
+    const p = healer(await adult(1, 'acc-1'));
+    game.fall(1);
+    const screen = () => pushed(1, 'sb-stmungos:state').at(-1).wounded;
+    assert.equal(screen().healers, 0);
+    assert.equal(screen().waitLeft, 20);
+    const h = healer(await adult(2, 'acc-2'));
+    assert.ok((await call(2, 'sb-stmungos:claim', { citizenId: p.citizenId })).ok);
+    assert.ok(screen().claimedBy);
+    h.setDuty(false);
+    assert.equal(screen().claimedBy, null);
+  });
+
+  it('rejects malformed actions before coercion', async () => {
+    await start();
+    healer(await adult(1, 'acc-1'));
+    for (const [name, input] of Object.entries({
+      office: [], search: { query: {} }, draw: { item: 'essence_of_dittany', count: -1 },
+      notes: { citizenId: 2 }, write: { ref: 'M-1', notes: 'x'.repeat(501) }, promote: { citizenId: 'X', grade: '1' },
+    })) assert.equal((await call(1, 'sb-stmungos:' + name, input)).ok, false, name);
+  });
+
+  it('restores the original fee split when the fund cannot be credited', async () => {
+    const game = await start({ fees: { mode: 'fund', treat: '10g' } });
+    const h = healer(await adult(1, 'acc-1'));
+    const p = await adult(2, 'acc-2');
+    p.money.set('purse', coins(4), 'test');
+    p.money.set('gringotts', coins(20), 'test');
+    m.store.addFund = async () => { throw Error('offline'); };
+    game.hp.set(2, 10);
+    await mungos().treat(p, h);
+    assert.equal(p.money.get('purse'), coins(4));
+    assert.equal(p.money.get('gringotts'), coins(20));
+    assert.equal((await mungos().records(p.citizenId))[0]!.fee, 0);
+  });
+
+  it('rechecks proximity after the menu even without a casting delay', async () => {
+    const game = await start();
+    const h = healer(await adult(1, 'acc-1'));
+    const p = await adult(2, 'acc-2');
+    game.hp.set(2, 10);
+    h.items.add('wiggenweld_potion', 1);
+    const pending = w.host.command(1, '/episkey ' + p.citizenId);
+    await wait();
+    const menu = pushed(1, 'ui').at(-1);
+    assert.ok(menu);
+    game.at(2, 900);
+    await w.host.callClient(1, 'spellbox:uiResult', { id: menu.id, value: 'wiggenweld_potion' });
+    await pending;
+    assert.equal(h.items.count('wiggenweld_potion'), 1);
+    assert.equal(game.hp.get(2), 10);
+  });
+
+  it('checks duty again when a fee credit completes', async () => {
+    const game = await start({ fees: { mode: 'fund', treat: '1g' } });
+    const h = healer(await adult(1, 'acc-1'));
+    const p = await adult(2, 'acc-2');
+    p.money.set('purse', coins(2), 'test');
+    const before = h.money.get('gringotts');
+    m.store.addFund = async () => { h.setDuty(false); };
+    game.hp.set(2, 10);
+    await mungos().treat(p, h);
+    assert.equal(h.money.get('gringotts'), before);
+  });
+
+  it('logs a reconciliation reference when the stores refund is refused', async () => {
+    const lines: string[] = [];
+    await start({}, { logSink: (line) => lines.push(line) });
+    const h = healer(await adult(1, 'acc-1'));
+    h.money.set('purse', coins(5), 'test');
+    h.items.add = () => false;
+    h.money.add = () => false;
+    assert.equal((await call(1, 'sb-stmungos:draw', { item: 'essence_of_dittany' })).ok, false);
+    assert.ok(lines.some((line) => /F-[A-Z0-9]+ refund/.test(line) && line.includes(h.citizenId)));
+  });
+
+  it('a refused bonus does not start the cooldown', async () => {
+    const game = await start();
+    const h = healer(await adult(1, 'acc-1'));
+    const p = await adult(2, 'acc-2');
+    const before = h.money.get('gringotts');
+    const add = h.money.add;
+    h.money.add = () => false;
+    game.fall(2);
+    await mungos().revive(p, h);
+    h.money.add = add;
+    game.fall(2);
+    await mungos().revive(p, h);
+    assert.ok(h.money.get('gringotts') > before);
   });
 });

@@ -101,6 +101,9 @@ let data: Office | null = null;
 let dataAt = 0;
 let tab: Tab = 'wounded';
 let busy = false;
+let session = 0;
+let revision = 0;
+const drafts = new Map<string, string>();
 let shown: NotesView | null = null;
 let hits: Hit[] | null = null;
 let query = '';
@@ -132,10 +135,10 @@ const ribbon = (text: string, colour = '', icon?: string) => el('span', { class:
 const heading = (icon: string, title: string, sub?: string, ...extra: Kid[]) => el('header', { class: 'head' },
   el('div', { class: 'head-text' }, el('h2', {}, glyph(icon), title), sub ? el('p', {}, sub) : null),
   extra.some(Boolean) ? el('div', { class: 'head-actions' }, ...extra) : null);
-const button = (label: string, cls: string, onClick: () => void, disabled = false, icon?: string) => {
+const button = (label: string, cls: string, onClick: (button: HTMLButtonElement) => void, disabled = false, icon?: string) => {
   const b = el('button', { class: `btn ${cls}`, type: 'button' }, icon ? glyph(icon) : null, label);
   b.disabled = disabled;
-  b.addEventListener('click', () => { if (!busy) onClick(); });
+  b.addEventListener('click', () => { if (!busy) onClick(b); });
   return b;
 };
 const lamp = (lit: boolean, title = '') => { const g = glyph('flame', `sb-lamp ${lit ? 'green' : 'off'}`); if (title) g.setAttribute('aria-label', title); return g; };
@@ -150,18 +153,27 @@ const remedyName = (id: string | null) => (!id ? '' : id === 'rennervate' || id 
 
 let closeDialog: ((v: string | null) => void) | null = null;
 
-/** A small sheet over the page (the game's browser has no prompt or confirm). Enter confirms, Escape backs out. */
+/** A small sheet over the page (the game's browser has no prompt or confirm). Enter activates the focused button, Escape backs out. */
 function ask(question: string, danger = false): Promise<string | null> {
   return new Promise((resolve) => {
     closeDialog?.(null);
-    const done = (v: string | null) => { shade.classList.add('out'); setTimeout(() => shade.remove(), 160); closeDialog = null; resolve(v); };
+    const before = document.activeElement;
+    const done = (v: string | null) => {
+      shade.remove();
+      closeDialog = null;
+      if (before instanceof HTMLElement) before.focus();
+      resolve(v);
+    };
     const yes = button(t('mungos.ui.confirm'), danger ? 'btn-gold danger' : 'btn-gold', () => done('yes'));
     const no = button(t('mungos.ui.cancel'), 'btn-ghost', () => done(null));
     const shade = el('div', { class: 'ask', role: 'dialog', 'aria-modal': 'true' }, el('div', { class: 'ask-box frame' }, el('p', {}, question), el('div', { class: 'row end' }, no, yes)));
     shade.addEventListener('mousedown', (e) => { if (e.target === shade) done(null); });
     closeDialog = done;
     office.append(shade);
-    yes.focus();
+    shade.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab') { e.preventDefault(); (document.activeElement === no ? yes : no).focus(); }
+    });
+    (danger ? no : yes).focus();
   });
 }
 
@@ -178,17 +190,19 @@ const take = (state: Office | undefined) => { if (state) { data = state; dataAt 
 
 async function act(name: string, input: unknown, success: (r: any) => string) {
   if (busy) return;
+  const ticket = session;
+  revision++;
   busy = true;
   office.classList.add('busy');
   try {
     const r = await call(name, input);
+    if (ticket !== session) return;
     if (!r?.ok) { toast(r?.reason ?? t('mungos.ui.failed'), 'err'); return r; }
     take(r.state);
     toast(success(r));
     return r;
   } finally {
-    busy = false;
-    office.classList.remove('busy');
+    if (ticket === session) { busy = false; office.classList.remove('busy'); }
   }
 }
 
@@ -204,7 +218,8 @@ const TABS: { id: Tab; icon: string; key: string; power?: string; boss?: boolean
 const tabsFor = () => TABS.filter((x) => (!x.power || can(x.power)) && (!x.boss || !!data?.personnel));
 
 function go(to: Tab) {
-  if (to === tab) return;
+  if (to === tab || busy) return;
+  revision++;
   tab = to;
   draw(true);
 }
@@ -227,7 +242,7 @@ function drawRail() {
     b.addEventListener('click', () => go(x.id));
     return b;
   }));
-  (office.querySelector('.keys') as HTMLElement).textContent = t('mungos.ui.keys');
+  (office.querySelector('.keys') as HTMLElement).textContent = t(tab === 'notes' ? 'mungos.ui.searchKeys' : 'mungos.ui.keys', { count: tabsFor().length });
 }
 (office.querySelector('.close') as HTMLElement).addEventListener('click', () => send('close'));
 
@@ -317,7 +332,9 @@ function drawWard() {
 /* ---------------- patient notes ---------------- */
 
 async function openNotes(citizenId: string) {
+  const ticket = ++revision;
   const r = await call<NotesView & { ok: boolean; reason?: string }>('notes', { citizenId });
+  if (ticket !== revision || !can('records')) return;
   if (!r?.ok) { toast(r?.reason ?? t('mungos.ui.failed'), 'err'); return; }
   shown = r;
   tab = 'notes';
@@ -326,12 +343,13 @@ async function openNotes(citizenId: string) {
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
 function runSearch(q: string) {
+  const ticket = session;
   query = q;
   if (searchTimer) clearTimeout(searchTimer);
   if (q.trim().length < 2) { hits = null; drawHits(); return; }
   searchTimer = setTimeout(async () => {
     const r = await call<{ ok: boolean; hits?: Hit[] }>('search', { query: q });
-    if (query !== q) return;
+    if (ticket !== session || query !== q) return;
     hits = r?.ok ? r.hits ?? [] : [];
     drawHits();
   }, 250);
@@ -349,15 +367,25 @@ function drawHits() {
   }) : [empty(t('mungos.ui.noHits'), 'search')]));
 }
 
-function recordCard(r: MungosRecord, withName: boolean) {
-  const reported = /\[R-[A-Z0-9]+\]/.test(r.notes);
+function recordCard(r: MungosRecord & { reported?: boolean }, withName: boolean) {
+  const reported = r.reported;
   const notes = el('textarea', { class: 'input notes', maxlength: '500', placeholder: t('mungos.ui.notesPlaceholder'), 'aria-label': t('mungos.ui.notes') }) as HTMLTextAreaElement;
-  notes.value = r.notes;
+  notes.value = drafts.get(r.ref) ?? r.notes;
   const save = button(t('mungos.ui.save'), 'btn-ghost small', async () => {
-    const out = await act('write', { ref: r.ref, notes: notes.value }, () => t('mungos.ui.saved'));
-    if (out?.ok) { r.notes = out.record.notes; draw(); }
-  }, true);
-  notes.addEventListener('input', () => { save.disabled = notes.value.trim() === r.notes.trim(); });
+    const submitted = notes.value;
+    const out = await act('write', { ref: r.ref, notes: submitted }, () => t('mungos.ui.saved'));
+    if (out?.ok) {
+      if (drafts.get(r.ref) === submitted) drafts.delete(r.ref);
+      for (const entry of [...(data?.recent ?? []), ...(shown?.records ?? [])]) {
+        if (entry.ref === r.ref) entry.notes = out.record.notes;
+      }
+      draw();
+    }
+  }, notes.value === r.notes);
+  notes.addEventListener('input', () => {
+    save.disabled = notes.value === r.notes;
+    if (save.disabled) drafts.delete(r.ref); else drafts.set(r.ref, notes.value);
+  });
   const kind = { revived: 'gold', treated: 'green', admitted: 'blue', discharged: 'dim' }[r.kind] ?? 'dim';
   return el('article', { class: `case ${r.kind}` },
     el('div', { class: 'top' }, el('b', {}, r.ref), stamp(t(`mungos.ui.kind.${r.kind}`), kind), causeStamp(r.cause), reported ? stamp(t('mungos.ui.reported'), 'red') : null, el('span', { class: 'date' }, when(r.createdAt))),
@@ -371,7 +399,12 @@ function recordCard(r: MungosRecord, withName: boolean) {
       data?.aurors && r.cause === 'curse' && !reported ? button(t('mungos.ui.report'), 'btn-ghost small danger', async () => {
         if (!(await ask(t('mungos.ui.reportSure', { name: r.patient })))) return;
         const out = await act('report', { ref: r.ref, notes: notes.value }, (x) => t('mungos.ui.reportSent', { ref: x.ref }));
-        if (out?.ok) { r.notes = out.record.notes; draw(); }
+        if (out?.ok) {
+          for (const entry of [...(data?.recent ?? []), ...(shown?.records ?? [])]) {
+            if (entry.ref === r.ref) Object.assign(entry, { reported: true });
+          }
+          draw();
+        }
       }, false, 'shield') : null,
       save),
   );
@@ -390,7 +423,7 @@ function drawNotes() {
       el('section', { class: 'col wide' },
         file ? el('div', { class: 'chosen' }, lamp(file.online), el('div', { class: 'who' }, el('b', {}, file.name), el('small', {}, t('mungos.ui.visits', { count: file.records.length }))),
           el('div', { class: 'marks' }, file.wounded ? stamp(t('mungos.ui.isWounded'), 'red') : null, file.resting ? stamp(t('mungos.ui.isResting'), 'blue') : null),
-          button(t('mungos.ui.back'), 'btn-ghost small', () => { shown = null; draw(); })) : el('h3', {}, t('mungos.ui.recent')),
+          button(t('mungos.ui.back'), 'btn-ghost small', () => { revision++; shown = null; draw(); })) : el('h3', {}, t('mungos.ui.recent')),
         (() => {
           const list = file ? file.records : data!.recent;
           return list.length ? el('div', { class: 'cases' }, ...list.map((r) => recordCard(r, !file))) : empty(t(file ? 'mungos.ui.noNotes' : 'mungos.ui.noRecent'), 'document');
@@ -410,8 +443,14 @@ function drawStores() {
     el('div', { class: 'who' }, el('b', {}, s.label), el('small', {}, (() => { const m = data!.remedies.find((x) => x.item === s.item); return m ? [m.heal > 0 ? t('mungos.ui.heals', { share: m.heal }) : '', m.revive !== null ? t('mungos.ui.revives', { share: m.revive }) : ''].filter(Boolean).join(' · ') : ''; })())),
     el('span', { class: 'count' }, t('mungos.ui.carrying', { count: s.carried, limit })),
     el('span', { class: 'price' }, s.price > 0 ? money(s.price) : t('mungos.ui.free')),
-    button(t('mungos.ui.draw'), 'btn-gold small', () => {
-      void act('draw', { item: s.item, count: 1 }, () => t('mungos.ui.drawn', { item: s.label })).then((r) => { if (r?.ok) draw(); });
+    button(t('mungos.ui.draw'), 'btn-gold small', (selected) => {
+      const ticket = session;
+      for (const b of Array.from(page.querySelectorAll<HTMLButtonElement>('.shelf button'))) {
+        b.disabled = true;
+      }
+      selected.setAttribute('aria-busy', 'true');
+      selected.textContent = t('mungos.ui.pending');
+      void act('draw', { item: s.item, count: 1 }, () => t('mungos.ui.drawn', { item: s.label })).then(() => { if (ticket === session && tab === 'stores') draw(); });
     }, s.carried >= limit, 'plus'),
   );
   fill(page,
@@ -496,19 +535,36 @@ const startTicking = () => {
   ticking = setInterval(async () => {
     for (const n of Array.from(page.querySelectorAll<HTMLElement>('[data-left]'))) n.textContent = clock(live(Number(n.dataset.left)));
     if (++beats % 8 || busy || closeDialog || office.hidden || (tab !== 'wounded' && tab !== 'ward')) return;
+    const ticket = revision;
     const r = await call<{ ok: boolean; state?: Office }>('office');
-    if (!r?.ok || office.hidden || busy || closeDialog) return;
+    if (ticket !== revision || !r?.ok || office.hidden || busy || closeDialog) return;
     take(r.state);
     draw();
   }, 1000);
 };
 
+function resetOffice() {
+  session++;
+  revision++;
+  stopTicking();
+  closeDialog?.(null);
+  if (searchTimer) clearTimeout(searchTimer);
+  for (const done of waiting.values()) done({ ok: false });
+  waiting.clear();
+  drafts.clear();
+  office.querySelector('.toasts')?.replaceChildren();
+  query = '';
+  busy = false;
+  office.classList.remove('busy');
+}
+
 on('open', ({ state, tab: want, citizenId }: { state: Office; tab: Tab | null; citizenId: string | null }) => {
+  resetOffice();
   take(state);
   shown = null;
   hits = null;
   query = '';
-  if (want) tab = want;
+  tab = want ?? 'wounded';
   office.hidden = false;
   office.classList.remove('leaving');
   draw(true);
@@ -518,17 +574,19 @@ on('open', ({ state, tab: want, citizenId }: { state: Office; tab: Tab | null; c
 
 on('close', () => {
   if (office.hidden) return;
-  closeDialog?.(null);
-  stopTicking();
+  resetOffice();
+  const ticket = session;
+  data = null;
+  shown = null;
+  hits = null;
   office.classList.add('leaving');
-  setTimeout(() => { office.hidden = true; office.classList.remove('leaving'); }, 260);
+  setTimeout(() => { if (ticket !== session) return; page.replaceChildren(); office.hidden = true; office.classList.remove('leaving'); }, 260);
 });
 
 window.addEventListener('keydown', (e) => {
-  if (office.hidden) return;
+  if (office.hidden || !data) return;
   if (closeDialog) {
     if (e.key === 'Escape') { e.preventDefault(); closeDialog(null); }
-    else if (e.key === 'Enter' && !typing(e)) { e.preventDefault(); (office.querySelector('.ask .btn-gold') as HTMLButtonElement | null)?.click(); }
     return;
   }
   if (e.key === 'Escape') {

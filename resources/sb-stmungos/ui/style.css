@@ -217,12 +217,12 @@ h3 { margin: 6px 0 8px; font-family: var(--display); font-size: 11px; letter-spa
 
 
 /* ---------- the wounded ---------- */
-.casualty { display: grid; gap: 8px; padding: 12px 16px; border-radius: 3px; background: linear-gradient(180deg, rgba(142,42,36,.16), rgba(5,5,12,.4)); border: 1px solid rgba(224,103,90,.25); border-left: 2px solid var(--wound-hi); animation: rise .3s var(--ease); }
+.casualty { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px 16px; border-radius: 3px; background: linear-gradient(180deg, rgba(142,42,36,.16), rgba(5,5,12,.4)); border: 1px solid rgba(224,103,90,.25); border-left: 2px solid var(--wound-hi); animation: rise .3s var(--ease); }
 .casualty.claimed { border-left-color: var(--mungo-hi); background: linear-gradient(180deg, rgba(79,138,43,.12), rgba(5,5,12,.4)); border-color: rgba(180,226,122,.22); }
 .casualty .top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .casualty .top b { font-size: 20px; font-weight: 600; }
-.casualty .row { margin-top: -30px; }
-.casualty .facts { padding-right: 330px; min-height: 30px; align-items: center; }
+.casualty .row { flex-wrap: wrap; }
+.casualty .facts { min-width: 0; overflow-wrap: anywhere; align-items: center; }
 .left { margin-left: auto; font-family: var(--display); font-size: 20px; color: var(--gold-hi); min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
 .casualty .left { color: #ffcbc3; }
 .remedy, .bed, .patient, .shelf {

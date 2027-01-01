@@ -89,7 +89,51 @@ export class MungosStore {
           await d.insertInto('sb_mungos_fund').values({ id: 1, balance: 0 }).execute();
         },
       },
+      '004_reports': {
+        async up(d: any) {
+          await d.schema.createTable('sb_mungos_reports')
+            .addColumn('record_ref', 'varchar(16)', (c: any) => c.primaryKey())
+            .addColumn('report_ref', 'varchar(32)')
+            .execute();
+          // Import the old suffix once. Future edits never change filing status.
+          const rows = await d.selectFrom('sb_mungos_records').select(['ref', 'notes'])
+            .where('cause', '=', 'curse').where('notes', 'like', '%[R-%]').execute();
+          for (const row of rows) {
+            const match = /(?:^| )\[(R-[A-Z0-9]{6})\]$/.exec(row.notes);
+            if (match) await d.insertInto('sb_mungos_reports').values({ record_ref: row.ref, report_ref: match[1] }).execute();
+          }
+        },
+      },
     });
+  }
+
+  /** Reserve before calling the Aurors. An uncertain outcome must survive restarts. */
+  async reserveReport(ref: string): Promise<boolean> {
+    try {
+      await this.db.insertInto('sb_mungos_reports').values({ record_ref: ref, report_ref: null }).execute();
+      return true;
+    } catch (e) {
+      if (await this.db.selectFrom('sb_mungos_reports').select('record_ref').where('record_ref', '=', ref).executeTakeFirst()) return false;
+      throw e;
+    }
+  }
+
+  async releaseReport(ref: string): Promise<void> {
+    await this.db.deleteFrom('sb_mungos_reports').where('record_ref', '=', ref).where('report_ref', 'is', null).execute();
+  }
+
+  async linkReport(ref: string, report: string): Promise<void> {
+    const result = await this.db.updateTable('sb_mungos_reports').set({ report_ref: report }).where('record_ref', '=', ref).executeTakeFirst();
+    if (!Number(result.numUpdatedRows)) throw new Error('Missing reservation ' + ref);
+  }
+
+  /** Office-only status. The public records API still returns the original notes. */
+  async forOffice(records: MungosRecord[]) {
+    if (!records.length) return [];
+    const rows = await this.db.selectFrom('sb_mungos_reports').select('record_ref')
+      .where('record_ref', 'in', records.map((r) => r.ref)).execute();
+    const linked = new Set(rows.map((row: { record_ref: string }) => row.record_ref));
+    return records.map((r) => ({ ...r, reported: linked.has(r.ref) }));
   }
 
   /* ---------------- patient notes ---------------- */
@@ -119,9 +163,10 @@ export class MungosStore {
   }
 
   /** A Healer adds to (or rewrites) the notes on one line. */
-  async setNotes(ref: string, notes: string): Promise<MungosRecord | undefined> {
+  async setNotes(ref: string, notes: string, allowed = () => true): Promise<MungosRecord | undefined> {
     const r = await this.recordByRef(ref);
     if (!r) return undefined;
+    if (!allowed()) return undefined;
     await this.db.updateTable('sb_mungos_records').set({ notes: notes.slice(0, 500) }).where('ref', '=', r.ref).execute();
     return this.recordByRef(r.ref);
   }
@@ -162,6 +207,7 @@ export class MungosStore {
   }
 
   async addFund(amount: number): Promise<void> {
-    await this.db.updateTable('sb_mungos_fund').set((eb: any) => ({ balance: eb('balance', '+', Math.round(amount)) })).where('id', '=', 1).execute();
+    const result = await this.db.updateTable('sb_mungos_fund').set((eb: any) => ({ balance: eb('balance', '+', Math.round(amount)) })).where('id', '=', 1).executeTakeFirst();
+    if (!Number(result.numUpdatedRows)) throw new Error('Hospital fund missing');
   }
 }
