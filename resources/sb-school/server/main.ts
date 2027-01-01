@@ -38,7 +38,11 @@ const world: SchoolWorld = {
 };
 
 waitForSpellBox()
-  .then((sb) => register(sb, { resourceDir, world }))
+  .then((sb) => register(sb, {
+    resourceDir,
+    world,
+    sortingRunning: () => { try { return !!Imports.get(RESOURCES.sorting)?.sorting; } catch { return false; } },
+  }))
   .then((school) => {
     Exports.register('school', school.api);
     // sb-3rdeye is optional and may start after us (or restart and forget everyone's options).

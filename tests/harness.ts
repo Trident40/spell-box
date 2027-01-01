@@ -5,6 +5,7 @@ import { withOwnDatabase, type SpellBoxServerApi } from '@spellbox/sdk';
 import { startSpellBox, type SpellBox } from '../resources/sb-core/server/app.js';
 import { register as registerCharacters } from '../resources/sb-characters/server/register.js';
 import { register as registerSchool, type School } from '../resources/sb-school/server/register.js';
+import { register as registerSorting, type Sorting } from '../resources/sb-sorting/server/register.js';
 import { register as registerSpells } from '../resources/sb-spells/server/register.js';
 import { register as registerJobs } from '../resources/sb-jobs/server/register.js';
 import { register as registerAdmin, type AdminHandle, type AdminWorld } from '../resources/sb-admin/server/register.js';
@@ -35,8 +36,8 @@ async function database() {
   return { driver: 'mysql', mysql: { host, port: Number(port), user, password, database: name } };
 }
 
-export type ResourceName = 'sb-characters' | 'sb-school' | 'sb-spells' | 'sb-jobs' | 'sb-admin' | 'sb-gringotts' | 'sb-inventory' | 'sb-leveling' | 'sb-3rdeye' | 'sb-billboards' | 'sb-auror' | 'sb-shops';
-export const ALL: ResourceName[] = ['sb-characters', 'sb-school', 'sb-spells', 'sb-jobs', 'sb-admin', 'sb-gringotts', 'sb-inventory', 'sb-leveling', 'sb-3rdeye'];
+export type ResourceName = 'sb-characters' | 'sb-school' | 'sb-sorting' | 'sb-spells' | 'sb-jobs' | 'sb-admin' | 'sb-gringotts' | 'sb-inventory' | 'sb-leveling' | 'sb-3rdeye' | 'sb-billboards' | 'sb-auror' | 'sb-shops';
+export const ALL: ResourceName[] = ['sb-characters', 'sb-school', 'sb-sorting', 'sb-spells', 'sb-jobs', 'sb-admin', 'sb-gringotts', 'sb-inventory', 'sb-leveling', 'sb-3rdeye'];
 
 export interface World {
   dir: string;
@@ -44,6 +45,7 @@ export interface World {
   core: SpellBox;
   sb: SpellBoxServerApi;
   school?: School;
+  sorting?: Sorting;
   jobs?: import('@spellbox/sdk').SpellBoxJobsApi;
   leveling?: Leveling;
   billboards?: Billboards;
@@ -59,7 +61,7 @@ export interface World {
 }
 
 /** Boots sb-core on a fake host plus whichever resources you ask for, like a server would. */
-export async function boot(options: { core?: Record<string, unknown>; school?: Record<string, unknown>; places?: Record<string, unknown>; world?: import('../resources/sb-school/server/register.js').SchoolWorld; spells?: Record<string, unknown>; gringotts?: Record<string, unknown>; inventory?: Record<string, unknown>; game?: import('../resources/sb-inventory/server/register.js').InventoryGame; leveling?: Record<string, unknown>; levelingWorld?: LevelingWorld; eye?: Record<string, unknown>; eyeWorld?: EyeWorld; billboards?: Record<string, unknown>; billboardWorld?: BillboardWorld; admin?: Record<string, unknown>; adminWorld?: AdminWorld; shops?: Record<string, unknown>; shopsWorld?: ShopsWorld; auror?: Record<string, unknown>; aurorWorld?: AurorWorld; random?: () => number; houseCup?: () => Record<string, number>; characters?: Parameters<typeof registerCharacters>[1]; resources?: ResourceName[]; now?: () => Date; clock?: () => number; logSink?: (line: string) => void } = {}): Promise<World> {
+export async function boot(options: { core?: Record<string, unknown>; school?: Record<string, unknown>; sorting?: Record<string, unknown>; questions?: unknown; places?: Record<string, unknown>; world?: import('../resources/sb-school/server/register.js').SchoolWorld; spells?: Record<string, unknown>; gringotts?: Record<string, unknown>; inventory?: Record<string, unknown>; game?: import('../resources/sb-inventory/server/register.js').InventoryGame; leveling?: Record<string, unknown>; levelingWorld?: LevelingWorld; eye?: Record<string, unknown>; eyeWorld?: EyeWorld; billboards?: Record<string, unknown>; billboardWorld?: BillboardWorld; admin?: Record<string, unknown>; adminWorld?: AdminWorld; shops?: Record<string, unknown>; shopsWorld?: ShopsWorld; auror?: Record<string, unknown>; aurorWorld?: AurorWorld; random?: () => number; houseCup?: () => Record<string, number>; characters?: Parameters<typeof registerCharacters>[1]; resources?: ResourceName[]; now?: () => Date; clock?: () => number; logSink?: (line: string) => void } = {}): Promise<World> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spellbox-'));
   const resourceDir = (name: string) => { const d = path.join(dir, name); fs.mkdirSync(d, { recursive: true }); return d; };
   const host = new FakeHost(resourceDir('sb-core'));
@@ -87,10 +89,18 @@ export async function boot(options: { core?: Record<string, unknown>; school?: R
       if (r === 'sb-school') {
         // The school day runs on the wall clock, so tests that aren't about it switch it off.
         world.school = await registerSchool(remote, {
-          resourceDir: resourceDir(r), config: options.school ?? { day: { enabled: false } }, random: () => 0.6,
+          resourceDir: resourceDir(r), config: options.school ?? { day: { enabled: false } },
           ...(options.now ? { now: options.now } : {}), ...(options.places ? { places: options.places } : {}), ...(options.world ? { world: options.world } : {}),
+          sortingRunning: () => !!exports['sb-sorting'], sortingCheckMs: 0,
         });
         exports[r] = { school: world.school.api };
+      }
+      if (r === 'sb-sorting') {
+        world.sorting = registerSorting(remote, {
+          resourceDir: resourceDir(r), config: options.sorting ?? {}, ...(options.questions !== undefined ? { questions: options.questions } : {}),
+          school: () => acrossResources(exports['sb-school'])?.school as never, random: () => 0.6,
+        });
+        exports[r] = { sorting: world.sorting.api };
       }
       if (r === 'sb-spells') exports[r] = { spells: registerSpells(remote, { resourceDir: resourceDir(r), config: options.spells ?? {} }) };
       if (r === 'sb-jobs') { world.jobs = registerJobs(remote, { resourceDir: resourceDir(r), config: {} }); exports[r] = { jobs: world.jobs }; }

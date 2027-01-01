@@ -60,6 +60,7 @@
   "characters.create.houseOnRecord": "Je oude afdeling staat genoteerd.",
   "characters.create.sortRandom": "De Sorteerhoed kiest je afdeling zodra je aankomt. Geen druk.",
   "characters.create.sortStaff": "Een professor sorteert je zodra je op het kasteel aankomt. Zorg dat je er netjes uitziet.",
+  "characters.create.sortArrival": "De Sorteerhoed wacht op je in het kasteel. Je wordt na aankomst gesorteerd.",
   "characters.create.sortNone": "Je verhaal begint zodra je aankomt. Waar het heen gaat, bepaal jij.",
   "characters.create.quizIntro": "De Sorteerhoed heeft een paar vragen voor je. Antwoord eerlijk. Hij merkt het toch.",
   "characters.create.quizProgress": "Vraag {n} van {total}",

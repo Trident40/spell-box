@@ -28,7 +28,7 @@ Your exam results follow you too. Want to be an Auror? Better have decent N.E.W.
 
 ## It's a bunch of resources, not one big blob
 
-Spell-Box is split up into pieces. There's a core that holds the important stuff, and everything else is its own resource sitting on top of it. Don't like how the character screen looks? Swap out `sb-characters`. Running an adults-only server? Just leave `sb-school` out. Want your own job system? Bin `sb-jobs` and write yours against the same API.
+Spell-Box is split up into pieces. There's a core that holds the important stuff, and everything else is its own resource sitting on top of it. Don't like how the character screen looks? Swap out `sb-characters`. Running an adults-only server? Just leave `sb-school` out. Want your own Sorting ceremony? Leave `sb-sorting` out. Want your own job system? Bin `sb-jobs` and write yours against the same API.
 
 | Resource | What it does |
 | --- | --- |
@@ -36,7 +36,8 @@ Spell-Box is split up into pieces. There's a core that holds the important stuff
 | [`sb-ui`](resources/sb-ui) | The HUD (health, breath, purse, location, clock and the lesson that's on), notifications, menus, text input and progress bar. |
 | [`sb-login`](resources/sb-login) | The full-screen sign-in, registration and PIN screen. |
 | [`sb-characters`](resources/sb-characters) | Character select and creation. |
-| [`sb-school`](resources/sb-school) | Hogwarts: the Sorting, classes, exams, house points and graduation. |
+| [`sb-school`](resources/sb-school) | Hogwarts: classes, exams, house points and graduation. |
+| [`sb-sorting`](resources/sb-sorting) | The Sorting Hat: sorts new students at random, by its questions or by their own choice, with an optional school supplies list to buy first. Leave it out to sort by hand or with your own ceremony. |
 | [`sb-spells`](resources/sb-spells) | Which spells each character knows, and playing the game's spell lessons. |
 | [`sb-jobs`](resources/sb-jobs) | Duty and wages, the Ministry job board, and bosses running their workplace. |
 | [`sb-gringotts`](resources/sb-gringotts) | The bank: deposits, withdrawals, transfers between vaults, statements. |
