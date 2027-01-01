@@ -60,6 +60,7 @@
   "characters.create.houseOnRecord": "บ้านเดิมของคุณถูกบันทึกไว้แล้ว",
   "characters.create.sortRandom": "หมวกคัดสรรจะเลือกบ้านให้คุณทันทีที่มาถึง ไม่ต้องกดดัน",
   "characters.create.sortStaff": "ศาสตราจารย์จะคัดสรรคุณเมื่อมาถึงปราสาท แต่งตัวให้ดีล่ะ",
+  "characters.create.sortArrival": "หมวกคัดสรรรอคุณอยู่ที่ปราสาท คุณจะได้รับการคัดสรรหลังจากมาถึง",
   "characters.create.sortNone": "เรื่องราวของคุณเริ่มทันทีที่มาถึง จะไปทางไหนขึ้นอยู่กับคุณ",
   "characters.create.quizIntro": "หมวกคัดสรรมีคำถามสองสามข้อสำหรับคุณ ตอบตามที่เป็นตัวคุณ มันดูออก",
   "characters.create.quizProgress": "คำถามที่ {n} จาก {total}",

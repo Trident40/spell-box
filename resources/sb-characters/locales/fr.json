@@ -60,6 +60,7 @@
   "characters.create.houseOnRecord": "Ton ancienne maison est inscrite dans les registres.",
   "characters.create.sortRandom": "Le Choixpeau décidera de ta maison dès ton arrivée. Pas de pression.",
   "characters.create.sortStaff": "Un professeur te répartira dès ton arrivée au château. Fais-toi beau.",
+  "characters.create.sortArrival": "Le Choixpeau t'attend au château. Il te répartira après ton arrivée.",
   "characters.create.sortNone": "Ton histoire commence dès ton arrivée. Où elle mène ne dépend que de toi.",
   "characters.create.quizIntro": "Le Choixpeau a quelques questions pour toi. Réponds avec sincérité. Il le sent.",
   "characters.create.quizProgress": "Question {n} sur {total}",

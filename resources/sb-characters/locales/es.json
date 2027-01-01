@@ -60,6 +60,7 @@
   "characters.create.houseOnRecord": "Tu antigua casa consta en los registros.",
   "characters.create.sortRandom": "El Sombrero Seleccionador decidirá tu casa en cuanto llegues. Sin presión.",
   "characters.create.sortStaff": "Un profesor te seleccionará en cuanto llegues al castillo. Ponte guapo.",
+  "characters.create.sortArrival": "El Sombrero Seleccionador te espera en el castillo. Te seleccionará cuando llegues.",
   "characters.create.sortNone": "Tu historia empieza en cuanto llegues. Adónde va depende de ti.",
   "characters.create.quizIntro": "El Sombrero Seleccionador tiene unas preguntas para ti. Responde con sinceridad. Lo nota.",
   "characters.create.quizProgress": "Pregunta {n} de {total}",

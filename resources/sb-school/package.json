@@ -2,7 +2,7 @@
   "name": "sb-school",
   "version": "0.2.38",
   "private": true,
-  "description": "Spell-Box school: Hogwarts. The Sorting, classes, lessons, O.W.L.s and N.E.W.T.s, house points, graduation and the school planner.",
+  "description": "Spell-Box school: Hogwarts. Classes, lessons, O.W.L.s and N.E.W.T.s, house points, graduation and the school planner.",
   "license": "MIT",
   "scripts": {
     "build": "node build.mjs",

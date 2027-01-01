@@ -60,6 +60,7 @@
   "characters.create.houseOnRecord": "Dein altes Haus ist vermerkt.",
   "characters.create.sortRandom": "Der Sprechende Hut entscheidet über dein Haus, sobald du ankommst. Kein Druck.",
   "characters.create.sortStaff": "Eine Lehrkraft teilt dich ein, sobald du im Schloss ankommst. Zeig dich von deiner besten Seite.",
+  "characters.create.sortArrival": "Der Sprechende Hut erwartet dich im Schloss. Er teilt dich nach deiner Ankunft einem Haus zu.",
   "characters.create.sortNone": "Deine Geschichte beginnt, sobald du ankommst. Wohin sie führt, liegt bei dir.",
   "characters.create.quizIntro": "Der Sprechende Hut hat ein paar Fragen an dich. Antworte ehrlich. Er merkt es.",
   "characters.create.quizProgress": "Frage {n} von {total}",

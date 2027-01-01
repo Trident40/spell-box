@@ -15,7 +15,7 @@ on('close', () => stage.hide());
 /* ---------------- character select ---------------- */
 
 interface CharacterSummary { citizenId: string; slot: number; name: string; stage: 'student' | 'graduate'; house: string; year: number; job: string }
-interface CharactersPayload { characters: CharacterSummary[]; max: number; sorting: 'random' | 'quiz' | 'choice' | 'staff' | 'none'; allowMatureStudents: boolean }
+interface CharactersPayload { characters: CharacterSummary[]; max: number; sorting: 'random' | 'quiz' | 'choice' | 'staff' | 'arrival' | 'none'; allowMatureStudents: boolean }
 /** One sitting under the Sorting Hat: the questions the school dealt this player. */
 interface SortingPaper { questions: { id: string; text: string; answers: { id: number; text: string }[] }[] }
 
@@ -487,7 +487,7 @@ function renderCreate(p: CharactersPayload) {
         body.replaceChildren(el('div', { class: 'step' }, note));
       } else {
         body.replaceChildren(el('div', { class: 'step' }, el('div', { class: 'sorting-note' }, el('span', { class: 'hat' }, glyph('sorting', '', true)),
-          t(p.sorting === 'random' ? 'characters.create.sortRandom' : p.sorting === 'staff' ? 'characters.create.sortStaff' : 'characters.create.sortNone'))));
+          t(p.sorting === 'random' ? 'characters.create.sortRandom' : p.sorting === 'staff' ? 'characters.create.sortStaff' : p.sorting === 'arrival' ? 'characters.create.sortArrival' : 'characters.create.sortNone'))));
       }
     } else {
       const name = `${state.firstName.trim()} ${state.lastName.trim()}`;

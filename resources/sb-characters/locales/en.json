@@ -82,6 +82,7 @@
   "characters.create.houseOnRecord": "Your old house is on record.",
   "characters.create.sortRandom": "The Sorting Hat will decide your house the moment you arrive. No pressure.",
   "characters.create.sortStaff": "A professor will sort you once you arrive at the castle. Look your best.",
+  "characters.create.sortArrival": "The Sorting Hat is waiting for you at the castle. It will sort you after you arrive.",
   "characters.create.sortNone": "Your story starts the moment you arrive. Where it goes is up to you.",
   "characters.create.quizIntro": "The Sorting Hat has a few questions for you. Answer as yourself. It can tell.",
   "characters.create.quizProgress": "Question {n} of {total}",

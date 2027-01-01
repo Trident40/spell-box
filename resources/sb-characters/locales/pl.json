@@ -60,6 +60,7 @@
   "characters.create.houseOnRecord": "Twój dawny dom jest zapisany.",
   "characters.create.sortRandom": "Tiara Przydziału zdecyduje o twoim domu, gdy tylko przybędziesz. Bez presji.",
   "characters.create.sortStaff": "Profesor przydzieli cię, gdy dotrzesz do zamku. Wyglądaj jak najlepiej.",
+  "characters.create.sortArrival": "Tiara Przydziału czeka na ciebie w zamku. Przydzieli cię po przybyciu.",
   "characters.create.sortNone": "Twoja historia zaczyna się w chwili przybycia. Dokąd zmierza, zależy od ciebie.",
   "characters.create.quizIntro": "Tiara Przydziału ma do ciebie kilka pytań. Odpowiadaj szczerze. Ona to wyczuje.",
   "characters.create.quizProgress": "Pytanie {n} z {total}",

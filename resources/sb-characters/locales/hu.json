@@ -60,6 +60,7 @@
   "characters.create.houseOnRecord": "A régi házad nyilván van tartva.",
   "characters.create.sortRandom": "A Teszlek Süveg dönt a házadról, amint megérkezel. Semmi nyomás.",
   "characters.create.sortStaff": "Egy professzor oszt be, amint megérkezel a kastélyba. Nézz ki jól.",
+  "characters.create.sortArrival": "A Teszlek Süveg a kastélyban vár rád. Megérkezésed után osztanak be.",
   "characters.create.sortNone": "A történeted abban a pillanatban kezdődik, amikor megérkezel. Hogy merre visz, az rajtad múlik.",
   "characters.create.quizIntro": "A Teszlek Süvegnek van néhány kérdése hozzád. Válaszolj őszintén. Úgyis tudja.",
   "characters.create.quizProgress": "Kérdés: {n}/{total}",

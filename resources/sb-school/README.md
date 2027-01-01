@@ -1,6 +1,6 @@
 # sb-school
 
-Hogwarts. Every new character arrives as a first year and gets sorted. From there it's a school day that runs itself: bells, classes in real classrooms, lunch in the Great Hall, curfew in your common room. Spells are learned in class, house points pile up, O.W.L.s and N.E.W.T.s get sat, and then it's graduation and adult life.
+Hogwarts. Every new character arrives as a first year. From there it's a school day that runs itself: bells, classes in real classrooms, lunch in the Great Hall, curfew in your common room. Spells are learned in class, house points pile up, O.W.L.s and N.E.W.T.s get sat, and then it's graduation and adult life.
 
 School is meant to be the opening chapter. With the defaults, all seven years take about 8 to 10 hours of play.
 
@@ -10,14 +10,13 @@ The full write-up (every setting and command) is on the docs site, under Modules
 
 ## The Sorting
 
-`sorting` in `config/school.json` decides how new characters get their house:
+The school keeps each student's house, but it doesn't choose it. New students arrive unsorted, and one of three things sorts them:
 
-- `"random"`: the Sorting Hat decides when the character is made. The default.
-- `"quiz"`: the Hat asks a few questions in the character creator and sorts them by their answers. Nobody knows their house until the Hat calls it.
-- `"choice"`: players pick their own house.
-- `"staff"`: they arrive unsorted and a professor sorts them with `/sortplayer`.
+- **sb-sorting**, the Sorting Hat, when the server runs it: at random, by the Hat's questions or by the student's own choice, in the character creator or in game. See its README.
+- **Staff**, with `/sortplayer <id> <house>`.
+- **Your own resource**: `getSchool().sort(player, house)` puts them in a house and fires `player:sorted`. The school fires `player:needsSorting` each time an unsorted student's character loads, which is where a ceremony of your own starts.
 
-The Hat's questions are in `config/sorting.json` (written on first boot). Every answer has a `houses` entry saying how many points it's worth to which house, like `{ "Ravenclaw": 1 }`, and the most points wins. `sortingQuiz.questions` in `school.json` is how many each character is asked, drawn at random from the file. The scoring stays on the server, so the house a character gets is the one the Hat called.
+Updating from a version where the Hat lived here? `sorting` and `sortingQuiz` in `school.json` and the questions in `config/sorting.json` aren't read by sb-school any more. sb-sorting takes them over on its first start. If it isn't running, the school says so in the log at every start until you add it or delete those two lines.
 
 ## The school planner
 
@@ -80,4 +79,4 @@ await getSchool()?.planner.open(player, 'cup');   // false when they have no pla
 const latest = getSchool()?.pointsLog(10);        // this term's newest awards and deductions
 ```
 
-It fires `player:sorted`, `player:lessonPassed`, `player:examRecorded`, `player:yearAdvanced`, `player:graduated`, `school:classStarted`, `school:classEnded` and `school:houseCupWon` on the shared bus.
+It fires `player:sorted`, `player:needsSorting`, `player:lessonPassed`, `player:examRecorded`, `player:yearAdvanced`, `player:graduated`, `school:classStarted`, `school:classEnded` and `school:houseCupWon` on the shared bus.
