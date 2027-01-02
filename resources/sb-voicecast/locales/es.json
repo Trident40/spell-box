@@ -1,0 +1,18 @@
+{
+  "voicecast.title": "Hechizos por voz",
+  "voicecast.about": "Di el encantamiento y tu varita lo lanza",
+  "voicecast.key": "Hechizos por voz",
+  "voicecast.help": "Activa o desactiva los hechizos por voz: /voicecast [on|off]",
+  "voicecast.on": "Tu varita está escuchando. Di un encantamiento para lanzarlo.",
+  "voicecast.on.hold": "Los hechizos por voz están activados. Mantén la tecla y di un encantamiento.",
+  "voicecast.off": "Tu varita ha dejado de escuchar.",
+  "voicecast.disabled": "Los hechizos por voz están desactivados en este servidor.",
+  "voicecast.unavailable": "Tu varita no puede oírte. Los hechizos por voz necesitan el chat de voz activado, un micrófono y el modelo de voz del juego.",
+  "voicecast.hud.listening": "Varita a la escucha",
+  "voicecast.hud.waiting": "La varita no te oye",
+  "voicecast.no.unknown": "Aún no has aprendido ese hechizo.",
+  "voicecast.no.blocked": "Ese hechizo no se puede lanzar por voz aquí.",
+  "voicecast.no.bound": "Ahora mismo no puedes lanzar hechizos.",
+  "voicecast.no.wounded": "Estás demasiado malherido para lanzar hechizos.",
+  "voicecast.no.refused": "El hechizo no quiere salir."
+}

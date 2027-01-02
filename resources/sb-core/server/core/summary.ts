@@ -5,7 +5,7 @@ export const SHIPPED = [
   'sb-core', 'sb-ui', 'sb-login', 'sb-characters', 'sb-school', 'sb-spells', 'sb-jobs', 'sb-gringotts', 'sb-inventory',
   'sb-leveling', 'sb-3rdeye', 'sb-billboards', 'sb-auror', 'sb-shops', 'sb-prophet', 'sb-admin',
   'sb-creatures', 'sb-crime', 'sb-housing', 'sb-menu', 'sb-ministry', 'sb-mirrors', 'sb-owlpost', 'sb-potions',
-  'sb-sorting', 'sb-stmungos', 'sb-wizengamot',
+  'sb-sorting', 'sb-stmungos', 'sb-voicecast', 'sb-wizengamot',
 ] as const;
 const NEEDED = new Set(['sb-core', 'sb-ui']);
 

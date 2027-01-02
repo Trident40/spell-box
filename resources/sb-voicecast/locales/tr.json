@@ -1,0 +1,18 @@
+{
+  "voicecast.title": "Sesle büyü",
+  "voicecast.about": "Büyü sözünü söyle, asan büyüyü yapsın",
+  "voicecast.key": "Sesle büyü",
+  "voicecast.help": "Sesle büyüyü aç veya kapat: /voicecast [on|off]",
+  "voicecast.on": "Asan dinliyor. Büyü yapmak için bir büyü sözü söyle.",
+  "voicecast.on.hold": "Sesle büyü açık. Tuşu basılı tut ve bir büyü sözü söyle.",
+  "voicecast.off": "Asan artık dinlemiyor.",
+  "voicecast.disabled": "Sesle büyü bu sunucuda kapalı.",
+  "voicecast.unavailable": "Asan seni duyamıyor. Sesle büyü için sesli sohbetin açık olması, bir mikrofon ve oyunun konuşma modeli gerekir.",
+  "voicecast.hud.listening": "Asa dinliyor",
+  "voicecast.hud.waiting": "Asa seni duymuyor",
+  "voicecast.no.unknown": "O büyüyü henüz öğrenmedin.",
+  "voicecast.no.blocked": "O büyü burada sesle yapılamaz.",
+  "voicecast.no.bound": "Şu anda büyü yapamazsın.",
+  "voicecast.no.wounded": "Büyü yapamayacak kadar ağır yaralısın.",
+  "voicecast.no.refused": "Büyü bir türlü çıkmıyor."
+}

@@ -643,6 +643,25 @@ importers:
         specifier: 5.9.3
         version: 5.9.3
 
+  resources/sb-voicecast:
+    dependencies:
+      '@spellbox/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+    devDependencies:
+      '@hogwartsmp/types':
+        specifier: 1.21.1
+        version: 1.21.1
+      '@types/node':
+        specifier: 22.20.8
+        version: 22.20.8
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+
   resources/sb-wizengamot:
     dependencies:
       '@spellbox/sdk':
@@ -857,6 +876,9 @@ packages:
   '@hogwartsmp/types@1.20.0':
     resolution: {integrity: sha512-8sclX3Y6K6hd7YVAqE0zLoVsObCE4I1gkoI7ol+y7Ite86nQCOLLm3rDCzwIV/aeOmlD0OxBoIlBWmg306lJkQ==}
 
+  '@hogwartsmp/types@1.21.1':
+    resolution: {integrity: sha512-tENXn6KBoxz3CkduaQY4Ko/ryfMxHsMEG08cGEStWjvi0neBE56xPYh5XM+Jabmh2x2tQFjr849CqZyK+P2A6g==}
+
   '@types/node@22.20.8':
     resolution: {integrity: sha512-HIbu2jGjtyPQptTmB/D/rtGXwdz5ZRxQ9AkMJCT/t7jNNg/+91X+pOBGV9/PC1Qt78QXrnptUfkssoDQyWgsAA==}
 
@@ -1021,6 +1043,8 @@ snapshots:
   '@hogwartsmp/types@1.18.2': {}
 
   '@hogwartsmp/types@1.20.0': {}
+
+  '@hogwartsmp/types@1.21.1': {}
 
   '@types/node@22.20.8':
     dependencies:

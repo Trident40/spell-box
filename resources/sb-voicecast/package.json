@@ -1,0 +1,42 @@
+{
+  "name": "sb-voicecast",
+  "version": "0.2.39",
+  "private": true,
+  "description": "Spell-Box voice casting: say the incantation into voice chat and your wand casts it.",
+  "license": "MIT",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p client/tsconfig.json"
+  },
+  "dependencies": {
+    "@spellbox/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@hogwartsmp/types": "1.21.1",
+    "@types/node": "22.20.8",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  },
+  "mafiahub": {
+    "serverScripts": [
+      "dist/server.js"
+    ],
+    "clientScripts": [
+      "dist/client.js"
+    ],
+    "files": [
+      "dist/client.js"
+    ],
+    "exports": [
+      "voicecast",
+      "spellboxKeys"
+    ],
+    "resourceDependencies": [
+      {
+        "name": "sb-core"
+      }
+    ],
+    "errorBehavior": "stop"
+  }
+}

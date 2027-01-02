@@ -1,0 +1,18 @@
+{
+  "voicecast.title": "Sorts à la voix",
+  "voicecast.about": "Prononcez la formule et votre baguette lance le sort",
+  "voicecast.key": "Sorts à la voix",
+  "voicecast.help": "Activer ou désactiver les sorts à la voix : /voicecast [on|off]",
+  "voicecast.on": "Votre baguette vous écoute. Prononcez une formule pour la lancer.",
+  "voicecast.on.hold": "Les sorts à la voix sont activés. Maintenez la touche et prononcez une formule.",
+  "voicecast.off": "Votre baguette n'écoute plus.",
+  "voicecast.disabled": "Les sorts à la voix sont désactivés sur ce serveur.",
+  "voicecast.unavailable": "Votre baguette ne vous entend pas. Les sorts à la voix demandent le chat vocal activé, un micro et le modèle vocal du jeu.",
+  "voicecast.hud.listening": "Baguette à l'écoute",
+  "voicecast.hud.waiting": "La baguette ne vous entend pas",
+  "voicecast.no.unknown": "Vous n'avez pas encore appris ce sort.",
+  "voicecast.no.blocked": "Ce sort ne peut pas être lancé à la voix ici.",
+  "voicecast.no.bound": "Vous ne pouvez pas lancer de sort pour l'instant.",
+  "voicecast.no.wounded": "Vous êtes trop gravement blessé pour lancer un sort.",
+  "voicecast.no.refused": "Le sort ne vient pas."
+}

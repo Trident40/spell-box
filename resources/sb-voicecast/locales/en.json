@@ -1,0 +1,18 @@
+{
+  "voicecast.title": "Voice casting",
+  "voicecast.about": "Say the incantation and your wand casts it",
+  "voicecast.key": "Voice casting",
+  "voicecast.help": "Switch voice casting on or off: /voicecast [on|off]",
+  "voicecast.on": "Your wand is listening. Say an incantation to cast it.",
+  "voicecast.on.hold": "Voice casting is on. Hold the key and say an incantation.",
+  "voicecast.off": "Your wand has stopped listening.",
+  "voicecast.disabled": "Voice casting is switched off on this server.",
+  "voicecast.unavailable": "Your wand can't hear you. Voice casting needs voice chat switched on, a microphone and the game's speech model.",
+  "voicecast.hud.listening": "Wand listening",
+  "voicecast.hud.waiting": "Wand can't hear you",
+  "voicecast.no.unknown": "You haven't learned that spell.",
+  "voicecast.no.blocked": "That spell can't be cast by voice here.",
+  "voicecast.no.bound": "You can't cast right now.",
+  "voicecast.no.wounded": "You're too badly hurt to cast.",
+  "voicecast.no.refused": "The spell won't come."
+}

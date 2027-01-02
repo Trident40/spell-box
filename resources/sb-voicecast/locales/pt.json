@@ -1,0 +1,18 @@
+{
+  "voicecast.title": "Feitiços por voz",
+  "voicecast.about": "Diz o encantamento e a tua varinha lança-o",
+  "voicecast.key": "Feitiços por voz",
+  "voicecast.help": "Liga ou desliga os feitiços por voz: /voicecast [on|off]",
+  "voicecast.on": "A tua varinha está a ouvir. Diz um encantamento para o lançar.",
+  "voicecast.on.hold": "Os feitiços por voz estão ligados. Mantém a tecla premida e diz um encantamento.",
+  "voicecast.off": "A tua varinha deixou de ouvir.",
+  "voicecast.disabled": "Os feitiços por voz estão desligados neste servidor.",
+  "voicecast.unavailable": "A tua varinha não te consegue ouvir. Os feitiços por voz precisam do chat de voz ligado, de um microfone e do modelo de fala do jogo.",
+  "voicecast.hud.listening": "Varinha à escuta",
+  "voicecast.hud.waiting": "A varinha não te ouve",
+  "voicecast.no.unknown": "Ainda não aprendeste esse feitiço.",
+  "voicecast.no.blocked": "Esse feitiço não pode ser lançado por voz aqui.",
+  "voicecast.no.bound": "Não podes lançar feitiços agora.",
+  "voicecast.no.wounded": "Estás demasiado ferido para lançar feitiços.",
+  "voicecast.no.refused": "O feitiço não quer sair."
+}

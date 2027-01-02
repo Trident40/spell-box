@@ -8,6 +8,11 @@ export const expansions = new Map([
     'Give staff the admin.creatures permission.',
     'To sell feed, add "creature_feed": "1s" to catalogues.hogwarts_kitchens.items in sb-shops/config/shops.json. Reload and restock the shop.',
   ]],
+  ['sb-voicecast', [
+    'Start sb-voicecast after sb-core, sb-ui and sb-spells.',
+    'Voice casting needs ArcaneMP 1.21 or newer, on the server and on every player who wants to use it.',
+    'Players switch it on for themselves with /voicecast or the N key. Settings are in sb-voicecast/config/voicecast.json.',
+  ]],
 ]);
 
 function install(name, version, notes) {

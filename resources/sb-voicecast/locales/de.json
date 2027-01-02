@@ -1,0 +1,18 @@
+{
+  "voicecast.title": "Sprachzauber",
+  "voicecast.about": "Sprich die Zauberformel und dein Zauberstab wirkt sie",
+  "voicecast.key": "Sprachzauber",
+  "voicecast.help": "Sprachzauber ein- oder ausschalten: /voicecast [on|off]",
+  "voicecast.on": "Dein Zauberstab hört zu. Sprich eine Zauberformel, um sie zu wirken.",
+  "voicecast.on.hold": "Sprachzauber sind an. Halte die Taste und sprich eine Zauberformel.",
+  "voicecast.off": "Dein Zauberstab hört nicht mehr zu.",
+  "voicecast.disabled": "Sprachzauber sind auf diesem Server ausgeschaltet.",
+  "voicecast.unavailable": "Dein Zauberstab kann dich nicht hören. Sprachzauber brauchen eingeschalteten Sprachchat, ein Mikrofon und das Sprachmodell des Spiels.",
+  "voicecast.hud.listening": "Zauberstab hört zu",
+  "voicecast.hud.waiting": "Zauberstab hört dich nicht",
+  "voicecast.no.unknown": "Diesen Zauber hast du noch nicht gelernt.",
+  "voicecast.no.blocked": "Dieser Zauber kann hier nicht per Stimme gewirkt werden.",
+  "voicecast.no.bound": "Du kannst gerade nicht zaubern.",
+  "voicecast.no.wounded": "Du bist zu schwer verletzt, um zu zaubern.",
+  "voicecast.no.refused": "Der Zauber will nicht gelingen."
+}
