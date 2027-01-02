@@ -1,6 +1,6 @@
 # sb-voicecast
 
-Say the incantation, cast the spell. A player says "Stupefy" into voice chat and their wand does the rest, gesture and all.
+Say the incantation, cast the spell. A player says "Expelliarmus" into voice chat and their wand does the rest, gesture and all.
 
 It's optional. Leave the folder out and nothing else changes. It needs `sb-core`, and it works best with `sb-ui` (the HUD line) and `sb-spells` (so people can only say spells they've learned). List it after those.
 
@@ -29,7 +29,7 @@ If the answer is no, the wand sputters and nothing happens.
 - They need voice chat switched on, a microphone and the game's speech model. If any of those is missing they're told so when they switch it on.
 - Push-to-talk players are only heard while they're holding their talk key.
 
-The words are the game's own list, so a few follow the films: Expulso is said "Bombarda", Imperius is "Imperio" and Wingardium is "Wingardium Leviosa". Spells you've added yourself can't be cast by voice.
+The words are the game's own list, so a few follow the films: Expulso is said "Bombarda", Imperius is "Imperio" and Wingardium is "Wingardium Leviosa". The game knows 21 spells by voice: Accio, Arresto Momentum, Avada Kedavra, Confringo, Crucio, Depulso, Descendo, Diffindo, Expelliarmus, Expulso, Flipendo, Glacius, Imperius, Incendio, Levioso, Lumos, Oppugno, Protego, Reparo, Revelio and Wingardium. Anything else (Stupefy, for one, and spells you've added yourself) can't be cast by voice.
 
 ## Config
 
