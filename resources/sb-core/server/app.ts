@@ -230,8 +230,11 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
       try { fn(); failures = 0; } catch (e) {
         failures++;
         // Failing every time since a resource stopped: it was that resource's, and nobody is left to stop it.
-        if (born < stopEpoch && failures >= 5) {
+        // The game says so itself when the function's resource is gone: no need to try four more times.
+        const gone = /resource that has stopped/i.test(String((e as Error)?.message ?? e));
+        if (gone || (born < stopEpoch && failures >= 5)) {
           cancel();
+          if (gone) { log.info('stopped a timer left behind by a resource that was stopped or restarted'); return; }
           log.warn(`stopped a timer that failed ${failures} times in a row since a resource stopped (${(e as Error)?.message ?? e}); it belonged to a resource that was stopped or restarted without sb-core`);
           return;
         }

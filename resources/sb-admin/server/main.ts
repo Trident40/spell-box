@@ -109,5 +109,9 @@ const doors: DoorWorld | undefined = typeof Doors === 'undefined' ? undefined : 
 
 waitForSpellBox()
   .then((sb) => register(sb, { resourceDir, world, ...(doors ? { doors } : {}) }))
-  .then((h) => Exports.register('admin', h.api))
+  .then((h) => {
+    Exports.register('admin', h.api);
+    // Stopped or restarted on its own: let go of the web panel's port, so the next start can have it.
+    Events.on('resourceStop', (name) => { if (String(name) === 'sb-admin') void h.stop().catch((e) => warn('closing the web panel', e)); });
+  })
   .catch((e: Error) => { console.error(`[sb-admin] failed to start: ${e.message}`); reportServerError('sb-admin', e, { context: 'starting up' }); });
