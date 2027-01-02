@@ -4,8 +4,6 @@ Say the incantation, cast the spell. A player says "Stupefy" into voice chat and
 
 It's optional. Leave the folder out and nothing else changes. It needs `sb-core`, and it works best with `sb-ui` (the HUD line) and `sb-spells` (so people can only say spells they've learned). List it after those.
 
-It needs **ArcaneMP 1.21 or newer**, on the server and on the player's own game. That's the version that added the speech feature this is built on.
-
 The full write-up is on the docs site, under Modules > sb-voicecast. The short version:
 
 ## How it works
