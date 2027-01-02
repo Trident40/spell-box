@@ -22,6 +22,8 @@ export interface VoiceCastState {
   blocked: string[];
   fizzle: boolean;
   hud: boolean;
+  /** Setting up: toast every word heard and what came of it. */
+  debug?: boolean;
   /** Text in the player's language. */
   labels: { key: string; listening: string; waiting: string; unavailable: string };
 }

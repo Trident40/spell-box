@@ -44,7 +44,8 @@ The words are the game's own list, so a few follow the films: Expulso is said "B
   "cooldownSeconds": 1.5,
   "blocked": [],
   "fizzle": true,
-  "hud": true
+  "hud": true,
+  "debug": false
 }
 ```
 
@@ -56,6 +57,7 @@ The words are the game's own list, so a few follow the films: Expulso is said "B
 - `blocked`: spells nobody may cast by voice, like `["AvadaKedavra", "Crucio", "Imperius"]`.
 - `fizzle`: play the game's failed cast when a spoken cast is refused.
 - `hud`: show "Wand listening" on the HUD.
+- `debug`: for setting up. Shows a toast for every word the game hears and what came of it.
 
 ## For your own resources
 

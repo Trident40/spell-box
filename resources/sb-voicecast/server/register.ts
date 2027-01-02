@@ -51,7 +51,7 @@ export function register(sb: SpellBoxServerApi, options: VoiceCastOptions): Spel
     return {
       on: isOn(p), mode: config.mode, key: config.key,
       spells: spells ? spells.list(p).map(spellKey) : null,
-      blocked: [...blocked], fizzle: config.fizzle, hud: config.hud,
+      blocked: [...blocked], fizzle: config.fizzle, hud: config.hud, debug: config.debug,
       labels: {
         key: p.t('voicecast.key'), listening: p.t('voicecast.hud.listening'),
         waiting: p.t('voicecast.hud.waiting'), unavailable: p.t('voicecast.unavailable'),

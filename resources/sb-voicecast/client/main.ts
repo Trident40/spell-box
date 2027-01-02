@@ -32,6 +32,13 @@ const hasSpeech = () => typeof Speech !== 'undefined';
 const available = () => hasSpeech() && safe('speech check', () => Speech.isAvailable(), false);
 const wanted = () => !!state?.on && inPlay && (state.mode === 'toggle' || held);
 
+/** config `debug`: say what's going on, in English, for whoever is setting the server up. */
+const debug = (message: string) => {
+  if (!state?.debug) return;
+  console.log(`[sb-voicecast] ${message}`);
+  safe('debug toast', () => getSpellBoxUi()?.notify(`Voice casting: ${message}`, 'info'), undefined);
+};
+
 /* ---------------- listening ---------------- */
 
 /** The game's incantations this character may say right now. */
@@ -49,7 +56,9 @@ function refresh() {
   const key = ids.join('|');
   if (key !== listeningFor && hasSpeech()) {
     listeningFor = safe('listen', () => { if (ids.length) Speech.listen(ids); else Speech.stop(); return key; }, '');
+    if (wanted()) debug(`listening for ${ids.length} of ${safe('count', () => Speech.incantations().length, 0)} words${listeningFor === key ? '' : ' (listen failed)'}, ${available() ? 'the game can hear you' : 'the game can NOT hear you (speech model, voice chat or microphone)'}`);
   }
+  if (wanted() && !hasSpeech()) debug('this game client has no speech feature');
   showHud();
 }
 
@@ -91,17 +100,24 @@ function fire(id: string): boolean {
 }
 
 async function heard(id: unknown) {
+  if (typeof id === 'string') debug(`heard "${id}"${!wanted() ? ' while not listening' : pending ? ' while still waiting on the last word' : ''}`);
   if (typeof id !== 'string' || !wanted() || pending) return;
   // A Spell-Box screen has the keyboard (the satchel, a shop): they're talking, not duelling.
-  if (safe('focus report', () => core.focus?.report().owner ?? null, null)) return;
-  if (cooling(spellKey(id))) return fizzle();
+  if (safe('focus report', () => core.focus?.report().owner ?? null, null)) return debug('ignored, a screen is open');
+  if (cooling(spellKey(id))) { debug(`${id} is still cooling down`); return fizzle(); }
   pending = true;
   let answer: { ok?: boolean; reason?: string } | null = null;
   try { answer = await core.callbacks.trigger<{ ok?: boolean; reason?: string }>('sb-voicecast:cast', { id }, 3000); }
   catch { /* too quick, or the server didn't answer in time: the word is dropped */ }
   finally { pending = false; }
-  if (!answer) return;
-  if (answer.ok) { if (wanted() && !fire(id)) fizzle(); return; }
+  if (!answer) return debug('the server did not answer');
+  if (answer.ok) {
+    const cast = wanted() && fire(id);
+    debug(cast ? `cast ${id}` : `the server said yes, but the wand would not cast ${id}`);
+    if (!cast) fizzle();
+    return;
+  }
+  debug(`the server refused ${id}: ${answer.reason ?? 'no reason'}`);
   if (answer.reason !== 'off' && answer.reason !== 'tooSoon') fizzle();
 }
 
@@ -152,7 +168,7 @@ core.on('voicecast:state', (next: VoiceCastState) => {
     on: !!next.on, mode: next.mode === 'hold' ? 'hold' : 'toggle', key: typeof next.key === 'string' ? next.key : '',
     spells: Array.isArray(next.spells) ? next.spells.filter((s) => typeof s === 'string') : null,
     blocked: Array.isArray(next.blocked) ? next.blocked.filter((s) => typeof s === 'string') : [],
-    fizzle: next.fizzle !== false, hud: next.hud !== false,
+    fizzle: next.fizzle !== false, hud: next.hud !== false, debug: next.debug === true,
     labels: { ...{ key: 'Voice casting', listening: 'Wand listening', waiting: "Wand can't hear you", unavailable: '' }, ...next.labels },
   };
   inPlay = true;
