@@ -8,6 +8,7 @@
   "voicecast.off": "A pálcád már nem figyel.",
   "voicecast.disabled": "A hangvarázslás ki van kapcsolva ezen a szerveren.",
   "voicecast.unavailable": "A pálcád nem hall téged. A hangvarázsláshoz bekapcsolt hangcsevegés, mikrofon és a játék beszédmodellje kell.",
+  "voicecast.allow": "A pálcádnak szüksége van a mikrofonodra. Kattints az Engedélyezés gombra, amikor a játék kéri. Csak egyszer kérdezi meg.",
   "voicecast.hud.listening": "A pálca figyel",
   "voicecast.hud.waiting": "A pálca nem hall téged",
   "voicecast.no.unknown": "Ezt a varázslatot még nem tanultad meg.",

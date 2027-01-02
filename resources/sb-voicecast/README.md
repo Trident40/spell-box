@@ -30,7 +30,9 @@ If the answer is no, the wand sputters and nothing happens.
 - While it's on, the HUD shows "Wand listening".
 - They hold their push-to-talk key, say the incantation and let go. The spell goes off a moment later. Players on voice activation are heard whenever voice chat hears them.
 - They need voice chat switched on and a microphone. If the microphone can't be opened they're told so.
-- The first time it's switched on, the microphone and the speech model take a few seconds to wake up. The HUD line reads "Wand can't hear you" until they have.
+- The first time they switch it on, the game asks whether this server's pages may use their microphone. They press Allow once and it's remembered for your server. A short note tells them what the prompt is for.
+- While the microphone is in use the game shows its own small "Recording..." notice at the top of the screen. The wand only takes the microphone while they're talking and lets go straight after, so it shows just for the cast. Neither the prompt nor the notice is ours to restyle: they're the game's privacy signals.
+- The speech model takes a few seconds to wake up the first time. The HUD line reads "Wand can't hear you" until it has.
 
 Out of the box it knows 21 incantations: Accio, Arresto Momentum, Avada Kedavra, Confringo, Crucio, Depulso, Descendo, Diffindo, Expelliarmus, Expulso (said "Bombarda"), Flipendo, Glacius, Imperius (said "Imperio"), Incendio, Levioso, Lumos, Oppugno, Protego, Reparo, Revelio and Wingardium (said "Wingardium Leviosa"). You can teach it more, see `words` below.
 
@@ -45,6 +47,7 @@ The speech model is English, so incantations said with a strong accent may take 
   "engine": "spellbox",
   "strictness": 0.7,
   "words": {},
+  "microphone": "talking",
   "enabled": true,
   "mode": "toggle",
   "key": "f11",
@@ -60,6 +63,7 @@ The speech model is English, so incantations said with a strong accent may take 
 - `engine`: who does the listening. `"spellbox"` is the recogniser described above. `"game"` hands the job to the game's own speech feature instead (its 21 words only, and `strictness` and `words` don't apply).
 - `strictness`: how sure it has to be that a spell was said, from 0.4 to 0.95. Lower hears more and mishears more. Higher asks players to repeat themselves more often.
 - `words`: more spells to listen for, or more ways to say one. The name is the one the wand casts by, the list is how it's said or commonly misheard: `{ "Stupefy": ["stupefy", "stupify"] }`. Plain letters only.
+- `microphone`: `"talking"` takes the microphone only while they talk (or hold the key, in hold mode) and lets go straight after. `"open"` keeps it for as long as voice casting is switched on, which never misses the start of a word but leaves the game's "Recording..." notice up the whole time.
 - `enabled`: the server's own switch. `false` refuses every spoken cast without taking the folder away.
 - `mode`: `"toggle"` means the key switches voice casting on and off, and while it's on the wand listens whenever they talk in voice chat. `"hold"` means the wand listens while the voice casting key itself is held, whether or not they're talking in voice chat, so a cast needn't be heard by everyone nearby.
 - `key`: the default key. `""` for no key at all (`/voicecast` still works).

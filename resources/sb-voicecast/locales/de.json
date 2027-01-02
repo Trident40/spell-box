@@ -8,6 +8,7 @@
   "voicecast.off": "Dein Zauberstab hört nicht mehr zu.",
   "voicecast.disabled": "Sprachzauber sind auf diesem Server ausgeschaltet.",
   "voicecast.unavailable": "Dein Zauberstab kann dich nicht hören. Sprachzauber brauchen eingeschalteten Sprachchat, ein Mikrofon und das Sprachmodell des Spiels.",
+  "voicecast.allow": "Dein Zauberstab braucht dein Mikrofon. Klicke auf Erlauben, wenn das Spiel fragt. Es fragt nur einmal.",
   "voicecast.hud.listening": "Zauberstab hört zu",
   "voicecast.hud.waiting": "Zauberstab hört dich nicht",
   "voicecast.no.unknown": "Diesen Zauber hast du noch nicht gelernt.",

@@ -16,6 +16,13 @@ export interface VoiceCastConfig {
    * casts by; the list is how it's said: { "Stupefy": ["stupefy", "stupify"] }.
    */
   words: Record<string, string[]>;
+  /**
+   * spellbox engine: when the player's microphone is held.
+   * talking: only while they talk (or hold the key, in hold mode), and let go straight after. The
+   *   game shows its own "Recording" notice while a page has the microphone, so it shows just then.
+   * open: for as long as voice casting is switched on. Never misses the start of a word.
+   */
+  microphone: 'talking' | 'open';
   /** The server's own switch. Off: nobody is listened to and every spoken cast is refused. */
   enabled: boolean;
   /**
@@ -41,7 +48,7 @@ export interface VoiceCastConfig {
 }
 
 export const defaults: VoiceCastConfig = {
-  engine: 'spellbox', strictness: 0.7, words: {}, enabled: true, mode: 'toggle', key: 'f11', onByDefault: false, cooldownSeconds: 1.5, blocked: [], fizzle: true, hud: true, debug: false,
+  engine: 'spellbox', strictness: 0.7, words: {}, microphone: 'talking', enabled: true, mode: 'toggle', key: 'f11', onByDefault: false, cooldownSeconds: 1.5, blocked: [], fizzle: true, hud: true, debug: false,
 };
 
 const schema: ConfigSchema<VoiceCastConfig> = {
@@ -62,6 +69,7 @@ const schema: ConfigSchema<VoiceCastConfig> = {
         return bad(`words.${name}`, 'should be a list of 1 to 12 ways to say it, in plain letters');
       }
     }
+    if (c.microphone !== 'talking' && c.microphone !== 'open') return bad('microphone', 'should be "talking" or "open"');
     if (c.mode !== 'toggle' && c.mode !== 'hold') return bad('mode', 'should be "toggle" or "hold"');
     if (typeof c.key !== 'string' || !/^[a-z0-9_]{0,24}$/.test(c.key)) return bad('key', 'should be a key name like "f11", or "" for no key');
     if (typeof c.cooldownSeconds !== 'number' || !(c.cooldownSeconds >= 0.5 && c.cooldownSeconds <= 60)) return bad('cooldownSeconds', 'should be a number from 0.5 to 60');

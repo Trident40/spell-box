@@ -8,6 +8,7 @@
   "voicecast.off": "Tryllestaven din har sluttet å lytte.",
   "voicecast.disabled": "Stemmetrolldom er slått av på denne serveren.",
   "voicecast.unavailable": "Tryllestaven kan ikke høre deg. Stemmetrolldom krever at talechat er på, en mikrofon og spillets talemodell.",
+  "voicecast.allow": "Tryllestaven din trenger mikrofonen din. Trykk Tillat når spillet spør. Det spør bare én gang.",
   "voicecast.hud.listening": "Tryllestaven lytter",
   "voicecast.hud.waiting": "Tryllestaven hører deg ikke",
   "voicecast.no.unknown": "Du har ikke lært den trylleformelen ennå.",

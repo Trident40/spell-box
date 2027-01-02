@@ -8,6 +8,7 @@
   "voicecast.off": "A tua varinha deixou de ouvir.",
   "voicecast.disabled": "Os feitiços por voz estão desligados neste servidor.",
   "voicecast.unavailable": "A tua varinha não te consegue ouvir. Os feitiços por voz precisam do chat de voz ligado, de um microfone e do modelo de fala do jogo.",
+  "voicecast.allow": "A tua varinha precisa do teu microfone. Clica em Permitir quando o jogo pedir. Só pede uma vez.",
   "voicecast.hud.listening": "Varinha à escuta",
   "voicecast.hud.waiting": "A varinha não te ouve",
   "voicecast.no.unknown": "Ainda não aprendeste esse feitiço.",

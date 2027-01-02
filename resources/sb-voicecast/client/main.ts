@@ -77,6 +77,9 @@ function allowedIds(): string[] {
 const URL = 'fw://resources/sb-voicecast/dist/ui/index.html';
 let view: ManagedView | null = null;
 let pageSetup = '';
+/** They've been told what the game's microphone prompt is for (or never needed telling). */
+let explained = false;
+let explainTimer: ReturnType<typeof setTimeout> | null = null;
 let talking = false;
 let sentTalk = false;
 
@@ -88,11 +91,22 @@ function ensureView(): ManagedView {
     const changed = next.mic !== page.mic || next.engine !== page.engine;
     const failed = (next.mic === 'failed' && page.mic !== 'failed') || (next.engine === 'failed' && page.engine !== 'failed');
     page = next;
+    // The first ask of a session is the game's own "Allow?" prompt. Say what it's for, unless it's over at once.
+    if (next.mic === 'asking' && !explained && !explainTimer) {
+      explainTimer = setTimeout(() => {
+        explainTimer = null;
+        if (page.mic !== 'asking' || explained || !armed()) return;
+        explained = true;
+        if (state!.labels.allow) safe('notify', () => getSpellBoxUi()?.notify(state!.labels.allow, 'info'), undefined);
+      }, 1200);
+    }
+    if (next.mic === 'ok') explained = true;
     if (changed) debug(`microphone ${page.mic}, speech engine ${page.engine}${page.detail ? ` (${page.detail})` : ''}`);
     // Switched on, but we can't hear them: say why once, instead of leaving them shouting at a deaf wand.
     if (failed && armed() && state!.labels.unavailable) safe('notify', () => getSpellBoxUi()?.notify(state!.labels.unavailable, 'warning'), undefined);
     showHud();
   });
+  view.on('vc:mic', (e: { ms?: unknown }) => debug(`the microphone took ${Number(e.ms) || 0} ms to open`));
   view.on('vc:heard', (e: { id?: unknown; text?: unknown; score?: unknown; ms?: unknown }) => {
     debug(`heard "${String(e.text ?? '')}", that's ${String(e.id)} (${Math.round(Number(e.score) * 100)}% sure, ${Number(e.ms) || 0} ms)`);
     void heard(e.id, true);
@@ -117,7 +131,7 @@ function refreshOwn() {
   // Nothing to switch off if it was never switched on.
   if (!on && !view) return;
   const ids = on ? allowedIds() : [];
-  const setup = { on, allowed: ids, words: state?.words ?? {}, strictness: state?.strictness ?? 0.7 };
+  const setup = { on, allowed: ids, words: state?.words ?? {}, strictness: state?.strictness ?? 0.7, keepOpen: state?.microphone === 'open' };
   const key = JSON.stringify(setup);
   if (key !== pageSetup) {
     pageSetup = key;
@@ -264,11 +278,12 @@ core.on('voicecast:state', (next: VoiceCastState) => {
     on: !!next.on, engine: next.engine === 'game' ? 'game' : 'spellbox',
     strictness: typeof next.strictness === 'number' ? next.strictness : 0.7,
     words: next.words && typeof next.words === 'object' ? next.words : {},
+    microphone: next.microphone === 'open' ? 'open' : 'talking',
     mode: next.mode === 'hold' ? 'hold' : 'toggle', key: typeof next.key === 'string' ? next.key : '',
     spells: Array.isArray(next.spells) ? next.spells.filter((s) => typeof s === 'string') : null,
     blocked: Array.isArray(next.blocked) ? next.blocked.filter((s) => typeof s === 'string') : [],
     fizzle: next.fizzle !== false, hud: next.hud !== false, debug: next.debug === true,
-    labels: { ...{ key: 'Voice casting', listening: 'Wand listening', waiting: "Wand can't hear you", unavailable: '' }, ...next.labels },
+    labels: { ...{ key: 'Voice casting', listening: 'Wand listening', waiting: "Wand can't hear you", unavailable: '', allow: '' }, ...next.labels },
   };
   inPlay = true;
   if (state.mode !== 'hold') held = false;

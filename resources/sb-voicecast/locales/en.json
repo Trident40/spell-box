@@ -8,6 +8,7 @@
   "voicecast.off": "Your wand has stopped listening.",
   "voicecast.disabled": "Voice casting is switched off on this server.",
   "voicecast.unavailable": "Your wand can't hear you. Voice casting needs voice chat switched on, a microphone and the game's speech model.",
+  "voicecast.allow": "Your wand needs your microphone. Press Allow when the game asks. It only asks once.",
   "voicecast.hud.listening": "Wand listening",
   "voicecast.hud.waiting": "Wand can't hear you",
   "voicecast.no.unknown": "You haven't learned that spell.",
