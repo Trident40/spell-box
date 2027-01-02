@@ -1,6 +1,6 @@
 {
   "name": "sb-wizengamot",
-  "version": "0.2.39",
+  "version": "0.2.40",
   "private": true,
   "description": "Spell-Box Wizengamot: trials that follow on from Auror arrests. A docket, a bench, prosecution and defence, exhibits, a court record, verdicts by vote, sentences and appeals.",
   "license": "MIT",

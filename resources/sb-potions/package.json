@@ -1,6 +1,6 @@
 {
   "name": "sb-potions",
-  "version": "0.2.39",
+  "version": "0.2.40",
   "private": true,
   "description": "Herbology and Potions for Spell-Box: grow plants, brew potions that do something, sell them on.",
   "license": "MIT",
