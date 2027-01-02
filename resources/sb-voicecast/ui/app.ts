@@ -15,6 +15,10 @@ interface Setup {
   /** The owner's extra spells and ways of saying them. */
   words: Record<string, string[]>;
   strictness: number;
+  /** "Wand listening", in the player's language. */
+  label: string;
+  /** Draw the plaque around the game's "Recording..." notice. */
+  plaque: boolean;
   /** Keep the microphone for as long as voice casting is on, instead of only while they talk. */
   keepOpen: boolean;
 }
@@ -30,7 +34,7 @@ const AFTER_MS = 250;
 const LONGEST = RATE * 10;
 const SHORTEST = Math.round(RATE * 0.25);
 
-let setup: Setup = { on: false, allowed: [], words: {}, strictness: 0.7, keepOpen: false };
+let setup: Setup = { on: false, allowed: [], words: {}, strictness: 0.7, label: '', plaque: true, keepOpen: false };
 let matcher: Matcher = () => ({ id: null, closest: null, score: 0 });
 let mic: Mic = 'off';
 let engine: Engine = 'off';
@@ -38,6 +42,22 @@ let detail = '';
 
 const status = () => send('vc:status', { mic, engine, detail });
 const fail = (what: string, e: unknown) => { detail = `${what}: ${(e as Error)?.name ?? ''} ${(e as Error)?.message ?? e}`.trim().slice(0, 200); };
+
+/* ---------------- the plaque ---------------- */
+
+/*
+ * While a page has the microphone the game shows its own "Recording..." notice, top centre. It
+ * can't be moved or restyled, so this frames it: it shows through the window in the middle.
+ * It's up exactly as long as we hold the microphone, like the notice.
+ */
+const plaque = document.getElementById('plaque')!;
+const plaqueLabel = plaque.querySelector('.label') as HTMLElement;
+let holding = false;
+const showPlaque = () => plaque.classList.toggle('on', holding && setup.plaque);
+// The notice is measured at 1080 lines; follow the screen from there.
+const fit = () => document.documentElement.style.setProperty('--s', String(Math.max(0.6, Math.min(3, window.innerHeight / 1080))));
+window.addEventListener('resize', fit);
+fit();
 
 /* ---------------- the speech engine ---------------- */
 
@@ -189,6 +209,8 @@ async function openMic() {
     if (ctx.state !== 'running') await ctx.resume().catch(() => undefined);
     mic = 'ok';
     detail = '';
+    holding = true;
+    showPlaque();
     send('vc:mic', { ms: Date.now() - started });
   } catch (e) {
     asking = false;
@@ -202,6 +224,8 @@ async function openMic() {
 /** Give the microphone back. The game's "recording" notice goes with it. */
 function releaseMic() {
   wantMic = false;
+  holding = false;
+  showPlaque();
   try { source?.disconnect(); } catch { /* already gone */ }
   source = null;
   for (const track of stream?.getTracks() ?? []) { try { track.stop(); } catch { /* already gone */ } }
@@ -281,8 +305,12 @@ on('vc:setup', (next: Partial<Setup> | null) => {
     allowed: Array.isArray(next.allowed) ? next.allowed.filter((s) => typeof s === 'string') : [],
     words: next.words && typeof next.words === 'object' ? next.words : {},
     strictness: typeof next.strictness === 'number' ? next.strictness : 0.7,
+    label: typeof next.label === 'string' ? next.label : '',
+    plaque: next.plaque !== false,
     keepOpen: next.keepOpen === true,
   };
+  if (setup.label) plaqueLabel.textContent = setup.label;
+  showPlaque();
   const forms: Record<string, string[]> = {};
   for (const id of setup.allowed) {
     const list = [...(WORDS[id] ?? []), ...(Array.isArray(setup.words[id]) ? setup.words[id]! : [])].filter((f) => typeof f === 'string');

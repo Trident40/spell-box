@@ -131,7 +131,7 @@ function refreshOwn() {
   // Nothing to switch off if it was never switched on.
   if (!on && !view) return;
   const ids = on ? allowedIds() : [];
-  const setup = { on, allowed: ids, words: state?.words ?? {}, strictness: state?.strictness ?? 0.7, keepOpen: state?.microphone === 'open' };
+  const setup = { on, allowed: ids, words: state?.words ?? {}, strictness: state?.strictness ?? 0.7, keepOpen: state?.microphone === 'open', label: state?.labels.listening ?? '', plaque: state?.hud !== false };
   const key = JSON.stringify(setup);
   if (key !== pageSetup) {
     pageSetup = key;
