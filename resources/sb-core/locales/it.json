@@ -72,6 +72,8 @@
   "core.characters.busy": "Un attimo, sto ancora lavorando alla tua ultima richiesta.",
   "core.characters.savePending": "L'ultimo salvataggio di questo personaggio è ancora in viaggio. Riprova tra un minuto.",
   "core.player.badLook": "Quell'aspetto non è valido.",
+  "core.npcLook.off": "Gli aspetti da PNG sono disattivati su questo server.",
+  "core.npcLook.notAllowed": "Questo server non offre quell'aspetto.",
   "core.player.noJob": "Non esiste nessun lavoro chiamato \"{name}\".",
   "core.player.noGang": "Non esiste nessuna banda chiamata \"{name}\".",
   "core.player.noGrade": "{name} non ha il grado {grade}.",

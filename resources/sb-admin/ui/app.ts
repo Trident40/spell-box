@@ -60,6 +60,7 @@ interface MenuState {
   subjects?: Lists['subjects'];
   spells?: Lists['spells'];
   schoolRoles?: Lists['schoolRoles'];
+  npcLooks?: Lists['npcLooks'];
   defaultJob?: string;
   defaultGang?: string;
   features?: Lists['features'];

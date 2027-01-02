@@ -347,3 +347,8 @@ body:has(#screen.studio) #motes { visibility: hidden; }
   animation: fade-in .25s var(--ease) both;
 }
 .wake-cover .wake-note { max-width: 560px; text-align: center; text-wrap: balance; }
+
+/* ---------- NPC looks: "play as" one of the game's own characters, when the owner offers any ---------- */
+.npc-choice { display: flex; align-items: center; gap: 12px; margin: -6px 0 16px; flex-wrap: wrap; }
+.npc-choice > span { color: var(--text-dim); font-size: 15px; letter-spacing: .08em; text-transform: uppercase; text-shadow: 0 1px 10px rgba(0,0,0,.9); }
+.npc-choice .toggle { flex-wrap: wrap; }

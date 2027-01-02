@@ -46,6 +46,8 @@
   "characters.create.accept": "Przyjmij i zacznij",
   "characters.create.lookTitle": "Przed zwierciadłem",
   "characters.create.lookLede": "{name}, tak jak pozna cię zamek.",
+  "characters.create.playAs": "Graj jako",
+  "characters.create.ownLook": "Własny wygląd",
   "characters.create.firstName": "Imię",
   "characters.create.lastName": "Nazwisko",
   "characters.create.firstPlaceholder": "Ada",

@@ -72,6 +72,8 @@
   "core.characters.busy": "Vent litt, vi jobber fortsatt med den forrige forespørselen din.",
   "core.characters.savePending": "Den siste lagringen av denne figuren er fortsatt på vei. Prøv igjen om et minutt.",
   "core.player.badLook": "Det utseendet er ikke gyldig.",
+  "core.npcLook.off": "NPC-utseender er slått av på denne serveren.",
+  "core.npcLook.notAllowed": "Denne serveren tilbyr ikke det utseendet.",
   "core.player.noJob": "Det finnes ingen jobb som heter \"{name}\".",
   "core.player.noGang": "Det finnes ingen gjeng som heter \"{name}\".",
   "core.player.noGrade": "{name} har ikke grad {grade}.",

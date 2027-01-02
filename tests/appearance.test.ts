@@ -145,3 +145,83 @@ describe('appearance', () => {
     assert.ok(w.sb.getPlayer(1));
   });
 });
+
+describe('NPC looks', () => {
+  const on = { characters: { npcLooks: { enabled: true, allowed: ['EleazarFig', 'GerboldOllivander'], creator: ['GoblinBanker'] } } };
+
+  it('are off until the owner turns them on', async () => {
+    w = await boot({ resources: ['sb-characters'] });
+    const p = await playable(w);
+    const player = w.sb.getPlayer(1)!;
+    assert.equal(w.sb.npcLooks.enabled, false);
+    assert.deepEqual(w.sb.npcLooks.list(), []);
+    assert.deepEqual(player.npcLook.set('EleazarFig'), { ok: false, reason: 'NPC looks are switched off on this server.' });
+    assert.equal(p.transmog, '');
+  });
+
+  it('dresses a character as a game character, and only as ones the server lists', async () => {
+    w = await boot({ resources: ['sb-characters'], core: on });
+    const p = await playable(w);
+    const player = w.sb.getPlayer(1)!;
+    const seen: (string | null)[] = [];
+    w.sb.on('player:npcLookChanged', (_p, id) => { seen.push(id); });
+    assert.deepEqual(w.sb.npcLooks.list().map((c) => c.label), ['Eleazar Fig', 'Gerbold Ollivander', 'Goblin Banker']);
+    assert.deepEqual(player.npcLook.set('Voldemort'), { ok: false, reason: "This server doesn't offer that look." });
+    assert.deepEqual(player.npcLook.set('EleazarFig'), { ok: true });
+    assert.equal(p.transmog, 'EleazarFig');
+    assert.equal(player.npcLook.get(), 'EleazarFig');
+    assert.deepEqual(player.npcLook.clear(), { ok: true });
+    assert.equal(p.transmog, '');
+    assert.equal(player.npcLook.get(), null);
+    assert.deepEqual(seen, ['EleazarFig', null]);
+  });
+
+  it('comes back after the game redraws them and when they next play', async () => {
+    w = await boot({ resources: ['sb-characters'], core: on });
+    const p = await playable(w);
+    const id = w.sb.getPlayer(1)!.citizenId;
+    w.sb.getPlayer(1)!.npcLook.set('GerboldOllivander');
+    // A barber: the new look takes the disguise off, and it goes straight back on.
+    const player = w.sb.getPlayer(1)!;
+    player.appearance.set({ ...player.appearance.get()!, presets: { hairStyle: 'HairFemale040' } });
+    assert.equal(p.transmog, 'GerboldOllivander');
+    // Changing clothes does the same in the game.
+    p.transmog = '';
+    await w.host.changeLook(1, { ...p.look, gear: ['GA_Outfit_003'] });
+    assert.equal(p.transmog, 'GerboldOllivander');
+    await w.sb.characters.logout(1);
+    p.transmog = '';
+    await w.sb.characters.select(1, id);
+    assert.equal(p.transmog, 'GerboldOllivander');
+  });
+
+  it('leaves a disguise from another resource alone mid-play, and takes a stale one off on load', async () => {
+    w = await boot({ resources: ['sb-characters'], core: on });
+    const p = await playable(w);
+    const id = w.sb.getPlayer(1)!.citizenId;
+    p.transmog = 'PolyjuiceSomeone';
+    await w.host.changeLook(1, { ...p.look, gear: ['GA_Outfit_003'] });
+    assert.equal(p.transmog, 'PolyjuiceSomeone');
+    await w.sb.characters.logout(1);
+    await w.sb.characters.select(1, id);
+    assert.equal(p.transmog, '');
+  });
+
+  it('lets players pick in the creator only what the owner opened to everyone', async () => {
+    w = await boot({ resources: ['sb-characters'], core: on });
+    const p = w.host.join(1, 'acc-1');
+    await flush();
+    assert.deepEqual(p.pushed('characters').at(-1).options.npcLooks, [{ id: 'GoblinBanker', label: 'Goblin Banker' }]);
+    assert.equal(w.sb.npcLooks.preview(1, 'EleazarFig'), false, 'staff-only looks are not for the creator');
+    assert.equal(w.sb.npcLooks.preview(1, 'GoblinBanker'), true);
+    assert.equal(p.transmog, 'GoblinBanker');
+    const refused = await w.sb.characters.create(1, { firstName: 'Ada', lastName: 'Pennyfeather', npcLook: 'EleazarFig' });
+    assert.deepEqual(refused, { ok: false, reason: "This server doesn't offer that look." });
+    await w.host.callClient(1, 'spellbox:cb', { id: 1, name: 'sb-characters:create', input: { firstName: 'Griphook', lastName: 'Pennyfeather', npcLook: 'GoblinBanker' } });
+    const id = p.pushed('characters').at(-1).characters[0].citizenId as string;
+    p.transmog = '';
+    await w.sb.characters.select(1, id);
+    assert.equal(p.transmog, 'GoblinBanker');
+    assert.equal(w.sb.npcLooks.preview(1, ''), false, 'no previews once a character is in play');
+  });
+});

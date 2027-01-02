@@ -46,6 +46,8 @@
   "characters.create.accept": "Kabul et ve başla",
   "characters.create.lookTitle": "Aynanın önünde",
   "characters.create.lookLede": "{name}, şatonun seni tanıyacağı hâliyle.",
+  "characters.create.playAs": "Şu olarak oyna",
+  "characters.create.ownLook": "Kendi görünümün",
   "characters.create.firstName": "Ad",
   "characters.create.lastName": "Soyad",
   "characters.create.firstPlaceholder": "Ada",

@@ -21,6 +21,10 @@ export interface HostPlayer {
   getLook(): unknown | null;
   /** Puts a look on the player. The game drops ids it doesn't know. */
   setLook(look: unknown): void;
+  /** The game character this player is disguised as, or "" for their own body. */
+  getTransmog(): string;
+  /** Disguises the player as a game character for everyone ("" takes it off). Lasts for the session. */
+  setTransmog(characterId: string): void;
 }
 
 export interface HostIdentifiers {
@@ -71,6 +75,8 @@ function wrap(p: Player): HostPlayer {
     kick(reason) { p.kick(reason); },
     getLook() { return p.getLook(); },
     setLook(look) { p.setLook(look as never); },
+    getTransmog() { return typeof p.getTransmog === 'function' ? p.getTransmog() || '' : ''; },
+    setTransmog(characterId) { p.setTransmog(characterId); },
   };
 }
 

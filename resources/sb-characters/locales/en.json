@@ -72,6 +72,8 @@
   "characters.create.accept": "Accept & begin",
   "characters.create.lookTitle": "Before the looking glass",
   "characters.create.lookLede": "{name}, as the castle will know you.",
+  "characters.create.playAs": "Play as",
+  "characters.create.ownLook": "Your own look",
   "characters.create.firstName": "First name",
   "characters.create.lastName": "Last name",
   "characters.create.firstPlaceholder": "Ada",

@@ -72,6 +72,8 @@
   "core.characters.busy": "Bekle, son isteğin üzerinde hâlâ çalışıyoruz.",
   "core.characters.savePending": "Bu karakterin son kaydı hâlâ yolda. Bir dakika sonra yeniden dene.",
   "core.player.badLook": "Bu görünüm geçerli değil.",
+  "core.npcLook.off": "NPC görünümleri bu sunucuda kapalı.",
+  "core.npcLook.notAllowed": "Bu sunucu o görünümü sunmuyor.",
   "core.player.noJob": "\"{name}\" adında bir iş yok.",
   "core.player.noGang": "\"{name}\" adında bir çete yok.",
   "core.player.noGrade": "{name} işinde {grade} kademesi yok.",

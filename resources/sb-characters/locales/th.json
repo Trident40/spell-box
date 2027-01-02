@@ -46,6 +46,8 @@
   "characters.create.accept": "ยอมรับและเริ่ม",
   "characters.create.lookTitle": "หน้ากระจก",
   "characters.create.lookLede": "{name} ในแบบที่ปราสาทจะรู้จักคุณ",
+  "characters.create.playAs": "เล่นเป็น",
+  "characters.create.ownLook": "รูปลักษณ์ของคุณเอง",
   "characters.create.firstName": "ชื่อ",
   "characters.create.lastName": "นามสกุล",
   "characters.create.firstPlaceholder": "Ada",

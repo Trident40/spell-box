@@ -553,6 +553,21 @@ describe('sb-admin character editing', () => {
     assert.equal((await act('year', { year: 4 })).ok, false, 'already there');
   });
 
+  it('plays a character as one of the game\'s own characters (an NPC look)', async () => {
+    const { ada: player } = await two({ core: { characters: { npcLooks: { enabled: true, allowed: ['EleazarFig', 'GerboldOllivander'] } } } });
+    assert.deepEqual(w.admin!.admin.lists(['admin.character']).npcLooks.map((l: { id: string }) => l.id), ['EleazarFig', 'GerboldOllivander']);
+    assert.equal((await act('npclook', { look: 'Voldemort' })).ok, false, 'not on the list');
+    const r = await done('npclook', { look: 'eleazarfig' });
+    assert.match(r.message, /EleazarFig/);
+    assert.equal(player.transmog, 'EleazarFig');
+    assert.equal(ada().npcLook.get(), 'EleazarFig');
+    assert.match(player.pushed('notify').at(-1)?.message ?? '', /changed how you look/);
+    assert.equal((await act('npclook', { look: 'EleazarFig' })).ok, false, 'already on');
+    await w.host.command(1, '/npclook 2 none');
+    assert.equal(player.transmog, '');
+    assert.equal(ada().npcLook.get(), null);
+  });
+
   it('changes house, stage and exam results, past the school rules', async () => {
     await two();
     await done('house', { house: 'gryffindor' });

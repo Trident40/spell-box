@@ -72,6 +72,8 @@
   "core.characters.busy": "Moment, deine letzte Anfrage läuft noch.",
   "core.characters.savePending": "Der letzte Speicherstand dieses Charakters ist noch unterwegs. Versuch es in einer Minute noch einmal.",
   "core.player.badLook": "Dieses Aussehen ist ungültig.",
+  "core.npcLook.off": "NPC-Aussehen sind auf diesem Server ausgeschaltet.",
+  "core.npcLook.notAllowed": "Dieser Server bietet dieses Aussehen nicht an.",
   "core.player.noJob": "Es gibt keinen Beruf namens \"{name}\".",
   "core.player.noGang": "Es gibt keine Bande namens \"{name}\".",
   "core.player.noGrade": "{name} hat keinen Rang {grade}.",

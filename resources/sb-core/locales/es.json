@@ -72,6 +72,8 @@
   "core.characters.busy": "Espera, aún estamos con tu última petición.",
   "core.characters.savePending": "El último guardado de este personaje aún está en camino. Inténtalo de nuevo en un minuto.",
   "core.player.badLook": "Ese aspecto no es válido.",
+  "core.npcLook.off": "Los aspectos de PNJ están desactivados en este servidor.",
+  "core.npcLook.notAllowed": "Este servidor no ofrece ese aspecto.",
   "core.player.noJob": "No existe ningún trabajo llamado \"{name}\".",
   "core.player.noGang": "No existe ninguna banda llamada \"{name}\".",
   "core.player.noGrade": "{name} no tiene rango {grade}.",

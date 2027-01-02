@@ -1,6 +1,6 @@
 import type {
   CharacterLook, CharacterSummary, CharInfo, ExamGrade, GangDefinition, House, ItemDefinition, ItemSlot, JobDefinition, LifeStage, MenuItem,
-  NewCharacterInput, PlayerData, Result, SchoolRecord, SpellBoxAccount, SubjectDefinition, Unsubscribe,
+  NewCharacterInput, NpcLookChoice, PlayerData, Result, SchoolRecord, SpellBoxAccount, SubjectDefinition, Unsubscribe,
   JoinGate, LogLine, SpellBoxAccountProfile, SpellBoxConnection,
 } from './types.js';
 import type { SpellBoxFocusApi } from './focus.js';
@@ -82,6 +82,18 @@ export interface SpellBoxPlayer {
     set(look: CharacterLook): Result;
   };
 
+  /**
+   * Their NPC look: the game character they are played as instead of their own body (a goblin, a
+   * ghost, Professor Fig), or null. It is saved with the character and put back on every time they
+   * load. `set` refuses ids the server doesn't list (`characters.npcLooks` in core.json). While it
+   * is on, the game draws the character whole, so worn gear and cosmetics don't show.
+   */
+  npcLook: {
+    get(): string | null;
+    set(characterId: string): Result;
+    clear(): Result;
+  };
+
   /** A toast on their screen (drawn by sb-ui). Translate it first: `player.notify(player.t('my.key'))`. */
   notify(message: string, kind?: 'info' | 'success' | 'warning' | 'error'): void;
 
@@ -128,6 +140,8 @@ export interface SpellBoxEvents {
   'player:itemUsed': [player: SpellBoxPlayer, item: string];
   /** The saved look changed: through `appearance.set`, or the game (and the change was kept). */
   'player:appearanceChanged': [player: SpellBoxPlayer, look: CharacterLook];
+  /** Their NPC look was set, changed or taken off (null). */
+  'player:npcLookChanged': [player: SpellBoxPlayer, characterId: string | null];
   /** sb-school */
   'player:sorted': [player: SpellBoxPlayer, house: House];
   /**
@@ -376,6 +390,22 @@ export interface SpellBoxServerApi {
      * show the list and let the player pick when there is more than one.
      */
     findByName(name: string): Promise<{ citizenId: string; name: string; stage: LifeStage }[]>;
+  };
+
+  /** NPC looks: playing a character in the body of one of the game's own characters. Set one with `player.npcLook.set(id)`. */
+  npcLooks: {
+    /** Whether the server has them switched on. */
+    readonly enabled: boolean;
+    /** The game characters this server hands out. */
+    list(): NpcLookChoice[];
+    /** The ones players may pick for themselves while making a character. */
+    creator(): NpcLookChoice[];
+    isAllowed(characterId: string): boolean;
+    /**
+     * Shows a player one of the creator's choices on their own body before they have a character,
+     * so they see what they are picking. "" puts their own body back.
+     */
+    preview(source: number, characterId: string): boolean;
   };
 
   money: {
