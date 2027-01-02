@@ -10,7 +10,7 @@ export const expansions = new Map([
   ]],
   ['sb-voicecast', [
     'Start sb-voicecast after sb-core, sb-ui and sb-spells.',
-    'Players switch it on for themselves with /voicecast or the N key. Settings are in sb-voicecast/config/voicecast.json.',
+    'Players switch it on for themselves with /voicecast or the F11 key. Settings are in sb-voicecast/config/voicecast.json.',
   ]],
 ]);
 
