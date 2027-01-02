@@ -3,10 +3,23 @@
 <head>
   <meta charset="utf-8" />
   <title>Spell-Box Voice Casting</title>
-  <style>html, body { margin: 0; background: transparent; overflow: hidden; }</style>
+  <link rel="stylesheet" href="fonts/fonts.css" />
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <!-- Nothing to see: this page only listens. -->
+  <!-- The game puts its own "Recording..." notice at the top of the screen while the microphone is
+       in use. This is the frame around it: the notice shows through the window in the middle. -->
+  <div id="plaque" aria-hidden="true">
+    <div class="window"></div>
+    <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
+    <div class="crest"><i></i></div>
+    <div class="caption">
+      <span class="rule"></span>
+      <svg viewBox="0 0 24 24" class="wand"><path d="M4 20 15.5 8.5" /><path d="M17 3.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z" /><path d="M20.5 12.5l.4 1 .9.4-.9.4-.4 1-.4-1-.9-.4.9-.4z" /></svg>
+      <span class="label">Wand listening</span>
+      <span class="rule"></span>
+    </div>
+  </div>
   <script src="app.js"></script>
 </body>
 </html>
