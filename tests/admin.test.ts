@@ -29,7 +29,15 @@ function fakeWorld() {
     clock: () => ({ hour: 12, minute: 0, weather: 'Clear', timeScale: 1 }),
     setTime: () => true, setWeather: () => true, setTimeScale: () => true, exit: () => {},
   };
-  return { world, moves, healed, spots };
+  // The game's own inventory of brooms and mounts: empty for everyone who connects.
+  const stable = new Map<number, string[]>();
+  world.mounts = {
+    list: () => [{ id: 'Broom_EmberDash', type: 'Broom' }, { id: 'Broom_Hogwarts', type: 'Broom' }, { id: 'Mount_Hippogriff', type: 'Creature' }],
+    owned: (s) => stable.get(s) ?? [],
+    give: async (s, id) => { if (id === 'Broom_Cursed') return 'ITEM_UNKNOWN'; stable.set(s, [...(stable.get(s) ?? []), id]); return null; },
+    take: async (s, id) => { stable.set(s, (stable.get(s) ?? []).filter((x) => x !== id)); return null; },
+  };
+  return { world, moves, healed, spots, stable };
 }
 
 let cb = 1000;
@@ -632,6 +640,43 @@ describe('sb-admin character editing', () => {
     await done('item', { item, count: 1, take: true });
     assert.equal(ada().items.count(item), 1);
     assert.equal((await act('item', { item, count: 5, take: true })).ok, false);
+  });
+
+  it('gives and takes brooms, and puts them back when the character is loaded again', async () => {
+    const { ada: player, stable, staff } = await two();
+    const s = await call(1, 'sb-admin:open');
+    assert.deepEqual(s.mounts.map((m: { label: string }) => m.label), ['Ember Dash Broom', 'Hogwarts Broom', 'Hippogriff'], 'brooms first, named from the game ids');
+    assert.ok(s.items.every((i: { category?: string }) => typeof i.category === 'string'), 'every item says what kind it is');
+
+    await done('mount', { mount: 'Broom_Hogwarts' });
+    assert.deepEqual(stable.get(2), ['Broom_Hogwarts']);
+    assert.deepEqual(ada().metadata.get('admin:mounts'), ['Broom_Hogwarts']);
+    assert.match(player.pushed('notify').at(-1)?.message ?? '', /Hogwarts Broom/);
+    assert.equal((await act('mount', { mount: 'Broom_Hogwarts' })).ok, false, 'she already has it');
+    assert.equal((await act('mount', { mount: 'a flying carpet' })).ok, false);
+    // By name, the way it is typed in chat; no name at all is the first broom.
+    await w.host.command(1, '/givebroom 2 ember dash');
+    assert.match(staff.chat.at(-1)!, /Ember Dash Broom/);
+    assert.deepEqual(stable.get(2), ['Broom_Hogwarts', 'Broom_EmberDash']);
+    const d = await call(1, 'sb-admin:details', { source: 2 });
+    assert.deepEqual(d.character.mounts, ['Ember Dash Broom', 'Hogwarts Broom']);
+    assert.ok(Array.isArray(d.character.items));
+
+    await done('mount', { mount: 'Ember Dash Broom', take: true });
+    assert.deepEqual(stable.get(2), ['Broom_Hogwarts']);
+    assert.equal((await act('mount', { mount: 'Broom_EmberDash', take: true })).ok, false, 'nothing left to take');
+
+    // She leaves: the game forgets its inventory. Back in play, the broom is hers again.
+    w.host.leave(2);
+    stable.delete(2);
+    await flush();
+    w.host.join(2, 'acc-2');
+    await flush();
+    await w.host.command(2, '/play 1');
+    await flush();
+    assert.deepEqual(stable.get(2), ['Broom_Hogwarts']);
+    const edits = (await w.admin!.api.history(w.sb.accounts.get(2)!.spellboxId!)).filter((h) => h.kind === 'edit').map((e) => e.reason);
+    assert.ok(edits.includes('+Hogwarts Broom') && edits.includes('-Ember Dash Broom'));
   });
 
   it('logs every edit on the player\'s record, and moderators can\'t edit', async () => {

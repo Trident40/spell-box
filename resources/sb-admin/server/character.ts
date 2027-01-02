@@ -65,6 +65,14 @@ export function editLists(sb: SpellBoxServerApi, perms: Set<string>) {
   };
 }
 
+/** What's in their satchel, one line per kind of item, for the "take" picker. */
+function carried(sb: SpellBoxServerApi, p: SpellBoxPlayer): { name: string; label: string; count: number }[] {
+  const counts = new Map<string, number>();
+  try { for (const s of p.items.list()) counts.set(s.name, (counts.get(s.name) ?? 0) + s.count); } catch { return []; }
+  return [...counts].map(([name, count]) => ({ name, label: sb.i18n.label('en', `items.${name}`, sb.items.get(name)?.label ?? name), count }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
 /** The character half of a player's card: everything staff can edit, as plain data. */
 export function characterDetails(sb: SpellBoxServerApi, p: SpellBoxPlayer) {
   const d = p.data;
@@ -83,10 +91,11 @@ export function characterDetails(sb: SpellBoxServerApi, p: SpellBoxPlayer) {
     },
     level: lv ? { level: lv.level, xp: lv.xp, title: lv.title, maxLevel: lv.maxLevel } : null,
     spells,
+    items: carried(sb, p),
   };
 }
 
-export function registerCharacterActions(k: EditKit): void {
+export function registerCharacterActions(k: EditKit): { edited(actor: EditActor, p: SpellBoxPlayer, code: string, summary: string): Promise<void> } {
   const { sb, store, action, record, label, yes, nope } = k;
   const needCharacter = (actor: EditActor, input: Record<string, unknown>) => k.needCharacter(actor, input);
 
@@ -385,4 +394,5 @@ export function registerCharacterActions(k: EditKit): void {
     await edited(actor, p, take ? 'itemsTaken' : 'itemsGiven', `${take ? '-' : '+'}${count}x ${item}`);
     return yes(actor, take ? 'taken' : 'given', { what: `${count}x ${item}`, who: label(p.source) });
   });
+  return { edited };
 }

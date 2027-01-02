@@ -7,7 +7,7 @@ import { el, glyph, language, t, useLocales } from '@spellbox/ui-kit';
 import { LANGUAGES, matchLanguage } from '@spellbox/sdk/i18n';
 import { locales } from '../locales/index.js';
 import {
-  activityLine, activityScreen, ago, ask, btn, confirmIt, dialogOpen, historyScreen, icon, playerScreen, playersScreen, reportsScreen, serverScreen, toast, told, listsFrom,
+  activityLine, activityScreen, ago, ask, btn, canGive, confirmIt, dialogOpen, giveScreen, historyScreen, icon, playerScreen, playersScreen, reportsScreen, serverScreen, toast, told, listsFrom,
 } from '../shared/screens.js';
 import type { Activity, Backend, Context, Lists, PlayerPage, PlayerRow, ReportRecord } from '../shared/types.js';
 
@@ -263,6 +263,7 @@ async function start() {
   const reports = reportsScreen(ctx, openCard);
   const server = serverScreen(ctx, () => screens.server?.enter?.());
   const activity = activityScreen(ctx);
+  const give = giveScreen(ctx, () => {});
   const dash = dashboard();
   const con = consoleScreen();
   const staff = staffScreen();
@@ -270,6 +271,7 @@ async function start() {
   screens = {
     dashboard: { root: dash.root, enter: () => void dash.load() },
     players: { root: players.root, enter: () => players.load() },
+    give: { root: give.root, enter: () => give.load() },
     reports: { root: reports.root, enter: () => reports.load() },
     history: { root: history.root, enter: () => history.load() },
     console: { root: con.root, enter: () => void con.load() },
@@ -280,6 +282,7 @@ async function start() {
   const items: [string, string, string, string | null][] = [
     ['dashboard', 'gauge', tw('nav.dashboard'), null],
     ['players', 'users', t('admin.menu.tab.players'), 'admin.players'],
+    ['give', 'hand', t('admin.menu.tab.give'), 'give'],
     ['reports', 'flag', t('admin.menu.tab.reports'), 'admin.reports'],
     ['history', 'clock', t('admin.menu.tab.history'), 'admin.history'],
     ['console', 'terminal', tw('nav.console'), 'admin.console'],
@@ -287,7 +290,7 @@ async function start() {
     ['staff', 'crown', tw('nav.staff'), 'admin.roles'],
     ['server', 'server', t('admin.menu.tab.server'), null],
   ];
-  const shown = items.filter(([, , , p]) => !p || perms.has(p));
+  const shown = items.filter(([, , , p]) => !p || (p === 'give' ? canGive(ctx!) : perms.has(p)));
   order = shown.map(([id]) => id);
   nav.replaceChildren(...shown.map(([id, ic, label], i) => {
     const a = el('button', { type: 'button', class: 'web-link', 'data-page': id, title: `${label} (Alt+${i + 1})` }, icon(ic), el('span', {}, label), id === 'reports' ? el('i', { class: 'badge sb-seal', hidden: '' }) : null);
