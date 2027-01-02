@@ -21,10 +21,12 @@ export interface VoiceCastConfig {
   fizzle: boolean;
   /** Show a line on the HUD while the wand is listening. */
   hud: boolean;
+  /** For setting up: every player sees a toast for each word their game hears and what came of it. */
+  debug: boolean;
 }
 
 export const defaults: VoiceCastConfig = {
-  enabled: true, mode: 'toggle', key: 'f11', onByDefault: false, cooldownSeconds: 1.5, blocked: [], fizzle: true, hud: true,
+  enabled: true, mode: 'toggle', key: 'f11', onByDefault: false, cooldownSeconds: 1.5, blocked: [], fizzle: true, hud: true, debug: false,
 };
 
 const schema: ConfigSchema<VoiceCastConfig> = {
@@ -32,7 +34,7 @@ const schema: ConfigSchema<VoiceCastConfig> = {
     const bad = (path: string, message: string) => ({ success: false as const, error: { issues: [{ path: [path], message }] } });
     if (raw !== null && raw !== undefined && (typeof raw !== 'object' || Array.isArray(raw))) return bad('voicecast', 'should be an object');
     const c = { ...defaults, ...(raw as Partial<VoiceCastConfig> | null) };
-    for (const k of ['enabled', 'onByDefault', 'fizzle', 'hud'] as const) if (typeof c[k] !== 'boolean') return bad(k, 'should be true or false');
+    for (const k of ['enabled', 'onByDefault', 'fizzle', 'hud', 'debug'] as const) if (typeof c[k] !== 'boolean') return bad(k, 'should be true or false');
     if (c.mode !== 'toggle' && c.mode !== 'hold') return bad('mode', 'should be "toggle" or "hold"');
     if (typeof c.key !== 'string' || !/^[a-z0-9_]{0,24}$/.test(c.key)) return bad('key', 'should be a key name like "f11", or "" for no key');
     if (typeof c.cooldownSeconds !== 'number' || !(c.cooldownSeconds >= 0.5 && c.cooldownSeconds <= 60)) return bad('cooldownSeconds', 'should be a number from 0.5 to 60');
