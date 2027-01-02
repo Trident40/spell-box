@@ -648,6 +648,9 @@ importers:
       '@spellbox/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
+      '@spellbox/ui-kit':
+        specifier: workspace:*
+        version: link:../../packages/ui-kit
     devDependencies:
       '@hogwartsmp/types':
         specifier: 1.20.0
@@ -658,6 +661,9 @@ importers:
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
+      sherpa-onnx:
+        specifier: 2.0.4
+        version: 2.0.4
       typescript:
         specifier: 5.9.3
         version: 5.9.3
@@ -929,6 +935,9 @@ packages:
   safer-buffer@2.1.2:
     resolution: {integrity: sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==}
 
+  sherpa-onnx@2.0.4:
+    resolution: {integrity: sha512-BapG+dmsmJRL8x6xVCneXZa1IL70GaYTNOZApSdrqnubA35y2ysb92vzcvxbKqtHfaoVKq5WgBr+EEBWqSNakQ==}
+
   splaytree@3.2.4:
     resolution: {integrity: sha512-8Fy9uIWy1HeLj+z3P9miHqxFjKGP5UFWgoaS9SsXv3Eto6MQWU7iReJX4asWCITAUMe0RQMh9irmksob+nTskw==}
     engines: {node: '>=18.20 || >=20'}
@@ -1113,6 +1122,8 @@ snapshots:
   robust-predicates@3.0.3: {}
 
   safer-buffer@2.1.2: {}
+
+  sherpa-onnx@2.0.4: {}
 
   splaytree@3.2.4: {}
 
