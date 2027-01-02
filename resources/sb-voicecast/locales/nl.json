@@ -8,6 +8,7 @@
   "voicecast.off": "Je toverstok luistert niet meer.",
   "voicecast.disabled": "Spreuken met je stem staan uit op deze server.",
   "voicecast.unavailable": "Je toverstok kan je niet horen. Hiervoor moet de voicechat aanstaan en heb je een microfoon en het spraakmodel van het spel nodig.",
+  "voicecast.allow": "Je toverstok heeft je microfoon nodig. Klik op Toestaan als het spel erom vraagt. Het vraagt dit maar één keer.",
   "voicecast.hud.listening": "Toverstok luistert",
   "voicecast.hud.waiting": "Toverstok hoort je niet",
   "voicecast.no.unknown": "Die spreuk heb je nog niet geleerd.",

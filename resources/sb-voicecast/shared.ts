@@ -14,6 +14,14 @@ export function spellKey(name: string): string {
 export interface VoiceCastState {
   /** The server's switch and the player's own, together. */
   on: boolean;
+  /** Who listens: this resource's own recogniser, or the game's speech feature. */
+  engine: 'spellbox' | 'game';
+  /** Own recogniser: how sure it has to be, 0.4 to 0.95. */
+  strictness: number;
+  /** Own recogniser: the owner's extra spells and ways of saying them. */
+  words: Record<string, string[]>;
+  /** Own recogniser: hold the microphone only while they talk, or for as long as it's on. */
+  microphone: 'talking' | 'open';
   mode: 'toggle' | 'hold';
   key: string;
   /** The spells this character may say (squashed with spellKey), or null when every spell is open. */
@@ -22,6 +30,8 @@ export interface VoiceCastState {
   blocked: string[];
   fizzle: boolean;
   hud: boolean;
+  /** Setting up: toast every word heard and what came of it. */
+  debug?: boolean;
   /** Text in the player's language. */
-  labels: { key: string; listening: string; waiting: string; unavailable: string };
+  labels: { key: string; listening: string; waiting: string; unavailable: string; allow: string };
 }

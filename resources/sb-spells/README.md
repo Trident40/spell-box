@@ -35,7 +35,7 @@ By default characters can only cast what they've actually learned. sb-spells use
 
 When a spell is learned the game's own lesson plays. Lessons wait their turn: three spells from one book play one after another, and one learned during a cutscene or with a menu open plays when the moment is quiet.
 
-Spell names are matched without caring about capitals, so `/teachspell 3 accio` teaches the same Accio the Charms lesson does, and nobody ends up knowing a spell twice.
+Spell names are matched without caring about capitals, so `/teachspell 3 accio` teaches the same Accio the Charms lesson does, and nobody ends up knowing a spell twice. `/teachspell 3 all` teaches every spell the lessons teach (and the starter spells) in one go.
 
 `config/spells.json`:
 

@@ -163,7 +163,7 @@ export function register(sb: SpellBoxServerApi, options: SpellsOptions): SpellBo
       p.metadata.set(SPELLS_KEY, [...known, spell]);
       policy(p);
       if (options.lesson !== false) p.push('learnSpell', { spell });
-      p.notify(p.t('spells.learned', { spell }), 'success');
+      if (!options.quiet) p.notify(p.t('spells.learned', { spell }), 'success');
       sb.emit('player:spellLearned', p, spell);
       return true;
     },
@@ -200,10 +200,16 @@ export function register(sb: SpellBoxServerApi, options: SpellsOptions): SpellBo
     open(p!);
   });
 
-  sb.commands.register('teachspell', { help: '/teachspell <id> <spell>', permission: 'school.teach' }, (_p, args, source) => {
+  sb.commands.register('teachspell', { help: '/teachspell <id> <spell|all>', permission: 'school.teach' }, (_p, args, source) => {
     if (!args[0] || !args[1]) return say(source, sb.i18n.t(source, 'spells.usage.teachspell'));
     const t = sb.findPlayer(args[0]);
     if (!t) return say(source, `Nobody with a character in play matches ${args[0] ?? '?'}. Use their session number from /id.`);
+    // "all": every spell the lessons teach (and the starter spells), in one go and without the wand lessons.
+    if (args[1].toLowerCase() === 'all') {
+      const taught = [...spellNames()].filter((s) => api.grant(t, s, { lesson: false, quiet: true }));
+      if (taught.length) t.notify(t.t('spells.learnedMany', { count: taught.length }), 'success');
+      return say(source, taught.length ? `Taught ${taught.length} spells: ${taught.join(', ')}.` : 'They already know every spell the lessons teach.');
+    }
     // "accio" teaches Accio, the same spell the lesson teaches, not a second one the game has never heard of.
     const spell = canonical(args[1]) ?? args[1];
     say(source, api.grant(t, spell) ? `Taught ${spell}.` : `They already know ${spell}.`);

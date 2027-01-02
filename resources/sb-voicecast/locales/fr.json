@@ -8,6 +8,7 @@
   "voicecast.off": "Votre baguette n'écoute plus.",
   "voicecast.disabled": "Les sorts à la voix sont désactivés sur ce serveur.",
   "voicecast.unavailable": "Votre baguette ne vous entend pas. Les sorts à la voix demandent le chat vocal activé, un micro et le modèle vocal du jeu.",
+  "voicecast.allow": "Votre baguette a besoin de votre micro. Cliquez sur Autoriser quand le jeu le demande. Il ne le demande qu'une fois.",
   "voicecast.hud.listening": "Baguette à l'écoute",
   "voicecast.hud.waiting": "La baguette ne vous entend pas",
   "voicecast.no.unknown": "Vous n'avez pas encore appris ce sort.",

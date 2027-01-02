@@ -1,4 +1,5 @@
 {
+  "spells.learnedMany": "{count} büyü öğrendin!",
   "spells.learned": "{spell} büyüsünü öğrendin!",
   "spells.known": "Bildiklerin: {spells}",
   "spells.none": "Henüz hiç büyü bilmiyorsun. Derse git!",
@@ -28,6 +29,6 @@
   "spells.book.keys.filter": "filtre",
   "spells.book.keys.search": "ara",
   "spells.book.keys.close": "kapat",
-  "spells.usage.teachspell": "Kullanım: /teachspell <id> <spell>, <id>, /id ile gösterilen oturum numarasıdır",
+  "spells.usage.teachspell": "Kullanım: /teachspell <id> <spell|all>, <id>, /id ile gösterilen oturum numarasıdır",
   "spells.usage.forgetspell": "Kullanım: /forgetspell <id> <spell>, <id>, /id ile gösterilen oturum numarasıdır"
 }

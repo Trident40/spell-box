@@ -1,4 +1,5 @@
 {
+  "spells.learnedMany": "Du lærte {count} trylleformler!",
   "spells.learned": "Du lærte {spell}!",
   "spells.known": "Du kan: {spells}",
   "spells.none": "Du kan ingen formler ennå. Gå i timen!",
@@ -28,6 +29,6 @@
   "spells.book.keys.filter": "filter",
   "spells.book.keys.search": "søk",
   "spells.book.keys.close": "lukk",
-  "spells.usage.teachspell": "Bruk: /teachspell <id> <spell>, <id> er øktnummeret fra /id",
+  "spells.usage.teachspell": "Bruk: /teachspell <id> <spell|all>, <id> er øktnummeret fra /id",
   "spells.usage.forgetspell": "Bruk: /forgetspell <id> <spell>, <id> er øktnummeret fra /id"
 }

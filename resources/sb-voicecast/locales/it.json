@@ -8,6 +8,7 @@
   "voicecast.off": "La tua bacchetta ha smesso di ascoltare.",
   "voicecast.disabled": "Gli incantesimi a voce sono disattivati su questo server.",
   "voicecast.unavailable": "La tua bacchetta non ti sente. Gli incantesimi a voce richiedono la chat vocale attiva, un microfono e il modello vocale del gioco.",
+  "voicecast.allow": "La tua bacchetta ha bisogno del microfono. Premi Consenti quando il gioco lo chiede. Lo chiede una volta sola.",
   "voicecast.hud.listening": "Bacchetta in ascolto",
   "voicecast.hud.waiting": "La bacchetta non ti sente",
   "voicecast.no.unknown": "Non hai ancora imparato quell'incantesimo.",

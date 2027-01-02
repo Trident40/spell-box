@@ -1,4 +1,5 @@
 {
+  "spells.learnedMany": "¡Has aprendido {count} hechizos!",
   "spells.learned": "¡Has aprendido {spell}!",
   "spells.known": "Conoces: {spells}",
   "spells.none": "Todavía no conoces ningún hechizo. ¡A clase!",
@@ -28,6 +29,6 @@
   "spells.book.keys.filter": "filtro",
   "spells.book.keys.search": "buscar",
   "spells.book.keys.close": "cerrar",
-  "spells.usage.teachspell": "Uso: /teachspell <id> <spell>, <id> es el número de sesión que muestra /id",
+  "spells.usage.teachspell": "Uso: /teachspell <id> <spell|all>, <id> es el número de sesión que muestra /id",
   "spells.usage.forgetspell": "Uso: /forgetspell <id> <spell>, <id> es el número de sesión que muestra /id"
 }

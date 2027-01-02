@@ -648,16 +648,22 @@ importers:
       '@spellbox/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
+      '@spellbox/ui-kit':
+        specifier: workspace:*
+        version: link:../../packages/ui-kit
     devDependencies:
       '@hogwartsmp/types':
-        specifier: 1.21.1
-        version: 1.21.1
+        specifier: 1.20.0
+        version: 1.20.0
       '@types/node':
         specifier: 22.20.8
         version: 22.20.8
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
+      sherpa-onnx:
+        specifier: 2.0.4
+        version: 2.0.4
       typescript:
         specifier: 5.9.3
         version: 5.9.3
@@ -876,9 +882,6 @@ packages:
   '@hogwartsmp/types@1.20.0':
     resolution: {integrity: sha512-8sclX3Y6K6hd7YVAqE0zLoVsObCE4I1gkoI7ol+y7Ite86nQCOLLm3rDCzwIV/aeOmlD0OxBoIlBWmg306lJkQ==}
 
-  '@hogwartsmp/types@1.21.1':
-    resolution: {integrity: sha512-tENXn6KBoxz3CkduaQY4Ko/ryfMxHsMEG08cGEStWjvi0neBE56xPYh5XM+Jabmh2x2tQFjr849CqZyK+P2A6g==}
-
   '@types/node@22.20.8':
     resolution: {integrity: sha512-HIbu2jGjtyPQptTmB/D/rtGXwdz5ZRxQ9AkMJCT/t7jNNg/+91X+pOBGV9/PC1Qt78QXrnptUfkssoDQyWgsAA==}
 
@@ -931,6 +934,9 @@ packages:
 
   safer-buffer@2.1.2:
     resolution: {integrity: sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==}
+
+  sherpa-onnx@2.0.4:
+    resolution: {integrity: sha512-BapG+dmsmJRL8x6xVCneXZa1IL70GaYTNOZApSdrqnubA35y2ysb92vzcvxbKqtHfaoVKq5WgBr+EEBWqSNakQ==}
 
   splaytree@3.2.4:
     resolution: {integrity: sha512-8Fy9uIWy1HeLj+z3P9miHqxFjKGP5UFWgoaS9SsXv3Eto6MQWU7iReJX4asWCITAUMe0RQMh9irmksob+nTskw==}
@@ -1044,8 +1050,6 @@ snapshots:
 
   '@hogwartsmp/types@1.20.0': {}
 
-  '@hogwartsmp/types@1.21.1': {}
-
   '@types/node@22.20.8':
     dependencies:
       undici-types: 6.21.0
@@ -1118,6 +1122,8 @@ snapshots:
   robust-predicates@3.0.3: {}
 
   safer-buffer@2.1.2: {}
+
+  sherpa-onnx@2.0.4: {}
 
   splaytree@3.2.4: {}
 

@@ -8,6 +8,7 @@
   "voicecast.off": "Twoja różdżka przestała słuchać.",
   "voicecast.disabled": "Zaklęcia głosem są wyłączone na tym serwerze.",
   "voicecast.unavailable": "Twoja różdżka cię nie słyszy. Zaklęcia głosem wymagają włączonego czatu głosowego, mikrofonu i modelu mowy gry.",
+  "voicecast.allow": "Twoja różdżka potrzebuje mikrofonu. Kliknij Zezwól, gdy gra o to zapyta. Pyta tylko raz.",
   "voicecast.hud.listening": "Różdżka słucha",
   "voicecast.hud.waiting": "Różdżka cię nie słyszy",
   "voicecast.no.unknown": "Nie znasz jeszcze tego zaklęcia.",

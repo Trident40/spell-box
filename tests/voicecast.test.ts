@@ -7,6 +7,8 @@ import { FakeGame } from './fake-client.js';
 import { register } from '../resources/sb-voicecast/server/register.js';
 import { defaults, fromValue } from '../resources/sb-voicecast/server/config.js';
 import { spellKey } from '../resources/sb-voicecast/shared.js';
+import { createMatcher, soundKey } from '../resources/sb-voicecast/match.js';
+import { WORDS } from '../resources/sb-voicecast/words.js';
 
 describe('voice casting: the server decides', () => {
   let w: World;
@@ -120,13 +122,21 @@ describe('voice casting: the server decides', () => {
     assert.throws(() => fromValue({ cooldownSeconds: 0 }), /cooldownSeconds/);
     assert.throws(() => fromValue({ blocked: 'Crucio' }), /blocked/);
     assert.equal(fromValue({ key: '' }).key, '');
+    assert.throws(() => fromValue({ engine: 'cloud' }), /engine/);
+    assert.throws(() => fromValue({ strictness: 2 }), /strictness/);
+    assert.throws(() => fromValue({ words: { Stupefy: 'stupefy' } }), /words/);
+    assert.throws(() => fromValue({ words: { 'Not A Name!': ['x y z'] } }), /words/);
+    assert.deepEqual(fromValue({ words: { Stupefy: ['stupefy', 'stupify'] } }).words, { Stupefy: ['stupefy', 'stupify'] });
+    assert.throws(() => fromValue({ microphone: 'always' }), /microphone/);
+    assert.equal(defaults.microphone, 'talking');
+    assert.equal(defaults.engine, 'spellbox');
     assert.deepEqual(fromValue(null), defaults);
   });
 });
 
-describe('voice casting: the client', () => {
+describe('voice casting: the client, with the game listening', () => {
   const STATE = {
-    on: true, mode: 'toggle', key: 'n', spells: ['lumos', 'wingardium'], blocked: ['lumos'], fizzle: true, hud: true,
+    on: true, engine: 'game', mode: 'toggle', key: 'n', spells: ['lumos', 'wingardium'], blocked: ['lumos'], fizzle: true, hud: true,
     labels: { key: 'Voice casting', listening: 'Wand listening', waiting: "Wand can't hear you", unavailable: 'No microphone.' },
   };
 
@@ -189,6 +199,13 @@ describe('voice casting: the client', () => {
     assert.equal(c.fizzles(), 0);
   });
 
+  it('reads the word whether the game sends an object or a JSON string', async () => {
+    const c = await client({ spells: null, blocked: [] });
+    (c.game as any).fire('incantation', null, JSON.stringify({ id: 'Lumos' }));
+    await c.game.advance(50);
+    assert.deepEqual(c.casts, ['Lumos']);
+  });
+
   it('fizzles when the server says no, and never casts', async () => {
     const c = await client({ spells: null, blocked: [] }, () => ({ ok: false, reason: 'unknown' }));
     await c.hear('Stupefy');
@@ -219,5 +236,158 @@ describe('voice casting: the client', () => {
     c.game.push('characters', {});
     await c.game.advance(10);
     assert.deepEqual(c.speech.listening, []);
+  });
+});
+
+describe('voice casting: the client, with our own recogniser', () => {
+  const STATE = {
+    on: true, engine: 'spellbox', strictness: 0.7, words: { Stupefy: ['stupefy'] }, mode: 'toggle', key: 'f11',
+    spells: null, blocked: ['crucio'], fizzle: true, hud: true,
+    labels: { key: 'Voice casting', listening: 'Wand listening', waiting: "Wand can't hear you", unavailable: 'No microphone.' },
+  };
+
+  async function client(over: Record<string, unknown> = {}) {
+    const game = new FakeGame();
+    const casts: string[] = [];
+    const tracked: unknown[] = [];
+    const asked: any[] = [];
+    const listened: string[][] = [];
+    Object.assign(game.extra, {
+      Speech: { incantations: () => ['Lumos'], listen: (ids: string[]) => { listened.push(ids); }, stop: () => {}, isAvailable: () => true },
+      Voice: { isTalking: () => false },
+      Spells: { castRecord: (id: string) => { casts.push(id); return { accepted: true }; }, loadout: () => ({ slots: [] }), cooldowns: () => [], fizzle: () => true },
+    });
+    await game.start('sb-core');
+    game.exports['sb-ui'] = { ui: { track: (key: string, entry: unknown) => { tracked.push([key, entry]); }, notify: (m: string) => { tracked.push(['notify', m]); } } };
+    game.toServer = (name, payload: any) => {
+      if (name !== 'spellbox:cb') return;
+      asked.push(payload);
+      setImmediate(() => game.fromServer('spellbox:cbr', { id: payload.id, ok: true, result: { ok: true } }));
+    };
+    await game.start('sb-voicecast', 'resources/sb-voicecast/client/main.ts');
+    game.push('voicecast:state', { ...STATE, ...over });
+    await game.advance(10);
+    const view = () => game.view('sb-voicecast');
+    const ready = async () => { game.page(view(), 'ready'); game.page(view(), 'vc:status', { mic: 'ok', engine: 'ready', detail: '' }); await game.advance(10); };
+    const got = (event: string) => view().received.filter((r) => r.event === event).map((r) => r.payload);
+    const fire = async (event: string, arg?: unknown) => { (game as any).fire(event, null, arg); await game.advance(10); };
+    return { game, casts, tracked, asked, listened, view, ready, got, fire };
+  }
+
+  it('opens its own page, never asks the game to listen, and shows the HUD line once it can hear', async () => {
+    const c = await client();
+    assert.deepEqual(c.listened, []);
+    assert.deepEqual(c.tracked.at(-1), ['voicecast', { title: "Wand can't hear you", icon: 'wand' }]);
+    await c.ready();
+    const setup = c.got('vc:setup').at(-1);
+    assert.equal(setup.on, true);
+    assert.equal(setup.strictness, 0.7);
+    assert.equal(setup.keepOpen, false);
+    assert.ok(setup.allowed.includes('Lumos') && setup.allowed.includes('Stupefy'), 'ours and the owner\'s words');
+    assert.ok(!setup.allowed.includes('Crucio'), 'blocked spells are not listened for');
+    assert.deepEqual(c.tracked.at(-1), ['voicecast', { title: 'Wand listening', icon: 'wand' }]);
+  });
+
+  it('records only while they talk in voice chat, and casts what the page heard', async () => {
+    const c = await client();
+    await c.ready();
+    assert.deepEqual(c.got('vc:talk'), []);
+    await c.fire('voiceStart');
+    await c.fire('voiceStop');
+    assert.deepEqual(c.got('vc:talk'), [{ on: true }, { on: false }]);
+    c.game.page(c.view(), 'vc:heard', { id: 'Lumos', text: 'LOW MOS', score: 0.9, ms: 120 });
+    await c.game.advance(50);
+    assert.deepEqual(c.asked.at(-1).input, { id: 'Lumos' });
+    assert.deepEqual(c.casts, ['Lumos']);
+    // The game's own event is ignored while ours is the one listening.
+    await c.fire('incantation', { id: 'Accio' });
+    await c.game.advance(50);
+    assert.deepEqual(c.casts, ['Lumos']);
+  });
+
+  it('only listens for spells the character knows', async () => {
+    const c = await client({ spells: ['lumos', 'wingardium'] });
+    await c.ready();
+    assert.deepEqual(c.got('vc:setup').at(-1).allowed.sort(), ['Lumos', 'Wingardium']);
+  });
+
+  it('hold mode records while the key is down, talking or not, and still casts after it is let go', async () => {
+    const c = await client({ mode: 'hold' });
+    await c.ready();
+    await c.fire('voiceStart');
+    assert.deepEqual(c.got('vc:talk'), []);
+    c.game.pressKeybind('voicecast');
+    await c.game.advance(10);
+    await c.fire('keybindReleased', 'voicecast');
+    assert.deepEqual(c.got('vc:talk'), [{ on: true }, { on: false }]);
+    c.game.page(c.view(), 'vc:heard', { id: 'Accio', text: 'ACHIO', score: 0.9 });
+    await c.game.advance(50);
+    assert.deepEqual(c.casts, ['Accio']);
+  });
+
+  it('explains the game\'s microphone prompt once, and only if it is still up after a moment', async () => {
+    const labels = { ...STATE.labels, allow: 'Press Allow.' };
+    const c = await client({ labels });
+    c.game.page(c.view(), 'ready');
+    c.game.page(c.view(), 'vc:status', { mic: 'asking', engine: 'loading', detail: '' });
+    await c.game.advance(1300);
+    assert.deepEqual(c.tracked.filter((t: any) => t[0] === 'notify'), [['notify', 'Press Allow.']]);
+    c.game.page(c.view(), 'vc:status', { mic: 'ok', engine: 'ready', detail: '' });
+    c.game.page(c.view(), 'vc:status', { mic: 'asking', engine: 'ready', detail: '' });
+    await c.game.advance(1300);
+    assert.equal(c.tracked.filter((t: any) => t[0] === 'notify').length, 1);
+  });
+
+  it('lets the microphone go when switched off, says so when there is none, and ignores late words', async () => {
+    const c = await client();
+    await c.ready();
+    c.game.page(c.view(), 'vc:status', { mic: 'failed', engine: 'ready', detail: 'microphone: NotFoundError' });
+    await c.game.advance(10);
+    assert.deepEqual(c.tracked.filter((t: any) => t[0] === 'notify'), [['notify', 'No microphone.']]);
+    c.game.push('voicecast:state', { ...STATE, on: false });
+    await c.game.advance(10);
+    assert.equal(c.got('vc:setup').at(-1).on, false);
+    assert.deepEqual(c.tracked.at(-1), ['voicecast', null]);
+    c.game.page(c.view(), 'vc:heard', { id: 'Lumos', text: 'LUMOS', score: 1 });
+    await c.game.advance(50);
+    assert.deepEqual(c.casts, []);
+  });
+});
+
+describe('voice casting: which spell was that', () => {
+  const match = createMatcher(WORDS);
+
+  it('knows an incantation however the speech model spells it', () => {
+    for (const [heard, id] of [
+      ['LUMOS', 'Lumos'], ['LOW MOS', 'Lumos'], ['PROTIGO', 'Protego'], ['ACHIO', 'Accio'], ['INCENDIO', 'Incendio'],
+      ['EXPEL I AMUS', 'Expelliarmus'], ['EXPELIERMIUS', 'Expelliarmus'], ['REVELLIO', 'Revelio'], ['BOMBARDA', 'Expulso'],
+      ['IMPERIO', 'Imperius'], ['DESCENDO', 'Descendo'], ['FLYPENDO', 'Flipendo'], ['A VADA KADAVORA', 'AvadaKedavra'],
+      ['ARRESTO MOMENTUM', 'ArrestoMomentum'], ['LEVIOSO', 'Levioso'],
+    ] as const) assert.equal(match(heard).id, id, heard);
+  });
+
+  it('does not mind a stray word around it', () => {
+    assert.equal(match('AND LOMOS').id, 'Lumos');
+    assert.equal(match('UH PROTIGO').id, 'Protego');
+  });
+
+  it('tells Wingardium Leviosa from Levioso', () => {
+    assert.equal(match('WING GUARDIUM LEVIOSA').id, 'Wingardium');
+    assert.equal(match('WHEN GUARDIUM LEVAYASA').id, 'Wingardium');
+    assert.equal(match('LEVIOSO').id, 'Levioso');
+  });
+
+  it('leaves ordinary talk alone', () => {
+    for (const heard of ['HELLO THERE', 'FOLLOW ME', 'THANK YOU', 'OKAY', 'WHERE ARE YOU GOING', 'SLYTHERIN', '', 'UH',
+      'CAN YOU PASS ME THE POTION PLEASE I LEFT MY WAND IN THE COMMON ROOM']) assert.equal(match(heard).id, null, heard);
+    // A sentence never casts, even with an incantation in it.
+    assert.equal(match('I THINK YOU SHOULD TRY CASTING LUMOS IN THE DARK ROOM').id, null);
+  });
+
+  it('hears the owner\'s own words and gets stricter when told to', () => {
+    const own = createMatcher({ ...WORDS, Stupefy: ['stupefy', 'stupify'] });
+    assert.equal(own('STUPEFY').id, 'Stupefy');
+    assert.equal(createMatcher(WORDS, 0.95)('LOW MOSE').id, null);
+    assert.equal(soundKey('Expelliarmus'), soundKey('ekspeliarmus'));
   });
 });

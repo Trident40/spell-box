@@ -37,6 +37,22 @@ describe('sb-spells', () => {
     assert.deepEqual(spells.list(p), ['Lumos']);
   });
 
+  it('staff can teach every spell the lessons teach in one go', async () => {
+    await start({ starterSpells: ['Lumos'] });
+    const c = await playable(w, 1, 'acc-owner');
+    const p = w.sb.getPlayer(1)!;
+    const spells = getSpells()!;
+    const before = c.pushed('learnSpell').length;
+    await w.host.command(1, '/teachspell 1 all');
+    const known = spells.list(p);
+    assert.ok(known.includes('Stupefy') && known.includes('Incendio') && known.includes('Lumos'));
+    assert.equal(new Set(known.map((s) => s.toLowerCase())).size, known.length);
+    assert.equal(c.pushed('learnSpell').length, before);
+    assert.match(c.pushed('notify').at(-1).message, /You learned \d+ spells/);
+    await w.host.command(1, '/teachspell 1 all');
+    assert.deepEqual(spells.list(p), known);
+  });
+
   it('staff can type spell names in any case', async () => {
     await start();
     const c = await playable(w, 1, 'acc-owner');

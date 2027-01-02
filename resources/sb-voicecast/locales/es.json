@@ -8,6 +8,7 @@
   "voicecast.off": "Tu varita ha dejado de escuchar.",
   "voicecast.disabled": "Los hechizos por voz están desactivados en este servidor.",
   "voicecast.unavailable": "Tu varita no puede oírte. Los hechizos por voz necesitan el chat de voz activado, un micrófono y el modelo de voz del juego.",
+  "voicecast.allow": "Tu varita necesita tu micrófono. Pulsa Permitir cuando el juego lo pida. Solo lo pide una vez.",
   "voicecast.hud.listening": "Varita a la escucha",
   "voicecast.hud.waiting": "La varita no te oye",
   "voicecast.no.unknown": "Aún no has aprendido ese hechizo.",
