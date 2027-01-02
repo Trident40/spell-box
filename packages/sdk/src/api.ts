@@ -726,7 +726,8 @@ export interface SpellBoxSpellsApi {
   list(player: SpellBoxPlayer): string[];
   has(player: SpellBoxPlayer, spell: string): boolean;
   /** Teaches a spell (and plays the game's lesson when it has one). False if they already knew it. */
-  grant(player: SpellBoxPlayer, spell: string, options?: { lesson?: boolean }): boolean;
+  /** `quiet` skips the "you learned" toast, for when you teach a batch and say so once yourself. */
+  grant(player: SpellBoxPlayer, spell: string, options?: { lesson?: boolean; quiet?: boolean }): boolean;
   revoke(player: SpellBoxPlayer, spell: string): boolean;
   /** Opens the spellbook on their screen, the same as /spells or the spellbook key. */
   open(player: SpellBoxPlayer): void;

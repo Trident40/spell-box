@@ -1,4 +1,5 @@
 {
+  "spells.learnedMany": "Megtanultál {count} varázslatot!",
   "spells.learned": "Megtanultad: {spell}!",
   "spells.known": "Ismert varázslataid: {spells}",
   "spells.none": "Még nem ismersz egy varázslatot sem. Irány az óra!",
@@ -28,6 +29,6 @@
   "spells.book.keys.filter": "szűrő",
   "spells.book.keys.search": "keresés",
   "spells.book.keys.close": "bezárás",
-  "spells.usage.teachspell": "Használat: /teachspell <id> <spell>, Az <id> az /id által mutatott munkamenetszám",
+  "spells.usage.teachspell": "Használat: /teachspell <id> <spell|all>, Az <id> az /id által mutatott munkamenetszám",
   "spells.usage.forgetspell": "Használat: /forgetspell <id> <spell>, Az <id> az /id által mutatott munkamenetszám"
 }

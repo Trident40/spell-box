@@ -1,4 +1,5 @@
 {
+  "spells.learnedMany": "You learned {count} spells!",
   "spells.learned": "You learned {spell}!",
   "spells.known": "You know: {spells}",
   "spells.none": "You don't know any spells yet. Go to class!",
@@ -28,6 +29,6 @@
   "spells.book.keys.filter": "filter",
   "spells.book.keys.search": "search",
   "spells.book.keys.close": "close",
-  "spells.usage.teachspell": "Usage: /teachspell <id> <spell>, where <id> is their session number from /id",
+  "spells.usage.teachspell": "Usage: /teachspell <id> <spell|all>, where <id> is their session number from /id",
   "spells.usage.forgetspell": "Usage: /forgetspell <id> <spell>, where <id> is their session number from /id"
 }
