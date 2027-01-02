@@ -8,7 +8,9 @@ The full write-up is on the docs site, under Modules > sb-voicecast. The short v
 
 ## How it works
 
-The hearing is done by the player's own game, on the voice chat microphone. Nothing is recorded and no audio leaves their PC. All their game ever tells us is the name of a spell.
+The add-on brings its own ears. While a player is talking in voice chat (push to talk held down), a small speech model that ships with the resource listens to their microphone on their own PC, writes down what it heard and works out which incantation that was. Nothing is recorded, no audio leaves their PC, and when they aren't talking the microphone is ignored. All the server ever gets is the name of a spell.
+
+The model reads plain English, and "Protego" isn't English, so matching is done by sound: "protigo", "pro tego" and "Protego" are all the same spell. A whole sentence never casts anything, even with an incantation in the middle of it.
 
 That name goes to the server, which checks it before anything is cast:
 
@@ -26,10 +28,13 @@ If the answer is no, the wand sputters and nothing happens.
 - `/voicecast` switches it on or off. So does the **F11** key (they can move it in Controls), and there's a line for it in the quick menu.
 - It starts switched off, and each character remembers their own choice.
 - While it's on, the HUD shows "Wand listening".
-- They need voice chat switched on, a microphone and the game's speech model. If any of those is missing they're told so when they switch it on.
-- Push-to-talk players are only heard while they're holding their talk key.
+- They hold their push-to-talk key, say the incantation and let go. The spell goes off a moment later. Players on voice activation are heard whenever voice chat hears them.
+- They need voice chat switched on and a microphone. If the microphone can't be opened they're told so.
+- The first time it's switched on, the microphone and the speech model take a few seconds to wake up. The HUD line reads "Wand can't hear you" until they have.
 
-The words are the game's own list, so a few follow the films: Expulso is said "Bombarda", Imperius is "Imperio" and Wingardium is "Wingardium Leviosa". The game knows 21 spells by voice: Accio, Arresto Momentum, Avada Kedavra, Confringo, Crucio, Depulso, Descendo, Diffindo, Expelliarmus, Expulso, Flipendo, Glacius, Imperius, Incendio, Levioso, Lumos, Oppugno, Protego, Reparo, Revelio and Wingardium. Anything else (Stupefy, for one, and spells you've added yourself) can't be cast by voice.
+Out of the box it knows 21 incantations: Accio, Arresto Momentum, Avada Kedavra, Confringo, Crucio, Depulso, Descendo, Diffindo, Expelliarmus, Expulso (said "Bombarda"), Flipendo, Glacius, Imperius (said "Imperio"), Incendio, Levioso, Lumos, Oppugno, Protego, Reparo, Revelio and Wingardium (said "Wingardium Leviosa"). You can teach it more, see `words` below.
+
+The speech model is English, so incantations said with a strong accent may take a second try. `strictness` and `words` are there to tune that.
 
 ## Config
 
@@ -37,6 +42,9 @@ The words are the game's own list, so a few follow the films: Expulso is said "B
 
 ```json
 {
+  "engine": "spellbox",
+  "strictness": 0.7,
+  "words": {},
   "enabled": true,
   "mode": "toggle",
   "key": "f11",
@@ -49,15 +57,24 @@ The words are the game's own list, so a few follow the films: Expulso is said "B
 }
 ```
 
+- `engine`: who does the listening. `"spellbox"` is the recogniser described above. `"game"` hands the job to the game's own speech feature instead (its 21 words only, and `strictness` and `words` don't apply).
+- `strictness`: how sure it has to be that a spell was said, from 0.4 to 0.95. Lower hears more and mishears more. Higher asks players to repeat themselves more often.
+- `words`: more spells to listen for, or more ways to say one. The name is the one the wand casts by, the list is how it's said or commonly misheard: `{ "Stupefy": ["stupefy", "stupify"] }`. Plain letters only.
 - `enabled`: the server's own switch. `false` refuses every spoken cast without taking the folder away.
-- `mode`: `"toggle"` means the key switches listening on and off. `"hold"` means the wand only listens while the key is held, which is the safest way to stop a spell named in conversation from going off.
+- `mode`: `"toggle"` means the key switches voice casting on and off, and while it's on the wand listens whenever they talk in voice chat. `"hold"` means the wand listens while the voice casting key itself is held, whether or not they're talking in voice chat, so a cast needn't be heard by everyone nearby.
 - `key`: the default key. `""` for no key at all (`/voicecast` still works).
 - `onByDefault`: whether a character who has never touched the setting starts with it on.
 - `cooldownSeconds`: the shortest gap between two spoken casts, from 0.5 to 60.
 - `blocked`: spells nobody may cast by voice, like `["AvadaKedavra", "Crucio", "Imperius"]`.
 - `fizzle`: play the game's failed cast when a spoken cast is refused.
 - `hud`: show "Wand listening" on the HUD.
-- `debug`: for setting up. Shows a toast for every word the game hears and what came of it.
+- `debug`: for setting up. Shows a toast for everything it hears, which spell it took that for and what came of it. Handy for finding the spellings to add to `words`.
+
+## Size
+
+The speech engine and model add about 44 MB to the resource (`dist/ui/speech/`). They're downloaded to each player with the rest of the resource, once. Both are Apache-2.0 licensed work by other people, credited in `dist/ui/speech/NOTICE.txt`.
+
+Building from source downloads the model once into `vendor/` (about 110 MB, checked against known checksums). `SB_VOICECAST_SKIP_MODEL=1` builds without it.
 
 ## For your own resources
 

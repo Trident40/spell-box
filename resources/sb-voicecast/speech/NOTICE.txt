@@ -1,0 +1,12 @@
+sb-voicecast listens with two pieces of other people's work, both under the Apache License 2.0
+(https://www.apache.org/licenses/LICENSE-2.0):
+
+sherpa.wasm and the engine code inside worker.js
+  sherpa-onnx, by the Next-gen Kaldi team (Xiaomi Corporation and contributors)
+  https://github.com/k2-fsa/sherpa-onnx
+  The loader is edited in two places so it can keep its files in memory inside a page.
+
+encoder.onnx, decoder.onnx, joiner.onnx, tokens.txt
+  sherpa-onnx-zipformer-small-en-2023-06-26, an English speech model trained with icefall on
+  LibriSpeech (Zengwei Yao and the icefall contributors)
+  https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models
