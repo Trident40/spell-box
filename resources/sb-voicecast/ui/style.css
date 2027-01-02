@@ -9,9 +9,9 @@
   --display: 'Cinzel', 'Trajan Pro', Georgia, serif;
   /* Where the game draws its notice, measured at 1080 lines. The script scales these to the screen. */
   --s: 1;
-  --box-w: calc(205px * var(--s));
-  --box-h: calc(46px * var(--s));
-  --box-top: calc(16px * var(--s));
+  --box-w: calc(207px * var(--s));
+  --box-h: calc(48px * var(--s));
+  --box-top: calc(18px * var(--s));
   --pad: calc(9px * var(--s));
   --side: calc(34px * var(--s));
   --foot: calc(30px * var(--s));
