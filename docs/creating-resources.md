@@ -3,7 +3,7 @@
 So you want to build something on top of Spell-Box? Nice. This is the guide I wish existed when I started poking at ArcaneMP resources.
 
 The short version: your resource depends on `sb-core`, you grab the API with `waitForSpellBox()`, and from then on you've got players, money, jobs, the school record, items, events, callbacks and the UI. Everything's typed, so your editor will tell you what's there.
-
+  
 Worth knowing up front: Spell-Box itself is a handful of resources (`sb-core`, `sb-ui`, `sb-characters`, `sb-school`, `sb-spells`, `sb-jobs`, `sb-admin`) and the built-in ones use the exact same API you do. There's no secret back door. If you can see a built-in resource do something, yours can too.
 
 The quickest way to get going is to copy [`examples/ollivanders`](../examples/ollivanders) (a little wand shop) and start changing things.
