@@ -4,8 +4,8 @@
 
 import type { AurorCase, SpellBoxPlayer } from './api.js';
 import type { Result } from './types.js';
+import { getExport } from './imports.js';
 
-declare const Imports: { get(resourceName: string): Record<string, unknown> | undefined };
 
 /**
  * What someone can do at the Wizengamot. `record`, `prosecute`, `preside` and `overturn` come with
@@ -150,5 +150,5 @@ declare module './api.js' {
 
 /** sb-wizengamot on the server, or undefined when the server doesn't run it. */
 export function getWizengamot(): SpellBoxWizengamotApi | undefined {
-  try { return Imports.get('sb-wizengamot')?.wizengamot as SpellBoxWizengamotApi | undefined; } catch { return undefined; }
+  return getExport<SpellBoxWizengamotApi>('sb-wizengamot', 'wizengamot');
 }

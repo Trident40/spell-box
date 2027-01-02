@@ -1,4 +1,4 @@
-import { liveKey } from '@spellbox/sdk';
+import { liveKey, getExport } from '@spellbox/sdk';
 import { catchErrors, createClientTranslator, createManagedView, getSpellBoxClient, type EyeEntityType, type EyeLocalContext, type EyeLocalOption, type SpellBoxThirdEyeClientApi } from '@spellbox/sdk';
 import {
   EV, checkTarget, dist, matches, normalize, optionKey, splitKey, worthAsking,
@@ -407,7 +407,7 @@ function runPick(opt: WireOption, hit: HitForMatch, forSeq: number) {
 }
 
 function notify(text: string) {
-  const ui = safe('sb-ui', () => Imports.get('sb-ui')?.ui as { notify?: (m: string, k?: string) => void } | undefined, undefined);
+  const ui = safe('sb-ui', () => getExport<{ notify?: (m: string, k?: string) => void }>('sb-ui', 'ui'), undefined);
   if (ui?.notify) safe('notify', () => ui.notify!(text, 'error'), undefined);
   else safe('notify', () => Game.notify(text), undefined);
 }

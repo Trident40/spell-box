@@ -172,7 +172,8 @@ export function formatErrorReport(e: ErrorEntry, who: Partial<ErrorSetup> = {}):
 
 /* ---------------- catching errors in a client resource ---------------- */
 
-declare const Imports: { get(resourceName: string): Record<string, unknown> | undefined } | undefined;
+import { getExport } from './imports.js';
+
 declare const globalThis: Record<string, any>;
 
 /** The `errors` part of sb-core's client API. */
@@ -209,7 +210,7 @@ export function catchErrors(resource: string, direct?: Reporter): Reporter {
   const find = (): Reporter | undefined => {
     if (sink) return sink;
     try {
-      const api = (typeof Imports !== 'undefined' ? Imports?.get('sb-core')?.client : undefined) as { errors?: SpellBoxErrorsApi } | undefined;
+      const api = getExport<{ errors?: SpellBoxErrorsApi }>('sb-core', 'client');
       const fn = api?.errors?.report;
       if (typeof fn === 'function') sink = (i) => fn(i);
     } catch { /* sb-core isn't up yet */ }

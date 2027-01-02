@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { withOwnDatabase, type SpellBoxServerApi } from '@spellbox/sdk';
+import { forgetExports, withOwnDatabase, type SpellBoxServerApi } from '@spellbox/sdk';
 import { startSpellBox, type SpellBox } from '../resources/sb-core/server/app.js';
 import { register as registerCharacters } from '../resources/sb-characters/server/register.js';
 import { register as registerSchool, type School } from '../resources/sb-school/server/register.js';
@@ -74,7 +74,12 @@ export async function boot(options: { core?: Record<string, unknown>; school?: R
     schedule: (fn) => { later.push(fn); },
   });
   const sb = core.api;
-  const exports: World['exports'] = { 'sb-core': { core: sb } };
+  // A resource starting or stopping on a real server comes with an event that makes the SDK ask
+  // for its exports afresh. Here a test just swaps the entry, so that does the same job.
+  const exports: World['exports'] = new Proxy({ 'sb-core': { core: sb } } as World['exports'], {
+    set(target, key, value) { target[String(key)] = value; forgetExports(String(key)); return true; },
+    deleteProperty(target, key) { delete target[String(key)]; forgetExports(String(key)); return true; },
+  });
   const world: World = {
     dir, host, core, sb, later, exports,
     async stop() { await world.admin?.stop(); await core.stop(); fs.rmSync(dir, { recursive: true, force: true }); },

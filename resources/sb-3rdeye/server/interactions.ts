@@ -1,15 +1,14 @@
 import type { EyeContext, MenuItem, Result, SpellBoxPlayer, SpellBoxServerApi, SpellBoxThirdEyeApi } from '@spellbox/sdk';
-import { formatCoins, getJobs, getLeveling, getSchool, parseCoins } from '@spellbox/sdk';
+import { formatCoins, getJobs, getLeveling, getSchool, parseCoins, getExport } from '@spellbox/sdk';
 import type { EyeConfig } from './config.js';
 import type { EyeOptionEx } from './register.js';
 import type { TranslationVars } from '@spellbox/sdk';
 
-declare const Imports: { get(resourceName: string): Record<string, unknown> | undefined };
 
 /** The bit of sb-inventory's export we use. It does the weight and reach checks, and can't duplicate. */
 interface InventoryGive { give(p: SpellBoxPlayer, slot: number, count: number, to: SpellBoxPlayer): Result }
 const inventory = (): InventoryGive | undefined => {
-  try { return Imports.get('sb-inventory')?.inventory as InventoryGive | undefined; } catch { return undefined; }
+  return getExport<InventoryGive>('sb-inventory', 'inventory');
 };
 
 const RES = 'sb-3rdeye';
