@@ -26,7 +26,7 @@ let held = false;
 /** Waiting for the server's answer on a word. One at a time. */
 let pending = false;
 
-/** Older clients (before ArcaneMP 1.21) have no Speech at all. */
+/** A client too old to have Speech at all. */
 const hasSpeech = () => typeof Speech !== 'undefined';
 /** The speech model is installed, voice chat is on and there's a microphone. */
 const available = () => hasSpeech() && safe('speech check', () => Speech.isAvailable(), false);
