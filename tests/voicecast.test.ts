@@ -127,6 +127,8 @@ describe('voice casting: the server decides', () => {
     assert.throws(() => fromValue({ words: { Stupefy: 'stupefy' } }), /words/);
     assert.throws(() => fromValue({ words: { 'Not A Name!': ['x y z'] } }), /words/);
     assert.deepEqual(fromValue({ words: { Stupefy: ['stupefy', 'stupify'] } }).words, { Stupefy: ['stupefy', 'stupify'] });
+    assert.throws(() => fromValue({ microphone: 'always' }), /microphone/);
+    assert.equal(defaults.microphone, 'talking');
     assert.equal(defaults.engine, 'spellbox');
     assert.deepEqual(fromValue(null), defaults);
   });
@@ -280,6 +282,7 @@ describe('voice casting: the client, with our own recogniser', () => {
     const setup = c.got('vc:setup').at(-1);
     assert.equal(setup.on, true);
     assert.equal(setup.strictness, 0.7);
+    assert.equal(setup.keepOpen, false);
     assert.ok(setup.allowed.includes('Lumos') && setup.allowed.includes('Stupefy'), 'ours and the owner\'s words');
     assert.ok(!setup.allowed.includes('Crucio'), 'blocked spells are not listened for');
     assert.deepEqual(c.tracked.at(-1), ['voicecast', { title: 'Wand listening', icon: 'wand' }]);
@@ -320,6 +323,19 @@ describe('voice casting: the client, with our own recogniser', () => {
     c.game.page(c.view(), 'vc:heard', { id: 'Accio', text: 'ACHIO', score: 0.9 });
     await c.game.advance(50);
     assert.deepEqual(c.casts, ['Accio']);
+  });
+
+  it('explains the game\'s microphone prompt once, and only if it is still up after a moment', async () => {
+    const labels = { ...STATE.labels, allow: 'Press Allow.' };
+    const c = await client({ labels });
+    c.game.page(c.view(), 'ready');
+    c.game.page(c.view(), 'vc:status', { mic: 'asking', engine: 'loading', detail: '' });
+    await c.game.advance(1300);
+    assert.deepEqual(c.tracked.filter((t: any) => t[0] === 'notify'), [['notify', 'Press Allow.']]);
+    c.game.page(c.view(), 'vc:status', { mic: 'ok', engine: 'ready', detail: '' });
+    c.game.page(c.view(), 'vc:status', { mic: 'asking', engine: 'ready', detail: '' });
+    await c.game.advance(1300);
+    assert.equal(c.tracked.filter((t: any) => t[0] === 'notify').length, 1);
   });
 
   it('lets the microphone go when switched off, says so when there is none, and ignores late words', async () => {

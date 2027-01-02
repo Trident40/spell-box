@@ -49,12 +49,12 @@ export function register(sb: SpellBoxServerApi, options: VoiceCastOptions): Spel
   const state = (p: SpellBoxPlayer): VoiceCastState => {
     const spells = locking();
     return {
-      on: isOn(p), engine: config.engine, strictness: config.strictness, words: config.words, mode: config.mode, key: config.key,
+      on: isOn(p), engine: config.engine, strictness: config.strictness, words: config.words, microphone: config.microphone, mode: config.mode, key: config.key,
       spells: spells ? spells.list(p).map(spellKey) : null,
       blocked: [...blocked], fizzle: config.fizzle, hud: config.hud, debug: config.debug,
       labels: {
         key: p.t('voicecast.key'), listening: p.t('voicecast.hud.listening'),
-        waiting: p.t('voicecast.hud.waiting'), unavailable: p.t('voicecast.unavailable'),
+        waiting: p.t('voicecast.hud.waiting'), unavailable: p.t('voicecast.unavailable'), allow: p.t('voicecast.allow'),
       },
     };
   };

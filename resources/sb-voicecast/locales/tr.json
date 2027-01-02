@@ -8,6 +8,7 @@
   "voicecast.off": "Asan artık dinlemiyor.",
   "voicecast.disabled": "Sesle büyü bu sunucuda kapalı.",
   "voicecast.unavailable": "Asan seni duyamıyor. Sesle büyü için sesli sohbetin açık olması, bir mikrofon ve oyunun konuşma modeli gerekir.",
+  "voicecast.allow": "Asan mikrofonuna ihtiyaç duyuyor. Oyun sorduğunda İzin Ver'e bas. Yalnızca bir kez sorar.",
   "voicecast.hud.listening": "Asa dinliyor",
   "voicecast.hud.waiting": "Asa seni duymuyor",
   "voicecast.no.unknown": "O büyüyü henüz öğrenmedin.",

@@ -15,6 +15,8 @@ interface Setup {
   /** The owner's extra spells and ways of saying them. */
   words: Record<string, string[]>;
   strictness: number;
+  /** Keep the microphone for as long as voice casting is on, instead of only while they talk. */
+  keepOpen: boolean;
 }
 type Mic = 'off' | 'asking' | 'ok' | 'failed';
 type Engine = 'off' | 'loading' | 'ready' | 'failed';
@@ -25,10 +27,10 @@ const BEFORE = Math.round(RATE * 0.35);
 /** Kept after they stop, for the same reason at the other end. */
 const AFTER_MS = 250;
 /** Longer than this and they're having a conversation, not casting. */
-const LONGEST = RATE * 6;
+const LONGEST = RATE * 10;
 const SHORTEST = Math.round(RATE * 0.25);
 
-let setup: Setup = { on: false, allowed: [], words: {}, strictness: 0.7 };
+let setup: Setup = { on: false, allowed: [], words: {}, strictness: 0.7, keepOpen: false };
 let matcher: Matcher = () => ({ id: null, closest: null, score: 0 });
 let mic: Mic = 'off';
 let engine: Engine = 'off';
@@ -94,6 +96,7 @@ function startEngine() {
 let stream: MediaStream | null = null;
 let audio: AudioContext | null = null;
 let tap: ScriptProcessorNode | null = null;
+let source: MediaStreamAudioSourceNode | null = null;
 
 /** The last BEFORE samples, always, as a ring. */
 const ring = new Float32Array(BEFORE);
@@ -141,48 +144,76 @@ function take(samples: Float32Array) {
   }
 }
 
+/** The sound card side: made once, kept. It holds no microphone by itself. */
+function ensureAudio(): AudioContext {
+  if (audio) return audio;
+  audio = new AudioContext();
+  const down = makeDownsampler(audio.sampleRate);
+  tap = audio.createScriptProcessor(4096, 1, 1);
+  tap.onaudioprocess = (e) => { if (source) take(down(e.inputBuffer.getChannelData(0))); };
+  // It has to lead somewhere to run, so it leads to a silent end.
+  const silent = audio.createGain();
+  silent.gain.value = 0;
+  tap.connect(silent);
+  silent.connect(audio.destination);
+  return audio;
+}
+
+/** An ask is with the game and hasn't come back yet. */
+let asking = false;
+/** They want the microphone right now (talking, or it's kept open). */
+let wantMic = false;
+
 async function openMic() {
-  if (mic === 'ok' || mic === 'asking') return;
+  wantMic = true;
+  if (stream || asking) return;
+  asking = true;
+  const started = Date.now();
   mic = 'asking';
   status();
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('this game client has no microphone access for pages');
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
-    // Switched off while the game was still asking.
-    if (!setup.on) { closeMic(); return; }
-    audio = new AudioContext();
-    const down = makeDownsampler(audio.sampleRate);
-    const source = audio.createMediaStreamSource(stream);
-    tap = audio.createScriptProcessor(4096, 1, 1);
-    tap.onaudioprocess = (e) => take(down(e.inputBuffer.getChannelData(0)));
-    // It has to lead somewhere to run, so it leads to a silent end.
-    const silent = audio.createGain();
-    silent.gain.value = 0;
-    source.connect(tap);
-    tap.connect(silent);
-    silent.connect(audio.destination);
-    if (audio.state !== 'running') await audio.resume().catch(() => undefined);
+    const got = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
+    asking = false;
+    // Let go, or switched off, while the game was still asking.
+    if (!wantMic || !setup.on) {
+      for (const track of got.getTracks()) track.stop();
+      mic = setup.on ? 'ok' : 'off';
+      status();
+      return;
+    }
+    stream = got;
+    const ctx = ensureAudio();
+    source = ctx.createMediaStreamSource(got);
+    source.connect(tap!);
+    if (ctx.state !== 'running') await ctx.resume().catch(() => undefined);
     mic = 'ok';
     detail = '';
+    send('vc:mic', { ms: Date.now() - started });
   } catch (e) {
-    closeMic();
+    asking = false;
+    releaseMic();
     mic = 'failed';
     fail('microphone', e);
   }
   status();
 }
 
+/** Give the microphone back. The game's "recording" notice goes with it. */
+function releaseMic() {
+  wantMic = false;
+  try { source?.disconnect(); } catch { /* already gone */ }
+  source = null;
+  for (const track of stream?.getTracks() ?? []) { try { track.stop(); } catch { /* already gone */ } }
+  stream = null;
+  ringAt = 0;
+  ringFull = false;
+}
+
 function closeMic() {
   if (stopTimer) { clearTimeout(stopTimer); stopTimer = null; }
   clip = null;
-  try { tap?.disconnect(); } catch { /* already gone */ }
-  tap = null;
-  for (const track of stream?.getTracks() ?? []) { try { track.stop(); } catch { /* already gone */ } }
-  stream = null;
-  void audio?.close().catch(() => undefined);
-  audio = null;
-  ringAt = 0;
-  ringFull = false;
+  releaseMic();
   if (mic !== 'failed') mic = 'off';
 }
 
@@ -190,8 +221,11 @@ function closeMic() {
 
 function begin() {
   if (stopTimer) { clearTimeout(stopTimer); stopTimer = null; if (clip) return; }
-  if (!setup.on || mic !== 'ok') return;
-  const before = ringFull ? new Float32Array([...ring.subarray(ringAt), ...ring.subarray(0, ringAt)]) : ring.slice(0, ringAt);
+  if (!setup.on || mic === 'failed' || mic === 'off') return;
+  // Not kept open: take the microphone now, for as long as they talk. What's said before it
+  // answers is lost, which is why the first ask is made early (see vc:setup).
+  if (!setup.keepOpen) void openMic();
+  const before = !stream ? new Float32Array(0) : ringFull ? new Float32Array([...ring.subarray(ringAt), ...ring.subarray(0, ringAt)]) : ring.slice(0, ringAt);
   clip = [before];
   clipLength = before.length;
   tooLong = false;
@@ -206,7 +240,8 @@ function finish() {
   stopTimer = null;
   const parts = clip;
   clip = null;
-  if (!parts || tooLong || clipLength < SHORTEST + BEFORE / 2) {
+  if (!setup.keepOpen) releaseMic();
+  if (!parts || tooLong || clipLength < SHORTEST) {
     if (tooLong) send('vc:missed', { text: '', why: 'long' });
     return;
   }
@@ -246,6 +281,7 @@ on('vc:setup', (next: Partial<Setup> | null) => {
     allowed: Array.isArray(next.allowed) ? next.allowed.filter((s) => typeof s === 'string') : [],
     words: next.words && typeof next.words === 'object' ? next.words : {},
     strictness: typeof next.strictness === 'number' ? next.strictness : 0.7,
+    keepOpen: next.keepOpen === true,
   };
   const forms: Record<string, string[]> = {};
   for (const id of setup.allowed) {
@@ -255,7 +291,12 @@ on('vc:setup', (next: Partial<Setup> | null) => {
   matcher = createMatcher(forms, setup.strictness);
   if (setup.on) {
     startEngine();
-    void openMic();
+    if (setup.keepOpen) void openMic();
+    else if (mic === 'off' || mic === 'failed') {
+      // The first ask of a session can take many seconds (the game finds the device and says yes).
+      // Pay that now, then let go: after it, taking the microphone when they talk is quick.
+      void openMic().then(() => { if (!clip && !stopTimer && !setup.keepOpen) releaseMic(); });
+    } else if (!clip && !stopTimer) releaseMic();
   } else {
     closeMic();
     status();
