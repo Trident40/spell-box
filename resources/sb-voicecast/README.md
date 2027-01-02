@@ -23,7 +23,7 @@ If the answer is no, the wand sputters and nothing happens.
 
 ## For players
 
-- `/voicecast` switches it on or off. So does the **N** key (they can move it in Controls), and there's a line for it in the quick menu.
+- `/voicecast` switches it on or off. So does the **F11** key (they can move it in Controls), and there's a line for it in the quick menu.
 - It starts switched off, and each character remembers their own choice.
 - While it's on, the HUD shows "Wand listening".
 - They need voice chat switched on, a microphone and the game's speech model. If any of those is missing they're told so when they switch it on.
@@ -39,7 +39,7 @@ The words are the game's own list, so a few follow the films: Expulso is said "B
 {
   "enabled": true,
   "mode": "toggle",
-  "key": "n",
+  "key": "f11",
   "onByDefault": false,
   "cooldownSeconds": 1.5,
   "blocked": [],
