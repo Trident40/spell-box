@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { getOwlPost, getThirdEye, reportServerError, waitForSpellBox, RESOURCES } from '@spellbox/sdk';
+import { getOwlPost, getThirdEye, reportServerError, waitForSpellBox, RESOURCES, getExport } from '@spellbox/sdk';
 import { register, type ChestKeeper, type HousingWorld } from './register.js';
 
 const resourceDir = path.resolve(__dirname, '..');
@@ -56,7 +56,7 @@ const world: HousingWorld = {
 };
 
 const inventory = (): ChestKeeper | undefined => {
-  try { return Imports.get(RESOURCES.inventory)?.inventory as ChestKeeper | undefined; } catch { return undefined; }
+  return getExport<ChestKeeper>(RESOURCES.inventory, 'inventory');
 };
 
 waitForSpellBox()

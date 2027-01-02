@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { getThirdEye, reportServerError, RESOURCES, waitForSpellBox } from '@spellbox/sdk';
+import { getThirdEye, reportServerError, RESOURCES, waitForSpellBox, getExport } from '@spellbox/sdk';
 import { register } from './register.js';
 
 waitForSpellBox().then((sb) => register(sb, {
@@ -11,7 +11,7 @@ waitForSpellBox().then((sb) => register(sb, {
     } catch { return null; }
   },
   inventory() {
-    try { return !!Imports.get(RESOURCES.inventory)?.inventory; } catch { return false; }
+    return !!getExport(RESOURCES.inventory, 'inventory');
   },
   eye: () => getThirdEye(),
   delivery: {

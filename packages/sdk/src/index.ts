@@ -10,14 +10,15 @@ export * from './stmungos.js';
 export { SPELLBOX_VERSION } from './version.js';
 export { createManagedView, type ManagedView, type ManagedViewOptions } from './view.js';
 export { createDatabase, type SpellBoxDatabase, type SqlBridge } from './database.js';
+export { getExport, forgetExports } from './imports.js';
 
 import type {
   SpellBoxAdminApi, SpellBoxAurorApi, SpellBoxClientApi, SpellBoxGringottsApi, SpellBoxJobsApi, SpellBoxLevelingApi, SpellBoxBillboardsApi, SpellBoxOwlPostApi, SpellBoxSchoolApi, SpellBoxServerApi, SpellBoxShopsApi, SpellBoxSpellsApi, SpellBoxThirdEyeApi, SpellBoxUiApi,
 } from './api.js';
 import { createDatabase } from './database.js';
+import { getExport } from './imports.js';
 import type { SpellBoxCreaturesApi } from './api.js';
 
-declare const Imports: { get(resourceName: string): Record<string, unknown> | undefined };
 declare function setTimeout(fn: () => void, ms: number): unknown;
 
 /** The names of the Spell-Box resources. Handy for `resourceDependencies` and `Imports.get`. */
@@ -50,13 +51,13 @@ export const RESOURCES = {
 } as const;
 
 function required<T>(resource: string, name: string): T {
-  const value = Imports.get(resource)?.[name] as T | undefined;
+  const value = getExport<T>(resource, name);
   if (!value) throw new Error(`${resource} isn't running. Add it to your server and list it in resourceDependencies.`);
   return value;
 }
 
 function optional<T>(resource: string, name: string): T | undefined {
-  try { return Imports.get(resource)?.[name] as T | undefined; } catch { return undefined; }
+  return getExport<T>(resource, name);
 }
 
 /** sb-core on the server. List `sb-core` in your `resourceDependencies` so it starts first. */
@@ -129,7 +130,7 @@ export function waitForSpellBox(timeoutMs = 60_000): Promise<SpellBoxServerApi> 
   const started = Date.now();
   return new Promise((resolve, reject) => {
     const attempt = () => {
-      const api = optional<SpellBoxServerApi>(RESOURCES.core, 'core');
+      const api = getExport<SpellBoxServerApi>(RESOURCES.core, 'core', true);
       if (api) return resolve(withOwnDatabase(api));
       if (Date.now() - started > timeoutMs) return reject(new Error('sb-core did not start in time. Check its log for errors.'));
       setTimeout(attempt, 100);

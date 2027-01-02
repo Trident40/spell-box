@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { RESOURCES, waitForSpellBox, reportServerError } from '@spellbox/sdk';
+import { RESOURCES, waitForSpellBox, reportServerError, getExport } from '@spellbox/sdk';
 import { register, type SchoolWorld } from './register.js';
 
 // dist/server.js -> resource root, where config/ lives
@@ -41,7 +41,7 @@ waitForSpellBox()
   .then((sb) => register(sb, {
     resourceDir,
     world,
-    sortingRunning: () => { try { return !!Imports.get(RESOURCES.sorting)?.sorting; } catch { return false; } },
+    sortingRunning: () => { return !!getExport(RESOURCES.sorting, 'sorting'); },
   }))
   .then((school) => {
     Exports.register('school', school.api);

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { GearSlot, SpellBoxPlayer } from '@spellbox/sdk';
-import { getThirdEye, reportServerError, waitForSpellBox, RESOURCES } from '@spellbox/sdk';
+import { getThirdEye, reportServerError, waitForSpellBox, RESOURCES, getExport } from '@spellbox/sdk';
 import { register, type ShopsWorld } from './register.js';
 
 const resourceDir = path.resolve(__dirname, '..');
@@ -10,7 +10,7 @@ type InventoryExport = {
   equip?: (player: SpellBoxPlayer, slot: number) => { ok: boolean };
 };
 const inventory = (): InventoryExport | undefined => {
-  try { return Imports.get(RESOURCES.inventory)?.inventory as InventoryExport | undefined; } catch { return undefined; }
+  return getExport<InventoryExport>(RESOURCES.inventory, 'inventory');
 };
 
 /* ---- trying clothes on: the game's cosmetic slots, which only draw (nothing is owned or worn) ---- */
@@ -79,7 +79,7 @@ const world: ShopsWorld = {
   },
   potion(player, item) {
     let potions: { get?(item: string): unknown; drink?(player: SpellBoxPlayer, item: string): Promise<boolean> } | undefined;
-    try { potions = Imports.get(RESOURCES.potions)?.potions as typeof potions; } catch { return undefined; }
+    potions = getExport<NonNullable<typeof potions>>(RESOURCES.potions, 'potions');
     if (!potions?.drink || !potions.get?.(item)) return undefined;
     return potions.drink(player, item);
   },

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { SpellBoxPlayer } from '@spellbox/sdk';
-import { getLeveling, getShops, getStMungos, getThirdEye, reportServerError, RESOURCES, waitForSpellBox } from '@spellbox/sdk';
+import { getLeveling, getShops, getStMungos, getThirdEye, reportServerError, RESOURCES, waitForSpellBox, getExport } from '@spellbox/sdk';
 import { register, type PotionsWorld } from './register.js';
 import type { Spot } from './store.js';
 
@@ -10,7 +10,7 @@ const has = (name: string) => typeof (globalThis as Record<string, unknown>)[nam
 
 type InventoryExport = { icons?: (item: string, player?: SpellBoxPlayer) => string[] };
 const inventory = (): InventoryExport | undefined => {
-  try { return Imports.get(RESOURCES.inventory)?.inventory as InventoryExport | undefined; } catch { return undefined; }
+  return getExport<InventoryExport>(RESOURCES.inventory, 'inventory');
 };
 
 const labels = new Map<string, TextLabel>();
