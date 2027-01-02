@@ -72,6 +72,8 @@
   "core.characters.busy": "Várj, még az előző kéréseden dolgozunk.",
   "core.characters.savePending": "A karakter utolsó mentése még úton van. Próbáld újra egy perc múlva.",
   "core.player.badLook": "Ez a kinézet nem érvényes.",
+  "core.npcLook.off": "Az NPC-külsők ki vannak kapcsolva ezen a szerveren.",
+  "core.npcLook.notAllowed": "Ez a szerver nem kínálja ezt a külsőt.",
   "core.player.noJob": "Nincs \"{name}\" nevű munka.",
   "core.player.noGang": "Nincs \"{name}\" nevű banda.",
   "core.player.noGrade": "{name} munkának nincs {grade}. fokozata.",

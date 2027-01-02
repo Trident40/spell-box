@@ -59,6 +59,8 @@ export function editLists(sb: SpellBoxServerApi, perms: Set<string>) {
     subjects: school ? Object.entries(subjects).map(([id, s]) => ({ id, label: s.label })).sort((a, b) => a.label.localeCompare(b.label)) : [],
     spells: perms.has('admin.spells') ? [...lessonSpells].sort() : [],
     schoolRoles: school ? SCHOOL_ROLES : [],
+    // The game characters this server lets a player be played as. Empty when NPC looks are off.
+    npcLooks: perms.has('admin.character') ? (sb.npcLooks?.list() ?? []) : [],
     defaultJob: sb.jobs.default,
     defaultGang: sb.gangs.default,
     features: { school: !!getSchool(), spells: !!getSpells(), leveling: !!getLeveling() },
@@ -91,6 +93,7 @@ export function characterDetails(sb: SpellBoxServerApi, p: SpellBoxPlayer) {
     },
     level: lv ? { level: lv.level, xp: lv.xp, title: lv.title, maxLevel: lv.maxLevel } : null,
     spells,
+    npcLook: p.npcLook?.get() ?? null,
     items: carried(sb, p),
   };
 }
@@ -148,6 +151,29 @@ export function registerCharacterActions(k: EditKit): { edited(actor: EditActor,
     if (before.firstName !== after.firstName || before.lastName !== after.lastName) tell(p, 'admin.edit.name', { name: `${after.firstName} ${after.lastName}` });
     else tell(p, 'admin.edit.details');
     return yes(actor, 'updated', { who: label(p.source), what: parts.join(', ') });
+  });
+
+  // An NPC look: the player is drawn as one of the game's own characters instead of their own body.
+  action('npclook', 'admin.character', async (actor, input) => {
+    const p = needCharacter(actor, input); if (isResult(p)) return p;
+    const asked = clean(input.look, 64);
+    const off = asked === '' || asked.toLowerCase() === 'none';
+    const was = p.npcLook.get();
+    if (off) {
+      if (!was) return nope(actor, 'noChange');
+      p.npcLook.clear();
+      await edited(actor, p, 'npclook', `${was} → own body`);
+      tell(p, 'admin.edit.npcLookOff');
+      return yes(actor, 'npcLookOff', { who: label(p.source) });
+    }
+    // Typed by hand, the capitals are easy to miss: take the listed id that matches.
+    const look = sb.npcLooks.list().find((c) => c.id.toLowerCase() === asked.toLowerCase())?.id ?? asked;
+    if (was === look) return nope(actor, 'noChange');
+    const r = p.npcLook.set(look);
+    if (!r.ok) return no(r.reason);
+    await edited(actor, p, 'npclook', `${was ?? 'own body'} → ${look}`);
+    tell(p, 'admin.edit.npcLook');
+    return yes(actor, 'npcLook', { who: label(p.source), look });
   });
 
   action('charselect', 'admin.character', async (actor, input) => {

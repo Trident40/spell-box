@@ -46,6 +46,8 @@
   "characters.create.accept": "Accepteren en beginnen",
   "characters.create.lookTitle": "Voor de spiegel",
   "characters.create.lookLede": "{name}, zoals het kasteel je zal kennen.",
+  "characters.create.playAs": "Speel als",
+  "characters.create.ownLook": "Je eigen uiterlijk",
   "characters.create.firstName": "Voornaam",
   "characters.create.lastName": "Achternaam",
   "characters.create.firstPlaceholder": "Ada",

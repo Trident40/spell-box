@@ -27,6 +27,9 @@ const requirements = z.object({
   level: z.number().int().min(1).max(1000).optional(),
 }).strict();
 
+/** A game character id ("EleazarFig"), or "*" for any. */
+const npcLookId = z.string().regex(/^(\*|[A-Za-z0-9_]{1,64})$/);
+
 export const coreConfigSchema = z.object({
   logLevel: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   database: z.object({
@@ -59,6 +62,18 @@ export const coreConfigSchema = z.object({
      * rewrite its own face for good.
      */
     keepGameLookChanges: z.boolean().default(false),
+    /**
+     * NPC looks: a character played in the body of one of the game's own characters (a goblin, a
+     * ghost, Professor Fig) instead of the one made in the creator. Off by default. Staff hand
+     * them out; players only get to pick the ones listed under `creator`.
+     */
+    npcLooks: z.object({
+      enabled: z.boolean().default(false),
+      /** The game character ids staff may give. "*" lets staff give any id the game knows. */
+      allowed: z.array(npcLookId).max(500).default(['EleazarFig', 'GerboldOllivander']),
+      /** Ids every player may pick for themselves while making a character. */
+      creator: z.array(npcLookId).max(100).default([]),
+    }).prefault({}),
   }).prefault({}),
   accounts: z.object({
     /**

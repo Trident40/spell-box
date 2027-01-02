@@ -8,6 +8,7 @@ import type { Logger } from '../kernel/log.js';
 import type { Definitions } from './definitions.js';
 import { checkRequirements } from './requirements.js';
 import { lookForGame, sameLook, sanitizeLook } from './appearance.js';
+import { NPC_LOOK_KEY, isNpcLookId, npcLookAllowed } from './npc-looks.js';
 import { exposeOwn } from '../kernel/own-surface.js';
 import { COLUMN_NAMES, type CharacterColumns } from './repository.js';
 
@@ -198,6 +199,12 @@ export class Player implements SpellBoxPlayer {
    */
   wearLook(): void {
     if (this.#unloaded) return;
+    this.#wearBody();
+    // Putting a look on takes a disguise off, so the NPC look always goes on last.
+    this.wearNpcLook(true);
+  }
+
+  #wearBody(): void {
     const current = this.#host.getLook();
     if (!this.#d.appearance) {
       const taken = sanitizeLook(current);
@@ -215,6 +222,54 @@ export class Player implements SpellBoxPlayer {
       this.#host.setLook(lookForGame(this.#d.appearance, current));
     } catch (e) {
       this.#ctx.log.error(`could not put ${this.#d.citizenId}'s look on them`, e);
+    }
+  }
+
+  /* ---------------- NPC look ---------------- */
+
+  /** The game character they chose or were given, whether or not this server still offers it. */
+  #npcLookStored(): string | null {
+    const id = this.#d.metadata[NPC_LOOK_KEY];
+    return isNpcLookId(id) ? id : null;
+  }
+
+  npcLook = {
+    get: (): string | null => {
+      const id = this.#npcLookStored();
+      return id && npcLookAllowed(this.#ctx.config.characters.npcLooks, id) ? id : null;
+    },
+    set: (characterId: string): Result => {
+      const cfg = this.#ctx.config.characters.npcLooks;
+      if (!cfg.enabled) return fail(this.t('core.npcLook.off'));
+      if (!npcLookAllowed(cfg, characterId)) return fail(this.t('core.npcLook.notAllowed'));
+      if (this.#npcLookStored() === characterId) { this.wearNpcLook(); return { ok: true }; }
+      this.metadata.set(NPC_LOOK_KEY, characterId);
+      this.wearNpcLook();
+      this.#ctx.bus.emit('player:npcLookChanged', this, characterId);
+      return { ok: true };
+    },
+    clear: (): Result => {
+      if (!this.#npcLookStored()) return { ok: true };
+      this.metadata.set(NPC_LOOK_KEY, undefined);
+      this.wearNpcLook(true);
+      this.#ctx.bus.emit('player:npcLookChanged', this, null);
+      return { ok: true };
+    },
+  };
+
+  /**
+   * Puts their NPC look on if the game dropped it (it does whenever the body underneath is
+   * redrawn). `takeOff`: also remove a disguise they shouldn't have. Only when the character loads
+   * or the look is cleared, so a disguise another resource put on mid-play is left alone.
+   */
+  wearNpcLook(takeOff = false): void {
+    if (this.#unloaded) return;
+    const want = this.npcLook.get() ?? '';
+    try {
+      const worn = this.#host.getTransmog();
+      if (want ? worn !== want : takeOff && worn !== '') this.#host.setTransmog(want);
+    } catch (e) {
+      this.#ctx.log.error(`could not put ${this.#d.citizenId}'s NPC look on them`, e);
     }
   }
 

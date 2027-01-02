@@ -46,6 +46,8 @@
   "characters.create.accept": "Annehmen & beginnen",
   "characters.create.lookTitle": "Vor dem Spiegel",
   "characters.create.lookLede": "{name}, so wie das Schloss dich kennen wird.",
+  "characters.create.playAs": "Spielen als",
+  "characters.create.ownLook": "Dein eigenes Aussehen",
   "characters.create.firstName": "Vorname",
   "characters.create.lastName": "Nachname",
   "characters.create.firstPlaceholder": "Ada",

@@ -117,6 +117,24 @@ Each character keeps their own face, hair, skin and voice (the `appearance` colu
 
 Looks only change through code (`player.appearance.set`, for a barber or a mirror). If you'd rather keep changes the game itself reports, set `characters.keepGameLookChanges` to `true` in `core.json`. It's off because a tampered client could otherwise rewrite its own face for good.
 
+### NPC looks
+
+A character can be played in the body of one of the game's own characters (a goblin, a ghost, Professor Fig) instead of the one made in the creator. It's off until you turn it on in `core.json`:
+
+```json
+"characters": {
+  "npcLooks": {
+    "enabled": true,
+    "allowed": ["EleazarFig", "GerboldOllivander"],
+    "creator": []
+  }
+}
+```
+
+`allowed` is what staff can hand out (the sb-admin player card, or `/npclook`), by the game's own character id. `"*"` lets staff give any id the game knows. `creator` is the short list every player may pick for themselves while making a character; leave it empty and nobody sees the choice.
+
+The game forgets a disguise when the player leaves, so sb-core saves the choice with the character and puts it back on whenever they load or the game redraws them. While it's on, the game draws that character whole: worn gear and cosmetics don't show. From code it's `player.npcLook.get()`, `.set(id)` and `.clear()`, the `player:npcLookChanged` event, and `sb.npcLooks.list()`.
+
 ## Commands
 
 | Command | Does |

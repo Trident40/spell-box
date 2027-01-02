@@ -72,6 +72,8 @@
   "core.characters.busy": "Espere, ainda estamos cuidando do seu último pedido.",
   "core.characters.savePending": "A última gravação desta personagem ainda está a caminho. Tenta de novo daqui a um minuto.",
   "core.player.badLook": "Essa aparência não é válida.",
+  "core.npcLook.off": "As aparências de NPC estão desativadas neste servidor.",
+  "core.npcLook.notAllowed": "Este servidor não oferece essa aparência.",
   "core.player.noJob": "Não existe trabalho chamado \"{name}\".",
   "core.player.noGang": "Não existe gangue chamada \"{name}\".",
   "core.player.noGrade": "{name} não tem o cargo {grade}.",

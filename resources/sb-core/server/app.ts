@@ -22,6 +22,7 @@ import { registerBuiltinCommands } from './core/builtin-commands.js';
 import { buildDefinitions, validateDefinitions, ensureBosses } from './core/definitions.js';
 import type { Player } from './core/player.js';
 import { Players } from './core/players.js';
+import { npcLookAllowed, npcLookChoices } from './core/npc-looks.js';
 import { CharacterRepository } from './core/repository.js';
 import { UiBridge } from './core/ui-bridge.js';
 import { ErrorReporter } from './core/errors.js';
@@ -76,6 +77,7 @@ const newCharacter = z.object({
   house: z.enum(['Gryffindor', 'Hufflepuff', 'Ravenclaw', 'Slytherin', 'Unaffiliated']).optional(),
   // Cleaned field by field in Players.create (core/appearance.ts); anything odd is just dropped.
   appearance: z.unknown().optional(),
+  npcLook: z.string().max(64).optional(),
   extra: z.record(z.string(), z.unknown()).optional(),
 });
 
@@ -299,7 +301,10 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
     if (!hp) throw new Error(`no connected player with id ${source}`);
     return hp;
   };
+  // What the creator may offer everyone. Empty unless the owner lists some (characters.npcLooks.creator).
   const characterOptions: Record<string, unknown> = {};
+  const creatorNpcLooks = npcLookChoices(config.characters.npcLooks, 'creator');
+  if (creatorNpcLooks.length) characterOptions.npcLooks = creatorNpcLooks;
 
   const api: SpellBoxServerApi = {
     version: VERSION,
@@ -383,6 +388,25 @@ export async function startSpellBox(gameHost: Host, options: StartOptions = {}):
       options: () => ({ ...characterOptions }),
       lookup: (citizenId) => repo.lookup(citizenId),
       findByName: async (name) => (typeof name === 'string' ? repo.findByName(name) : []),
+    },
+    npcLooks: {
+      enabled: config.characters.npcLooks.enabled,
+      list: () => npcLookChoices(config.characters.npcLooks),
+      creator: () => npcLookChoices(config.characters.npcLooks, 'creator'),
+      isAllowed: (characterId) => npcLookAllowed(config.characters.npcLooks, characterId),
+      preview: (source, characterId) => {
+        // In play, the look on them is the saved one; this is only for the creator.
+        if (players.get(source)) return false;
+        if (characterId !== '' && !npcLookAllowed(config.characters.npcLooks, characterId, 'creator')) return false;
+        try {
+          const hp = hostPlayer(source);
+          if (hp.getTransmog() !== characterId) hp.setTransmog(characterId);
+          return true;
+        } catch (e) {
+          log.warn(`could not preview an NPC look for ${source}`, e);
+          return false;
+        }
+      },
     },
     money: {
       history: (citizenId, limit = 10, account) => repo.moneyHistory(citizenId, Math.min(Math.max(1, limit), 100), typeof account === 'string' && account ? account : undefined),

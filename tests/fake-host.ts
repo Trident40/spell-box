@@ -8,6 +8,8 @@ export interface FakePlayer extends HostPlayer {
   /** What the game shows on them now, and every look sb-core handed the game. */
   look: any;
   looksSet: any[];
+  /** The disguise on them (setTransmog), "" for none. */
+  transmog: string;
   /** Payloads sb-core pushed to this client under one event name, oldest first. */
   pushed(event: string): any[];
 }
@@ -41,11 +43,14 @@ export class FakeHost implements Host {
   join(id: number, accountId: string, extra: { hardwareId?: string } = {}): FakePlayer {
     let house: House = 'Unaffiliated';
     const p: FakePlayer = {
-      id, accountId, nickname: `nick${id}`, ping: 40 + id, chat: [], events: [], looksSet: [],
+      id, accountId, nickname: `nick${id}`, ping: 40 + id, chat: [], events: [], looksSet: [], transmog: '',
       identifiers: () => ({ ip: `10.0.0.${id}`, hardwareId: extra.hardwareId ?? `hw-${accountId}`, discordId: '', discordName: '', steamId: '', epicId: '' }),
       look: { format: 'arcanemp-look', version: 3, gender: 'female', presets: { hairStyle: 'HairFemale001' }, gear: ['GA_Outfit_002', 'GA_Hat_010'] },
       getLook: () => structuredClone(p.look),
-      setLook: (look) => { p.looksSet.push(look); p.look = structuredClone(look); },
+      // Like the game: a new look takes any disguise off.
+      setLook: (look) => { p.looksSet.push(look); p.look = structuredClone(look); p.transmog = ''; },
+      getTransmog: () => p.transmog,
+      setTransmog: (id) => { p.transmog = id; },
       get house() { return house; },
       set house(h: House) { house = h; },
       emit(name, payload) { p.events.push({ name, payload }); },

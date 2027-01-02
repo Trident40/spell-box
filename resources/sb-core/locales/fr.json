@@ -72,6 +72,8 @@
   "core.characters.busy": "Patience, ta dernière demande est encore en cours.",
   "core.characters.savePending": "La dernière sauvegarde de ce personnage est encore en route. Réessaie dans une minute.",
   "core.player.badLook": "Cette apparence n'est pas valide.",
+  "core.npcLook.off": "Les apparences de PNJ sont désactivées sur ce serveur.",
+  "core.npcLook.notAllowed": "Ce serveur ne propose pas cette apparence.",
   "core.player.noJob": "Il n'existe aucun métier appelé « {name} ».",
   "core.player.noGang": "Il n'existe aucune bande appelée « {name} ».",
   "core.player.noGrade": "{name} n'a pas de rang {grade}.",

@@ -62,7 +62,7 @@ const houseName = (h: string) => { const key = `core.house.${h}`; const s = t(ke
 /** The server's picker lists, with safe defaults for anything an older server didn't send. */
 export function listsFrom(x: Partial<Lists>): Lists {
   return {
-    items: x.items ?? [], mounts: x.mounts ?? [], jobs: x.jobs ?? [], gangs: x.gangs ?? [], subjects: x.subjects ?? [], spells: x.spells ?? [], schoolRoles: x.schoolRoles ?? [],
+    items: x.items ?? [], mounts: x.mounts ?? [], jobs: x.jobs ?? [], gangs: x.gangs ?? [], subjects: x.subjects ?? [], spells: x.spells ?? [], schoolRoles: x.schoolRoles ?? [], npcLooks: x.npcLooks ?? [],
     defaultJob: x.defaultJob ?? 'unemployed', defaultGang: x.defaultGang ?? 'none',
     features: x.features ?? { school: false, spells: false, leveling: false },
   };
@@ -609,6 +609,16 @@ function characterProps(ctx: Context, c: CharacterDetails, target: number | stri
       onChange: (y) => void act('year', { target, year: Number(y) }),
     });
     rows.push(prop(T('c.house'), house.root, year.root));
+  }
+  if (can('admin.character') && ctx.npcLooks.length) {
+    // One they were given that has since left the list still shows, so staff see what is on them.
+    const known = ctx.npcLooks.some((l) => l.id === c.npcLook);
+    const look = picker({
+      choices: [{ value: '', label: T('c.ownBody') }, ...ctx.npcLooks.map((l) => ({ value: l.id, label: l.label })), ...(c.npcLook && !known ? [{ value: c.npcLook, label: c.npcLook }] : [])],
+      value: c.npcLook ?? '',
+      onChange: (id) => void act('npclook', { target, look: id }),
+    });
+    rows.push(prop(T('c.npcLook'), look.root));
   }
   return rows.length ? el('div', { class: 'sbx-props' }, ...rows) : null;
 }

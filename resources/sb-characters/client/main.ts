@@ -164,12 +164,20 @@ handle('createCharacter', async (input) => {
   const appearance = creator.look();
   const r = await call('sb-characters:create', appearance ? { ...input, appearance } : input);
   // Made: keep the look on. sb-core puts the saved one back on whenever the character is played.
-  if (typeof r === 'object' && r && r.ok) creator.close(true);
+  if (typeof r === 'object' && r && r.ok) { creator.close(true); previewed = ''; }
 });
 
 /* ---- the looking glass: live edits on the player's own body ---- */
 handle('creatorOpen', ({ body }) => creator.open(body === 'female' ? 'female' : 'male'));
-handle('creatorClose', () => creator.close(false));
+handle('creatorClose', () => { creator.close(false); npcPreview(''); });
+/** Shows one of the server's NPC looks on them while they choose ("" is their own body again). */
+let previewed = '';
+function npcPreview(id: string) {
+  if (id === previewed) return;
+  previewed = id;
+  core.callbacks.trigger('sb-characters:npcPreview', id).catch(() => {});
+}
+handle('npcPreview', ({ id }) => npcPreview(typeof id === 'string' ? id.slice(0, 64) : ''));
 handle('creatorPatch', ({ patch }) => creator.patch(patch));
 handle('creatorUndo', () => creator.undo());
 /* ---- the Sorting Hat's questions (when the school asks them) ---- */
@@ -211,6 +219,7 @@ core.on('characters', (p: { characters: unknown[]; max: number; options?: Record
     max: p.max,
     sorting: typeof options.sorting === 'string' ? options.sorting : 'none',
     allowMatureStudents: options.allowMatureStudents === true,
+    npcLooks: Array.isArray(options.npcLooks) ? options.npcLooks : [],
   });
   setOpen(true);
   goToScene();

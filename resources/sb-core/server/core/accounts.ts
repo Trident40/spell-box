@@ -409,6 +409,8 @@ export class Accounts {
       kick: (r) => raw.kick(r),
       getLook: () => raw.getLook(),
       setLook: (l) => raw.setLook(l),
+      getTransmog: () => raw.getTransmog(),
+      setTransmog: (id) => raw.setTransmog(id),
     };
     this.perms.alias(spellboxId, s.arcaneId);
     const t = now();

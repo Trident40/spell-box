@@ -235,8 +235,13 @@ export interface NewCharacterInput {
   house?: House;
   /** The look from the creator (Creator.exportLook on the client). Cleaned before it's stored. */
   appearance?: CharacterLook;
+  /** Play as one of the game's own characters. Only ids the server lists under `npcLooks.creator` are taken. */
+  npcLook?: string;
   extra?: Record<string, unknown>;
 }
+
+/** A game character a player can be dressed as: its id in the game ("EleazarFig") and a name to show. */
+export interface NpcLookChoice { id: string; label: string }
 
 /** A connected player's Spell-Box account. */
 export interface SpellBoxAccount {

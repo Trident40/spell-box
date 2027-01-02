@@ -7,6 +7,7 @@ import type { Permissions } from '../kernel/permissions.js';
 import type { Definitions } from './definitions.js';
 import { gangState, jobState, Player, type PlayerContext } from './player.js';
 import { sanitizeLook } from './appearance.js';
+import { NPC_LOOK_KEY, npcLookAllowed } from './npc-looks.js';
 import { CharacterRepository, rowColumns, rowToData } from './repository.js';
 
 const NAME = /^[\p{L}][\p{L}' -]*$/u;
@@ -159,6 +160,10 @@ export class Players {
         look.pronoun = charinfo.gender === 'female' ? 'witch' : 'wizard';
         data.appearance = look;
       }
+      if (input.npcLook !== undefined && input.npcLook !== '') {
+        if (!npcLookAllowed(cfg.npcLooks, input.npcLook, 'creator')) return { ok: false as const, reason: this.ctx.t(host.id, 'core.npcLook.notAllowed') };
+        data.metadata[NPC_LOOK_KEY] = input.npcLook;
+      }
       for (const hook of this.hooks) {
         const result = await hook(data, { ...input, firstName: first, lastName: last }, host.id);
         if (typeof result === 'string') return { ok: false as const, reason: result };
@@ -225,7 +230,11 @@ export class Players {
 
   /** The game says a player's look changed. Kept if a character is in play. */
   appearanceChanged(source: number, look: unknown): void {
-    if (this.config.characters.keepGameLookChanges) this.bySource.get(source)?.lookChangedInGame(look);
+    const player = this.bySource.get(source);
+    if (!player) return;
+    if (this.config.characters.keepGameLookChanges) player.lookChangedInGame(look);
+    // A change of clothes or a new face redraws the body, which drops a disguise.
+    player.wearNpcLook();
   }
 
   async delete(host: HostPlayer, citizenId: string): Promise<boolean> {

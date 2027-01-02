@@ -46,6 +46,8 @@
   "characters.create.accept": "Elfogadás és kezdés",
   "characters.create.lookTitle": "A tükör előtt",
   "characters.create.lookLede": "{name}, ahogy a kastély ismerni fog.",
+  "characters.create.playAs": "Játssz mint",
+  "characters.create.ownLook": "Saját külsőd",
   "characters.create.firstName": "Keresztnév",
   "characters.create.lastName": "Vezetéknév",
   "characters.create.firstPlaceholder": "Ada",

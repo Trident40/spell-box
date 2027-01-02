@@ -209,6 +209,7 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
 
   /* ---- editing a character (the player card's Character section, typed) ---- */
 
+  cmd('npclook', 'admin.cmd.npclook', 'admin.character', (s, a) => run(s, 'npclook', { target: a[0], look: a[1] ?? '' }));
   cmd('setyear', '/setyear <id> <1-7>', 'admin.school', (s, a) => run(s, 'year', { target: a[0], year: Number(a[1]) }));
   cmd('sethouse', '/sethouse <id> <Gryffindor|Hufflepuff|Ravenclaw|Slytherin|none>', 'admin.school', (s, a) => run(s, 'house', { target: a[0], house: a[1] === 'none' ? 'Unaffiliated' : a[1] }));
   cmd('setstage', '/setstage <id> student|graduate', 'admin.school', (s, a) => run(s, 'stage', { target: a[0], stage: a[1] }));

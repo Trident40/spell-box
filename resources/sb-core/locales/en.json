@@ -81,6 +81,8 @@
   "core.characters.savePending": "This character's last save is still on its way to the vault. Try again in a minute.",
 
   "core.player.badLook": "That look is not valid.",
+  "core.npcLook.off": "NPC looks are switched off on this server.",
+  "core.npcLook.notAllowed": "This server doesn't offer that look.",
   "core.player.noJob": "There is no job called \"{name}\".",
   "core.player.noGang": "There is no gang called \"{name}\".",
   "core.player.noGrade": "{name} has no grade {grade}.",

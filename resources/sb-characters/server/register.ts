@@ -300,6 +300,8 @@ export function register(sb: SpellBoxServerApi, options: { resourceDir?: string;
     if (r.ok) { forgetRoster(source); await showSelect(source); }
     return r;
   }, { perSecond: 1 });
+  // An NPC look tried on in the creator. sb-core only takes the ones the owner opened to everyone.
+  sb.callbacks.registerPreLogin('sb-characters:npcPreview', (source, input) => sb.npcLooks.preview(source, typeof input === 'string' ? input.slice(0, 64) : ''), { perSecond: 4 });
   // The wake-up choices for one character, asked for when they hit play.
   sb.callbacks.registerPreLogin('sb-characters:spawns', (source, input) => spawns.choices(source, citizenId(input)), { perSecond: 2 });
   // Input: the citizen id, or { citizenId, spawn: { id, flooId? } } once they've picked where to wake up.

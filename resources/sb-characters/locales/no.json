@@ -46,6 +46,8 @@
   "characters.create.accept": "Godta og begynn",
   "characters.create.lookTitle": "Foran speilet",
   "characters.create.lookLede": "{name}, slik slottet vil kjenne deg.",
+  "characters.create.playAs": "Spill som",
+  "characters.create.ownLook": "Ditt eget utseende",
   "characters.create.firstName": "Fornavn",
   "characters.create.lastName": "Etternavn",
   "characters.create.firstPlaceholder": "Ada",

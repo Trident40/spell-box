@@ -95,6 +95,8 @@ export interface CharacterDetails {
   level: { level: number; xp: number; title: string; maxLevel: number } | null;
   /** Null when the server doesn't run sb-spells. */
   spells: string[] | null;
+  /** The game character they are played as (an NPC look), or null for their own body. */
+  npcLook?: string | null;
   /** What's in their satchel, one line per kind of item. */
   items?: { name: string; label: string; count: number }[];
   /** The brooms and mounts staff gave them, by name. Null when this server's game can't hand them out. */
@@ -116,6 +118,8 @@ export interface Lists {
   /** Spells the school's lessons teach (any other spell name can be typed). */
   spells: string[];
   schoolRoles: string[];
+  /** The game characters staff can dress a player as. Empty when the server has NPC looks off. */
+  npcLooks: { id: string; label: string }[];
   defaultJob: string;
   defaultGang: string;
   /** Which optional resources the server runs. */

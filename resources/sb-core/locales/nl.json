@@ -72,6 +72,8 @@
   "core.characters.busy": "Even geduld, we zijn nog bezig met je vorige verzoek.",
   "core.characters.savePending": "De laatste opslag van dit personage is nog onderweg. Probeer het over een minuut opnieuw.",
   "core.player.badLook": "Dat uiterlijk is niet geldig.",
+  "core.npcLook.off": "NPC-uiterlijken staan uit op deze server.",
+  "core.npcLook.notAllowed": "Deze server biedt dat uiterlijk niet aan.",
   "core.player.noJob": "Er is geen baan die \"{name}\" heet.",
   "core.player.noGang": "Er is geen bende die \"{name}\" heet.",
   "core.player.noGrade": "{name} heeft geen rang {grade}.",

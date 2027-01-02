@@ -15,7 +15,7 @@ on('close', () => stage.hide());
 /* ---------------- character select ---------------- */
 
 interface CharacterSummary { citizenId: string; slot: number; name: string; stage: 'student' | 'graduate'; house: string; year: number; job: string }
-interface CharactersPayload { characters: CharacterSummary[]; max: number; sorting: 'random' | 'quiz' | 'choice' | 'staff' | 'arrival' | 'none'; allowMatureStudents: boolean }
+interface CharactersPayload { characters: CharacterSummary[]; max: number; sorting: 'random' | 'quiz' | 'choice' | 'staff' | 'arrival' | 'none'; allowMatureStudents: boolean; npcLooks?: { id: string; label: string }[] }
 /** One sitting under the Sorting Hat: the questions the school dealt this player. */
 interface SortingPaper { questions: { id: string; text: string; answers: { id: number; text: string }[] }[] }
 
@@ -313,7 +313,22 @@ on('sortingVerdict', (r) => hat?.verdict(r));
 
 function renderCreate(p: CharactersPayload) {
   clearScreenTimers();
-  const state = { firstName: '', lastName: '', gender: 'female', birthdate: '1879-09-01', mature: false, house: undefined as string | undefined };
+  const state = { firstName: '', lastName: '', gender: 'female', birthdate: '1879-09-01', mature: false, house: undefined as string | undefined, npcLook: '' };
+  /** Game characters the owner lets anyone be played as. Usually none, and then nothing is drawn. */
+  const npcLooks = p.npcLooks ?? [];
+  const npcChoice = () => {
+    const row = el('div', { class: 'toggle npc-looks' });
+    for (const [id, label] of [['', t('characters.create.ownLook')], ...npcLooks.map((l) => [l.id, l.label])] as [string, string][]) {
+      const b = el('button', { type: 'button', class: state.npcLook === id ? 'on' : '' }, label);
+      b.onclick = () => {
+        state.npcLook = id;
+        row.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+        send('npcPreview', { id });
+      };
+      row.append(b);
+    }
+    return el('div', { class: 'npc-choice' }, el('span', {}, t('characters.create.playAs')), row);
+  };
   const steps = [t('characters.create.stepWho'), t('characters.create.stepLook'), t(p.sorting === 'choice' ? 'characters.create.stepHouse' : 'characters.create.stepSorting'), t('characters.create.stepLetter')];
   const LOOK = 1;
   const HOUSE = 2;
@@ -435,6 +450,7 @@ function renderCreate(p: CharactersPayload) {
           header: el('div', { class: 'lg-header' },
             el('h2', {}, t('characters.create.lookTitle')),
             el('p', { class: 'lede' }, t('characters.create.lookLede', { name: state.firstName.trim() })),
+            npcLooks.length ? npcChoice() : null,
             stepper),
           actions: glassActions,
           error: err,
@@ -542,6 +558,7 @@ function renderCreate(p: CharactersPayload) {
     send('createCharacter', {
       firstName: state.firstName.trim(), lastName: state.lastName.trim(), gender: state.gender,
       birthdate: state.birthdate || undefined, matureStudent: state.mature || undefined, house: state.house,
+      npcLook: state.npcLook || undefined,
     });
   };
 

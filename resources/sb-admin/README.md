@@ -129,6 +129,7 @@ The session number is the one from `/id`. Most commands also take a Spell-Box id
 | `/givebroom <id> [broom]`, `/takebroom <id> [broom]`, `/brooms` | `admin.items` |
 | `/setyear <id> <1-7>` | `admin.school` |
 | `/sethouse <id> <house or none>` | `admin.school` |
+| `/npclook <id> <game character or none>` | `admin.character` |
 | `/setstage <id> student\|graduate` | `admin.school` |
 | `/setexam <id> owl\|newt <subject> <grade or none>` | `admin.school` |
 | `/removejob <id>` | `admin.jobs` |

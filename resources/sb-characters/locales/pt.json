@@ -46,6 +46,8 @@
   "characters.create.accept": "Aceitar e começar",
   "characters.create.lookTitle": "Diante do espelho",
   "characters.create.lookLede": "{name}, como o castelo vai conhecer você.",
+  "characters.create.playAs": "Jogar como",
+  "characters.create.ownLook": "A tua própria aparência",
   "characters.create.firstName": "Nome",
   "characters.create.lastName": "Sobrenome",
   "characters.create.firstPlaceholder": "Ada",

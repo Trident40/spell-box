@@ -72,6 +72,8 @@
   "core.characters.busy": "Chwileczkę, wciąż pracujemy nad twoją ostatnią prośbą.",
   "core.characters.savePending": "Ostatni zapis tej postaci jest jeszcze w drodze. Spróbuj ponownie za minutę.",
   "core.player.badLook": "Ten wygląd jest nieprawidłowy.",
+  "core.npcLook.off": "Wyglądy NPC są wyłączone na tym serwerze.",
+  "core.npcLook.notAllowed": "Ten serwer nie oferuje tego wyglądu.",
   "core.player.noJob": "Nie ma pracy o nazwie \"{name}\".",
   "core.player.noGang": "Nie ma gangu o nazwie \"{name}\".",
   "core.player.noGrade": "{name} nie ma stopnia {grade}.",

@@ -46,6 +46,8 @@
   "characters.create.accept": "Accepter et commencer",
   "characters.create.lookTitle": "Devant le miroir",
   "characters.create.lookLede": "{name}, tel que le château te connaîtra.",
+  "characters.create.playAs": "Jouer en",
+  "characters.create.ownLook": "Ta propre apparence",
   "characters.create.firstName": "Prénom",
   "characters.create.lastName": "Nom",
   "characters.create.firstPlaceholder": "Ada",

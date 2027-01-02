@@ -72,6 +72,8 @@
   "core.characters.busy": "รอสักครู่ ยังจัดการคำขอล่าสุดของคุณอยู่",
   "core.characters.savePending": "การบันทึกครั้งล่าสุดของตัวละครนี้ยังอยู่ระหว่างทาง ลองอีกครั้งในอีกหนึ่งนาที",
   "core.player.badLook": "รูปลักษณ์นั้นไม่ถูกต้อง",
+  "core.npcLook.off": "เซิร์ฟเวอร์นี้ปิดรูปลักษณ์ NPC อยู่",
+  "core.npcLook.notAllowed": "เซิร์ฟเวอร์นี้ไม่มีรูปลักษณ์นั้นให้ใช้",
   "core.player.noJob": "ไม่มีงานชื่อ \"{name}\"",
   "core.player.noGang": "ไม่มีแก๊งชื่อ \"{name}\"",
   "core.player.noGrade": "{name} ไม่มีระดับ {grade}",
