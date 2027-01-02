@@ -1,6 +1,6 @@
 {
   "name": "sb-spells",
-  "version": "0.2.39",
+  "version": "0.2.40",
   "private": true,
   "description": "Spell-Box spells: which spells a character knows, the spellbook, taught by lessons or by your own resources.",
   "license": "MIT",

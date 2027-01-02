@@ -1,6 +1,6 @@
 {
   "name": "sb-voicecast",
-  "version": "0.2.39",
+  "version": "0.2.40",
   "private": true,
   "description": "Spell-Box voice casting: say the incantation and your wand casts it.",
   "license": "MIT",
