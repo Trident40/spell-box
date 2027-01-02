@@ -23,7 +23,7 @@ I wanted something that actually *feels* like Hogwarts, not a city RP framework 
 
 Your exam results follow you too. Want to be an Auror? Better have decent N.E.W.T.s in Defence, Charms, Potions and Transfiguration.
 
-> 🧪 **Open beta.** Spell-Box is out and servers are running it. It's still moving fast, with a new build most weeks, so keep an eye on the [changelog](https://trident40.github.io/spell-box-docs/guide/changelog) when you update. Updating never overwrites your config files.
+> ✨ **New builds land most weeks.** The [changelog](https://trident40.github.io/spell-box-docs/guide/changelog) says what's in each one, and updating never overwrites your config files.
 
 ## What's in the box
 
