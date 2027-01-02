@@ -199,6 +199,14 @@ export async function register(sb: SpellBoxServerApi, options: AdminOptions = {}
     say(s, r.ok ? sb.i18n.t(s, 'admin.r.itemGiven') : r.error);
   });
 
+  // Brooms (and the game's other mounts) aren't satchel items, so they get their own commands.
+  cmd('givebroom', 'admin.cmd.givebroom', 'admin.items', (s, a) => run(s, 'mount', { target: a[0], mount: rest(a, 1) }));
+  cmd('takebroom', 'admin.cmd.takebroom', 'admin.items', (s, a) => run(s, 'mount', { target: a[0], mount: rest(a, 1), take: true }));
+  cmd('brooms', 'admin.cmd.brooms', 'admin.items', (s) => {
+    const list = admin.lists(['admin.items']).mounts;
+    say(s, list.length ? list.map((m) => `${m.label} (${m.id})`).join(', ') : sb.i18n.t(s, 'admin.e.noMounts'));
+  });
+
   /* ---- editing a character (the player card's Character section, typed) ---- */
 
   cmd('setyear', '/setyear <id> <1-7>', 'admin.school', (s, a) => run(s, 'year', { target: a[0], year: Number(a[1]) }));

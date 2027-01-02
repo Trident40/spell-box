@@ -4,6 +4,8 @@
  * ever talk to a Backend, so the same code works over game callbacks and over HTTP.
  */
 import { el, glyph, language, t, type Kid } from '@spellbox/ui-kit';
+import { closePickers, picker, pickerOpen, type Choice } from './picker.js';
+export { closePickers } from './picker.js';
 import type { ActionRecord, Activity, CharacterDetails, Context, Details, Lists, PlayerRow, ReportRecord, SearchRow } from './types.js';
 
 /** The staff screens' own text: admin.ui.<key>, in the language of whoever is looking. */
@@ -60,7 +62,7 @@ const houseName = (h: string) => { const key = `core.house.${h}`; const s = t(ke
 /** The server's picker lists, with safe defaults for anything an older server didn't send. */
 export function listsFrom(x: Partial<Lists>): Lists {
   return {
-    items: x.items ?? [], jobs: x.jobs ?? [], gangs: x.gangs ?? [], subjects: x.subjects ?? [], spells: x.spells ?? [], schoolRoles: x.schoolRoles ?? [],
+    items: x.items ?? [], mounts: x.mounts ?? [], jobs: x.jobs ?? [], gangs: x.gangs ?? [], subjects: x.subjects ?? [], spells: x.spells ?? [], schoolRoles: x.schoolRoles ?? [],
     defaultJob: x.defaultJob ?? 'unemployed', defaultGang: x.defaultGang ?? 'none',
     features: x.features ?? { school: false, spells: false, leveling: false },
   };
@@ -95,68 +97,113 @@ export interface Field {
   type?: 'text' | 'textarea' | 'number' | 'select' | 'chips';
   value?: string;
   placeholder?: string;
-  options?: { value: string; label: string }[];
+  /** For select (a dropdown) and chips. A dropdown's choices can carry a second line and a heading. */
+  options?: Choice[];
   required?: boolean;
-  /** For chips: also let them type their own. */
+  /** For chips and dropdowns: also let them type their own. */
   free?: boolean;
   hint?: string;
-  /** For text: suggestions to pick from as they type. */
-  suggest?: string[];
+  /** The choices depend on another field: a job's own ranks, what they hold when taking. */
+  from?: { field: string; options: (value: string) => Choice[]; value?: (value: string) => string | undefined };
+  /** Only asked while another field holds one of these values. */
+  when?: { field: string; is: string[] };
 }
 
-let suggestions = 0;
-
 let openDialogs = 0;
-export const dialogOpen = () => openDialogs > 0;
+export const dialogOpen = () => openDialogs > 0 || pickerOpen();
+
+interface Control { f: Field; row: HTMLElement; get: () => string; refresh?: (of: string) => void }
+
+/**
+ * The fields of a small form: dropdowns, chips, boxes. Fields can hang off each other (`from`,
+ * `when`), so picking a job swaps the ranks and picking "take" swaps the shelf for their satchel.
+ */
+export function fields(list: Field[]) {
+  const controls: Control[] = [];
+  const now = (name: string) => controls.find((c) => c.f.name === name)?.get() ?? list.find((f) => f.name === name)?.value ?? '';
+  const changed = (name: string) => {
+    for (const c of controls) {
+      if (c.f.from?.field === name) { c.refresh?.(now(name)); changed(c.f.name); }
+      if (c.f.when?.field === name) c.row.hidden = !c.f.when.is.includes(now(name));
+    }
+  };
+  const body = el('div', { class: 'sbx-fields' });
+  for (const f of list) {
+    let control: HTMLElement;
+    let get: () => string;
+    let refresh: Control['refresh'];
+    // What a field that hangs off another starts with: the other one's first value.
+    const lead = f.from ? (list.find((x) => x.name === f.from!.field)?.value ?? list.find((x) => x.name === f.from!.field)?.options?.[0]?.value ?? '') : '';
+    const options = f.from ? f.from.options(lead) : f.options ?? [];
+    if (f.type === 'textarea') {
+      const t = el('textarea', { rows: '3', maxlength: '500', placeholder: f.placeholder ?? '' }) as HTMLTextAreaElement;
+      t.value = f.value ?? '';
+      control = t;
+      get = () => t.value;
+    } else if (f.type === 'select') {
+      const p = picker({ choices: options, free: !!f.free, ...(f.value !== undefined ? { value: f.value } : {}), ...(f.placeholder ? { placeholder: f.placeholder } : {}), onChange: () => changed(f.name) });
+      control = p.root;
+      get = () => p.get();
+      if (f.from) refresh = (of) => p.choices(f.from!.options(of), f.from!.value?.(of));
+    } else if (f.type === 'chips') {
+      let picked = f.value ?? options[0]?.value ?? '';
+      const free = f.free ? el('input', { type: 'text', placeholder: f.placeholder ?? T('orType'), maxlength: '24' }) as HTMLInputElement : null;
+      const chips = el('div', { class: 'sbx-chips' });
+      const draw = (opts: Choice[]) => {
+        if (!opts.some((o) => o.value === picked) && !free?.value) picked = opts[0]?.value ?? '';
+        chips.replaceChildren(...opts.map((o) => {
+          const c = el('button', { type: 'button', class: `sbx-chip sb-ribbon${o.value === picked && !free?.value ? ' on' : ''}` }, o.label);
+          c.addEventListener('click', () => { picked = o.value; if (free) free.value = ''; chips.querySelectorAll('.sbx-chip').forEach((x) => x.classList.toggle('on', x === c)); changed(f.name); });
+          return c;
+        }), ...(free ? [free] : []));
+      };
+      draw(options);
+      free?.addEventListener('input', () => { if (free.value) chips.querySelectorAll('.sbx-chip').forEach((x) => x.classList.remove('on')); });
+      control = chips;
+      get = () => (free?.value.trim() || picked);
+      if (f.from) refresh = (of) => draw(f.from!.options(of));
+    } else {
+      const i = el('input', { type: f.type === 'number' ? 'number' : 'text', placeholder: f.placeholder ?? '', maxlength: '300' }) as HTMLInputElement;
+      i.value = f.value ?? '';
+      control = i;
+      get = () => i.value;
+    }
+    // Not a <label>: a click on the words would press the dropdown inside it.
+    const row = el('div', { class: 'sbx-field' }, el('span', { class: 'sbx-label' }, f.label), control, f.hint ? el('small', {}, f.hint) : null);
+    controls.push({ f, row, get, ...(refresh ? { refresh } : {}) });
+    body.append(row);
+  }
+  for (const c of controls) if (c.f.when) c.row.hidden = !c.f.when.is.includes(now(c.f.when.field));
+  return {
+    root: body,
+    /** The values, or the label of the first required field left empty. Hidden fields aren't asked for. */
+    read(): { values: Record<string, string> } | { missing: string } {
+      const values: Record<string, string> = {};
+      for (const c of controls) {
+        const v = c.get().trim();
+        if (c.f.required && !v && !c.row.hidden) return { missing: c.f.label };
+        values[c.f.name] = v;
+      }
+      return { values };
+    },
+    focus() { (body.querySelector('.sbx-field:not([hidden]) input, .sbx-field:not([hidden]) textarea, .sbx-field:not([hidden]) .sbx-pick') as HTMLElement | null)?.focus(); },
+  };
+}
 
 /** A small form in the middle of the screen. Resolves with the values, or null if they backed out. */
-export function ask(title: string, fields: Field[], opts: { confirm?: string; danger?: boolean; text?: string } = {}): Promise<Record<string, string> | null> {
+export function ask(title: string, list: Field[], opts: { confirm?: string; danger?: boolean; text?: string } = {}): Promise<Record<string, string> | null> {
   return new Promise((resolve) => {
     openDialogs++;
-    const values: Record<string, string> = {};
-    const inputs: { f: Field; get: () => string }[] = [];
-    const body = el('div', { class: 'sbx-fields' });
-    for (const f of fields) {
-      values[f.name] = f.value ?? '';
-      let control: HTMLElement;
-      if (f.type === 'textarea') {
-        const t = el('textarea', { rows: '3', maxlength: '500', placeholder: f.placeholder ?? '' }) as HTMLTextAreaElement;
-        t.value = f.value ?? '';
-        control = t;
-        inputs.push({ f, get: () => t.value });
-      } else if (f.type === 'select') {
-        const s = el('select', {}, ...(f.options ?? []).map((o) => el('option', { value: o.value }, o.label))) as HTMLSelectElement;
-        s.value = f.value ?? f.options?.[0]?.value ?? '';
-        control = s;
-        inputs.push({ f, get: () => s.value });
-      } else if (f.type === 'chips') {
-        let picked = f.value ?? f.options?.[0]?.value ?? '';
-        const free = f.free ? el('input', { type: 'text', placeholder: f.placeholder ?? T('orType'), maxlength: '24' }) as HTMLInputElement : null;
-        const chips = el('div', { class: 'sbx-chips' }, ...(f.options ?? []).map((o) => {
-          const c = el('button', { type: 'button', class: `sbx-chip sb-ribbon${o.value === picked ? ' on' : ''}` }, o.label);
-          c.addEventListener('click', () => { picked = o.value; if (free) free.value = ''; chips.querySelectorAll('.sbx-chip').forEach((x) => x.classList.toggle('on', x === c)); });
-          return c;
-        }), free);
-        free?.addEventListener('input', () => { if (free.value) chips.querySelectorAll('.sbx-chip').forEach((x) => x.classList.remove('on')); });
-        control = chips;
-        inputs.push({ f, get: () => (free?.value.trim() || picked) });
-      } else {
-        const list = f.suggest?.length ? el('datalist', { id: `sbx-suggest-${++suggestions}` }, ...f.suggest.map((v) => el('option', { value: v }))) : null;
-        const i = el('input', { type: f.type === 'number' ? 'number' : 'text', placeholder: f.placeholder ?? '', maxlength: '300', ...(list ? { list: list.id } : {}) }) as HTMLInputElement;
-        i.value = f.value ?? '';
-        control = list ? el('span', { class: 'sbx-suggest' }, i, list) : i;
-        inputs.push({ f, get: () => i.value });
-      }
-      body.append(el('label', { class: 'sbx-field' }, el('span', { class: 'sbx-label' }, f.label), control, f.hint ? el('small', {}, f.hint) : null));
-    }
+    const form = fields(list);
     const err = el('div', { class: 'sbx-err' });
     const go = btn(opts.confirm ?? T('confirm'), { kind: opts.danger ? 'danger' : 'gold' });
     const cancel = btn(T('cancel'), { kind: 'quiet' });
     const card = el('form', { class: `sbx-dialog${opts.danger ? ' danger' : ''}` },
-      el('h3', {}, title), opts.text ? el('p', { class: 'sbx-dialog-text' }, opts.text) : null, body, err, el('div', { class: 'sbx-dialog-actions' }, cancel, go));
+      el('h3', {}, title), opts.text ? el('p', { class: 'sbx-dialog-text' }, opts.text) : null, form.root, err, el('div', { class: 'sbx-dialog-actions' }, cancel, go));
     const veil = el('div', { class: 'sbx-veil' }, card);
     const done = (v: Record<string, string> | null) => {
       openDialogs--;
+      closePickers();
       veil.classList.add('out');
       document.removeEventListener('keydown', esc, true);
       setTimeout(() => veil.remove(), 180);
@@ -168,16 +215,13 @@ export function ask(title: string, fields: Field[], opts: { confirm?: string; da
     veil.addEventListener('mousedown', (e) => { if (e.target === veil) done(null); });
     card.addEventListener('submit', (e) => {
       e.preventDefault();
-      for (const { f, get } of inputs) {
-        const v = get().trim();
-        if (f.required && !v) { err.textContent = T('needed', { field: f.label }); return; }
-        values[f.name] = v;
-      }
-      done(values);
+      const r = form.read();
+      if ('missing' in r) { err.textContent = T('needed', { field: r.missing }); return; }
+      done(r.values);
     });
     go.type = 'submit';
     document.body.append(veil);
-    (body.querySelector('input, textarea, select') as HTMLElement | null)?.focus();
+    form.focus();
   });
 }
 
@@ -398,21 +442,20 @@ export function playerScreen(ctx: Context, q: { source?: number; accountId?: str
 
     const reason = (title: string, label = T('reason'), placeholder = '') => ask(title, [{ name: 'reason', label, type: 'textarea', required: true, placeholder }]);
 
-    const groups: [string, (HTMLElement | null)[]][] = [];
+    const groups: Group[] = [];
     if (online) {
-      groups.push([T('g.talk'), [
+      groups.push([T('g.actions'), [
         can('admin.dm') ? btn(T('a.message'), { icon: 'mail', onClick: async () => { const v = await ask(T('a.messageTitle', { name }), [{ name: 'text', label: T('a.message'), type: 'textarea', required: true }], { confirm: T('send') }); if (v) await act('dm', { target, text: v.text }); } }) : null,
-      ]]);
-      groups.push([T('g.move'), [
         can('admin.teleport') && inGame && !isSelf ? btn(T('a.goto'), { icon: 'pin', onClick: () => void act('goto', { target }) }) : null,
         can('admin.teleport') && inGame && !isSelf ? btn(T('a.bring'), { icon: 'bring', onClick: () => void act('bring', { target }) }) : null,
         can('admin.teleport') && !isSelf ? btn(T('a.sendBack'), { icon: 'back', onClick: () => void act('sendback', { target }), title: T('a.sendBackHint') }) : null,
         can('admin.spectate') && inGame && !isSelf ? btn(T('a.spectate'), { icon: 'eye', onClick: () => void act('spectate', { target }) }) : null,
         can('admin.freeze') && !isSelf ? btn(online.frozen ? T('a.unfreeze') : T('a.freeze'), { icon: 'snow', onClick: () => void act('freeze', { target, on: !online.frozen }) }) : null,
         can('admin.heal') ? btn(T('a.heal'), { icon: 'heart', onClick: () => void act('heal', { target }) }) : null,
-      ]]);
+      ], 'tiles small']);
       if (d.character) groups.push(...characterGroups(ctx, d.character, target!, name, act));
     }
+    const props = online && d.character ? characterProps(ctx, d.character, target!, act) : null;
     if (!isSelf) {
       groups.push([T('g.moderate'), [
         can('admin.warn') ? btn(T('a.warn'), { icon: 'alert', title: online ? '' : T('a.offlineWarn'), onClick: async () => { const v = await reason(T('a.warnTitle', { name }), T('a.warnWhat'), online ? T('a.warnHint') : T('a.offlineWarn')); if (v) await act('warn', { target, reason: v.reason }); } }) : null,
@@ -435,10 +478,15 @@ export function playerScreen(ctx: Context, q: { source?: number; accountId?: str
         can('admin.notes') && d.account ? btn(T('a.note'), { icon: 'note', onClick: async () => { const v = await ask(T('a.noteTitle', { name }), [{ name: 'text', label: T('a.noteLabel'), type: 'textarea', required: true }], { confirm: T('save') }); if (v) await act('note', { target: d.account!.spellboxId, text: v.text }); } }) : null,
       ]]);
     }
-    const actions = el('div', { class: 'sbx-actions' }, ...groups
-      .map(([title, bs]) => [title, bs.filter(Boolean)] as const)
+    const drawn = groups
+      .map(([title, bs, look]) => [title, bs.filter(Boolean), look] as const)
       .filter(([, bs]) => bs.length)
-      .map(([title, bs]) => el('div', { class: 'sbx-group' }, el('h4', {}, title), el('div', { class: 'sbx-btns' }, ...(bs as HTMLElement[])))));
+      .map(([title, bs, look]) => el('div', { class: `sbx-group${look ? ` ${look}` : ''}` }, el('h4', {}, title), el('div', { class: 'sbx-btns' }, ...(bs as HTMLElement[]))));
+    // The dropdowns (job, rank, house, year) sit right under the tiles, above the rest of the buttons.
+    const tiles = drawn.findIndex((g) => g.classList.contains('tiles') && !g.classList.contains('small'));
+    if (tiles > 0) drawn.unshift(...drawn.splice(tiles, 1));
+    if (props) drawn.splice(tiles >= 0 ? 1 : 0, 0, el('div', { class: 'sbx-group' }, el('h4', {}, T('g.set')), props));
+    const actions = el('div', { class: 'sbx-actions' }, ...drawn);
 
     const banNote = d.ban ? el('div', { class: 'sbx-callout bad' }, icon('gavel'), el('div', {},
       el('b', {}, d.ban.expiresAt ? T('card.bannedUntil', { date: when(d.ban.expiresAt) }) : T('card.bannedPerm')), el('div', {}, d.ban.reason),
@@ -457,7 +505,16 @@ export function playerScreen(ctx: Context, q: { source?: number; accountId?: str
     const devices = d.account?.devices.length ? el('div', { class: 'sbx-block' }, el('h3', {}, T('card.devices')),
       ...d.account.devices.map((dv) => el('div', { class: 'sbx-line' }, copyable(dv.arcaneId.slice(0, 12) + '…', () => o.copy(dv.arcaneId)), el('span', { class: 'sbx-dim' }, T('card.device', { linked: ago(dv.linkedAt), seen: ago(dv.lastSeen) }))))) : null;
 
-    root.replaceChildren(head, el('div', { class: 'sbx-scroll' }, banNote, actions, grid, history, chars, devices));
+    // The few things staff look for first, before any scrolling.
+    const ch = d.character;
+    const stat = (ic: string, text: string, title: string) => el('span', { class: 'sbx-stat', title }, icon(ic), el('b', {}, text));
+    const summary = ch ? el('div', { class: 'sbx-summary' },
+      stat('mortarboard', [ch.stage === 'student' ? T('f.student', { year: ch.year ?? '?' }) : T('f.graduate'), house(ch.house) ? houseName(ch.house) : ''].filter(Boolean).join(' · '), T('f.life')),
+      ch.job ? stat('case', ranked(ch.job), T('f.job')) : null,
+      ...Object.entries(ch.money).map(([k, v]) => stat(k === 'purse' ? 'coins' : 'key', v, accountName(k))),
+      ch.level ? stat('star', `${T('f.level')} ${ch.level.level}`, ch.level.title) : null) : null;
+
+    root.replaceChildren(head, el('div', { class: 'sbx-scroll' }, banNote, summary, actions, grid, history, chars, devices));
   }
 
   void load();
@@ -473,6 +530,30 @@ const GRADES = ['O', 'E', 'A', 'P', 'D', 'T'];
 const exams = (ctx: Context, r: Record<string, string>) => Object.entries(r).map(([id, g]) => `${ctx.subjects.find((x) => x.id === id)?.label ?? id} ${g}`).join(' · ');
 const ranked = (j: { label: string; gradeLabel: string }) => `${j.label}${j.gradeLabel && j.gradeLabel !== j.label ? ` · ${j.gradeLabel}` : ''}`;
 
+const accountName = (k: string) => (k === 'gringotts' ? 'Gringotts' : k[0]!.toUpperCase() + k.slice(1));
+/** The satchel's categories, in the order staff reach for them. */
+const CATEGORIES = ['food', 'potion', 'ingredient', 'tool', 'book', 'document', 'valuable', 'clothing', 'wand', 'misc'];
+const categoryName = (c: string) => { const key = `admin.ui.cat.${c}`; const s = t(key); return s === key ? c[0]!.toUpperCase() + c.slice(1) : s; };
+
+/** Every item the server has, under its kind, with the name a command would take beside it. */
+export function itemChoices(ctx: Lists): Choice[] {
+  const order = (c: string | undefined) => { const i = CATEGORIES.indexOf(c ?? 'misc'); return i < 0 ? CATEGORIES.length : i; };
+  return [...ctx.items].sort((a, b) => order(a.category) - order(b.category) || a.label.localeCompare(b.label))
+    .map((i) => ({ value: i.name, label: i.label, sub: i.name, group: categoryName(i.category ?? 'misc') }));
+}
+/** Brooms first, then whatever else the game lets you ride. */
+export function mountChoices(ctx: Lists): Choice[] {
+  return ctx.mounts.map((m) => ({ value: m.id, label: m.label, sub: m.id, group: m.broom ? T('pick.brooms') : T('pick.otherMounts') }));
+}
+/** Jobs (or groups) by name. The one nobody holds a rank in (unemployed) goes last. */
+export const rankedChoices = (list: Lists['jobs']): Choice[] => [...list].sort((a, b) => a.label.localeCompare(b.label))
+  .map((j) => ({ value: j.name, label: j.label, sub: j.grades.length > 1 ? T('pick.ranks', { count: j.grades.length }) : j.name }));
+/** One job's own ranks, lowest first, the boss's last. */
+export const gradeChoices = (list: Lists['jobs'], job: string): Choice[] => {
+  const grades = [...(list.find((j) => j.name === job)?.grades ?? [])].sort((a, b) => a.grade - b.grade);
+  return (grades.length ? grades : [{ grade: 0, label: '' }]).map((g) => ({ value: String(g.grade), label: g.label || T('pick.rankN', { grade: g.grade }), sub: String(g.grade) }));
+};
+
 /** The school record, level and spells, for the facts grid. */
 function characterFacts(ctx: Context, c: CharacterDetails): [string, Kid][] {
   const out: [string, Kid][] = [];
@@ -484,15 +565,59 @@ function characterFacts(ctx: Context, c: CharacterDetails): [string, Kid][] {
   if (c.school.roles.length) out.push([T('f.schoolRoles'), c.school.roles.join(', ')]);
   if (c.level) out.push([T('f.level'), `${c.level.level} (${c.level.title}) · ${c.level.xp.toLocaleString(language())} XP`]);
   if (c.spells) out.push([T('f.spells'), c.spells.length ? `${c.spells.length}: ${c.spells.join(', ')}` : '–']);
+  if (c.mounts?.length) out.push([T('f.brooms'), c.mounts.join(', ')]);
+  if (c.items?.length) out.push([T('f.satchel'), c.items.map((i) => `${i.label}${i.count > 1 ? ` × ${i.count}` : ''}`).join(', ')]);
   return out;
 }
 
 type Act = (action: string, input: Record<string, unknown>) => Promise<boolean>;
 
 /** The buttons that change a character, grouped the way staff think about them. */
-function characterGroups(ctx: Context, c: CharacterDetails, target: number | string, name: string, act: Act): [string, (HTMLElement | null)[]][] {
+/**
+ * The things about a character that are one pick from a list: job and rank, group, house, year.
+ * Each is a dropdown that shows what they have now; choosing something else changes it there and then.
+ */
+function characterProps(ctx: Context, c: CharacterDetails, target: number | string, act: Act): HTMLElement | null {
   const can = (p: string) => ctx.perms.has(p);
-  const groups: [string, (HTMLElement | null)[]][] = [];
+  const rows: HTMLElement[] = [];
+  const prop = (label: string, ...kids: (HTMLElement | null)[]) => el('div', { class: 'sbx-prop' }, el('span', { class: 'sbx-label' }, label), el('div', { class: 'sbx-prop-ctl' }, ...kids));
+
+  /** A job (or group) and its rank, side by side. A new job starts at its lowest rank. */
+  const rankedPair = (list: Lists['jobs'], now: { name: string; grade: number } | null, apply: (name: string, grade: number) => void) => {
+    const rank = picker({ choices: gradeChoices(list, now?.name ?? ''), value: String(now?.grade ?? 0), onChange: (g) => apply(what.get(), Number(g) || 0) });
+    const what = picker({
+      choices: rankedChoices(list), ...(now ? { value: now.name } : {}),
+      onChange: (name) => { const first = gradeChoices(list, name); rank.choices(first, first[0]?.value); apply(name, Number(first[0]?.value) || 0); },
+    });
+    return [what.root, rank.root];
+  };
+
+  if (can('admin.jobs') && ctx.jobs.length) {
+    const hasJob = !!c.job && c.job.name !== ctx.defaultJob;
+    const duty = hasJob ? el('button', { type: 'button', class: `sbx-switch${c.job!.onDuty ? ' on' : ''}`, title: T('f.onDuty'), 'aria-pressed': String(c.job!.onDuty) }, el('i'), el('span', {}, T('f.onDuty'))) : null;
+    duty?.addEventListener('click', () => void act('duty', { target, on: !c.job!.onDuty }));
+    rows.push(prop(T('f.job'), ...rankedPair(ctx.jobs, c.job, (job, grade) => void act('job', { target, job, grade })), duty));
+    if (ctx.gangs.length > 1) rows.push(prop(T('f.group'), ...rankedPair(ctx.gangs, c.gang, (gang, grade) => void act('gang', gang === ctx.defaultGang ? { target, remove: true } : { target, gang, grade }))));
+  }
+  if (can('admin.school')) {
+    const house = picker({
+      choices: [...HOUSES.map((h) => ({ value: h, label: houseName(h) })), { value: 'Unaffiliated', label: T('c.unsorted') }], value: c.house,
+      onChange: (h) => void act('house', { target, house: h }),
+    });
+    const year = picker({
+      choices: [1, 2, 3, 4, 5, 6, 7].map((y) => ({ value: String(y), label: T('pick.year', { year: y }) })), value: String(c.year ?? 1),
+      onChange: (y) => void act('year', { target, year: Number(y) }),
+    });
+    rows.push(prop(T('c.house'), house.root, year.root));
+  }
+  return rows.length ? el('div', { class: 'sbx-props' }, ...rows) : null;
+}
+
+type Group = [title: string, buttons: (HTMLElement | null)[], look?: string];
+
+function characterGroups(ctx: Context, c: CharacterDetails, target: number | string, name: string, act: Act): Group[] {
+  const can = (p: string) => ctx.perms.has(p);
+  const groups: Group[] = [];
   const student = c.stage === 'student';
   const doOptions = (...ops: [string, string][]) => ops.map(([value, key]) => ({ value, label: T(key) }));
 
@@ -518,22 +643,6 @@ function characterGroups(ctx: Context, c: CharacterDetails, target: number | str
 
   if (can('admin.school')) {
     groups.push([T('g.hogwarts'), [
-      btn(student ? T('c.yearN', { year: c.year ?? '?' }) : T('c.year'), {
-        icon: 'mortarboard', title: T('c.yearHint'), onClick: async () => {
-          const v = await ask(T('c.yearTitle', { name }), [
-            { name: 'year', label: T('c.year'), type: 'chips', value: String(c.year ?? 1), options: [1, 2, 3, 4, 5, 6, 7].map((y) => ({ value: String(y), label: String(y) })) },
-          ], { confirm: T('save'), text: student ? T('c.yearStudent') : T('c.yearGraduate') });
-          if (v) await act('year', { target, year: Number(v.year) });
-        },
-      }),
-      btn(T('c.house'), {
-        icon: 'sorting', onClick: async () => {
-          const v = await ask(T('c.houseTitle', { name }), [
-            { name: 'house', label: T('c.house'), type: 'chips', value: c.house, options: [...HOUSES.map((h) => ({ value: h, label: houseName(h) })), { value: 'Unaffiliated', label: T('c.unsorted') }] },
-          ], { confirm: T('save'), text: T('c.houseText') });
-          if (v) await act('house', { target, house: v.house });
-        },
-      }),
       btn(student ? T('c.graduate') : T('c.backToSchool'), {
         icon: student ? 'seal' : 'tower', onClick: async () => {
           const text = student ? T('c.graduateText') : T('c.backText', { year: Math.min(7, Math.max(1, c.year ?? 1)) });
@@ -551,16 +660,6 @@ function characterGroups(ctx: Context, c: CharacterDetails, target: number | str
           if (v) await act('exam', { target, kind: v.kind, subject: v.subject, grade: v.grade });
         },
       }),
-      ctx.features.school && student ? btn(T('f.housePoints'), {
-        icon: 'goblet', onClick: async () => {
-          const v = await ask(T('c.pointsTitle', { name, house: houseName(c.house) }), [
-            { name: 'op', label: T('do'), type: 'chips', options: doOptions(['give', 'c.award'], ['take', 'take']) },
-            { name: 'points', label: T('c.points'), type: 'number', value: '10', required: true },
-            { name: 'reason', label: T('c.pointsReason'), placeholder: T('c.pointsExample') },
-          ], { confirm: T('confirm'), text: T('c.pointsText') });
-          if (v) await act('points', { target, points: Math.abs(Number(v.points)) * (v.op === 'take' ? -1 : 1), reason: v.reason });
-        },
-      }) : null,
       student ? btn(T('c.schoolRole'), {
         icon: 'crown', onClick: async () => {
           const v = await ask(T('c.schoolRoleTitle', { name }), [
@@ -578,10 +677,13 @@ function characterGroups(ctx: Context, c: CharacterDetails, target: number | str
     magic.push(btn(T('f.spells'), {
       icon: 'wand', onClick: async () => {
         const known = c.spells ?? [];
+        const unknown = [...new Set(ctx.spells)].filter((x) => !known.includes(x)).sort();
         const v = await ask(T('c.spellsTitle', { name }), [
           { name: 'op', label: T('do'), type: 'chips', options: doOptions(['learn', 'c.teach'], ['forget', 'take']) },
-          { name: 'spell', label: T('c.spell'), required: true, placeholder: 'Lumos', suggest: [...new Set([...ctx.spells, ...known])].sort() },
-          { name: 'lesson', label: T('c.whenTeaching'), type: 'chips', value: 'no', options: doOptions(['no', 'c.justUnlock'], ['yes', 'c.playLesson']) },
+          // Teaching: every spell the school's lessons teach that they don't know yet (or type any other). Taking: what they know.
+          { name: 'spell', label: T('c.spell'), type: 'select', required: true, free: true, placeholder: T('pick.spell'),
+            from: { field: 'op', options: (op) => (op === 'forget' ? known : unknown).map((x) => ({ value: x, label: x })) } },
+          { name: 'lesson', label: T('c.whenTeaching'), type: 'chips', value: 'no', options: doOptions(['no', 'c.justUnlock'], ['yes', 'c.playLesson']), when: { field: 'op', is: ['learn'] } },
         ], { confirm: T('confirm'), text: known.length ? T('now', { what: `${known.length}: ${known.join(', ')}` }) : '' });
         if (v) await act('spell', { target, spell: v.spell, remove: v.op === 'forget', lesson: v.lesson === 'yes' });
       },
@@ -598,60 +700,56 @@ function characterGroups(ctx: Context, c: CharacterDetails, target: number | str
       },
     }));
   }
-  if (magic.length) groups.push([T('g.magic'), magic]);
+  const pointsBtn = can('admin.school') && ctx.features.school && student ? btn(T('f.housePoints'), {
+        icon: 'goblet', onClick: async () => {
+          const v = await ask(T('c.pointsTitle', { name, house: houseName(c.house) }), [
+            { name: 'op', label: T('do'), type: 'chips', options: doOptions(['give', 'c.award'], ['take', 'take']) },
+            { name: 'points', label: T('c.points'), type: 'number', value: '10', required: true },
+            { name: 'reason', label: T('c.pointsReason'), placeholder: T('c.pointsExample') },
+          ], { confirm: T('confirm'), text: T('c.pointsText') });
+          if (v) await act('points', { target, points: Math.abs(Number(v.points)) * (v.op === 'take' ? -1 : 1), reason: v.reason });
+        },
+      }) : null;
 
-  if (can('admin.jobs')) {
-    const jobOptions = ctx.jobs.flatMap((j) => (j.grades.length ? j.grades : [{ grade: 0, label: '' }]).map((g) => ({ value: `${j.name}:${g.grade}`, label: `${j.label}${g.label && g.label !== j.label ? ` · ${g.label}` : ''}${j.grades.length > 1 ? ` (${g.grade})` : ''}` })));
-    const gangOptions = ctx.gangs.flatMap((j) => (j.grades.length ? j.grades : [{ grade: 0, label: '' }]).map((g) => ({ value: `${j.name}:${g.grade}`, label: `${j.label}${g.label && g.label !== j.label ? ` · ${g.label}` : ''}` })));
-    const hasJob = !!c.job && c.job.name !== ctx.defaultJob;
-    groups.push([T('g.work'), [
-      btn(T('f.job'), {
-        icon: 'case', onClick: async () => {
-          const v = await ask(T('c.jobTitle', { name }), [
-            { name: 'job', label: T('c.jobAndGrade'), type: 'select', value: c.job ? `${c.job.name}:${c.job.grade}` : undefined, options: jobOptions },
-          ], { confirm: T('save'), text: `${c.job ? `${T('now', { what: ranked(c.job) })} ` : ''}${T('c.jobText')}` });
-          if (v) { const [job, grade] = v.job!.split(':'); await act('job', { target, job, grade: Number(grade) }); }
-        },
-      }),
-      hasJob ? btn(T('c.removeJob'), {
-        icon: 'close', onClick: async () => {
-          if (await confirmIt(T('c.removeJobTitle', { name }), T('c.removeJobText', { job: ranked(c.job!) }), T('c.removeJob'))) await act('job', { target, remove: true });
-        },
-      }) : null,
-      hasJob ? btn(c.job!.onDuty ? T('c.offDuty') : T('f.onDuty'), { icon: 'clock', onClick: () => void act('duty', { target, on: !c.job!.onDuty }) }) : null,
-      gangOptions.length > 1 ? btn(T('f.group'), {
-        icon: 'users', onClick: async () => {
-          const v = await ask(T('c.groupTitle', { name }), [
-            { name: 'gang', label: T('c.groupAndRank'), type: 'select', value: c.gang ? `${c.gang.name}:${c.gang.grade}` : undefined, options: gangOptions },
-          ], { confirm: T('save') });
-          if (v) { const [gang, grade] = v.gang!.split(':'); await act('gang', gang === ctx.defaultGang ? { target, remove: true } : { target, gang, grade: Number(grade) }); }
-        },
-      }) : null,
-    ]]);
-  }
-
-  groups.push([T('g.money'), [
-    can('admin.money') ? btn(T('f.money'), {
-      icon: 'coins', onClick: async () => {
-        const v = await ask(T('c.moneyTitle', { name }), [
-          { name: 'op', label: T('do'), type: 'chips', options: doOptions(['give', 'give'], ['take', 'take'], ['set', 'c.setTo']) },
-          { name: 'account', label: T('c.account'), type: 'chips', options: Object.keys(c.money).map((k) => ({ value: k, label: k === 'gringotts' ? 'Gringotts' : k[0]!.toUpperCase() + k.slice(1) })) },
-          { name: 'amount', label: T('c.amount'), required: true, placeholder: '5g 3s 2k' },
-        ], { confirm: T('confirm'), text: T('now', { what: Object.entries(c.money).map(([k, m]) => `${k} ${m}`).join(' · ') }) });
-        if (v) await act('money', { target, account: v.account, amount: v.amount, op: v.op });
-      },
-    }) : null,
+  const held = c.items ?? [];
+  const mine = c.mounts ?? [];
+  // Everything that is handed over or taken back, as tiles at the top of the card.
+  groups.unshift([T('g.give'), [
     can('admin.items') ? btn(T('c.item'), {
       icon: 'box', onClick: async () => {
         const v = await ask(T('c.itemTitle', { name }), [
           { name: 'op', label: T('do'), type: 'chips', options: doOptions(['give', 'give'], ['take', 'take']) },
-          { name: 'item', label: T('c.item'), type: 'select', options: ctx.items.map((i) => ({ value: i.name, label: `${i.label} (${i.name})` })) },
+          // Giving: everything the server has. Taking: what is in their satchel, with how many.
+          { name: 'item', label: T('c.item'), type: 'select', required: true, placeholder: T('pick.item'),
+            from: { field: 'op', options: (op) => (op === 'take' ? held.map((i) => ({ value: i.name, label: i.label, sub: `× ${i.count}` })) : itemChoices(ctx)) } },
           { name: 'count', label: T('c.howMany'), type: 'number', value: '1' },
-        ], { confirm: T('confirm') });
+        ], { confirm: T('confirm'), text: T('c.itemText', { count: held.reduce((n, i) => n + i.count, 0) }) });
         if (v) await act('item', { target, item: v.item, count: Number(v.count) || 1, take: v.op === 'take' });
       },
     }) : null,
-  ]]);
+    can('admin.money') ? btn(T('f.money'), {
+      icon: 'coins', onClick: async () => {
+        const v = await ask(T('c.moneyTitle', { name }), [
+          { name: 'op', label: T('do'), type: 'chips', options: doOptions(['give', 'give'], ['take', 'take'], ['set', 'c.setTo']) },
+          { name: 'account', label: T('c.account'), type: 'chips', options: Object.keys(c.money).map((k) => ({ value: k, label: accountName(k) })) },
+          { name: 'amount', label: T('c.amount'), required: true, placeholder: '5g 3s 2k', hint: T('c.amountHint') },
+        ], { confirm: T('confirm'), text: T('now', { what: Object.entries(c.money).map(([k, m]) => `${k} ${m}`).join(' · ') }) });
+        if (v) await act('money', { target, account: v.account, amount: v.amount, op: v.op });
+      },
+    }) : null,
+    can('admin.items') && ctx.mounts.length ? btn(T('c.broom'), {
+      icon: 'broom', onClick: async () => {
+        const v = await ask(T('c.broomTitle', { name }), [
+          { name: 'op', label: T('do'), type: 'chips', options: doOptions(['give', 'give'], ...(mine.length ? [['take', 'take'] as [string, string]] : [])) },
+          { name: 'mount', label: T('c.broom'), type: 'select', required: true, placeholder: T('pick.broom'),
+            from: { field: 'op', options: (op) => (op === 'take' ? mine.map((m) => ({ value: m, label: m })) : mountChoices(ctx)) } },
+        ], { confirm: T('confirm'), text: mine.length ? T('now', { what: mine.join(', ') }) : T('c.broomText') });
+        if (v) await act('mount', { target, mount: v.mount, take: v.op === 'take' });
+      },
+    }) : null,
+    ...magic,
+    pointsBtn,
+  ], 'tiles']);
   return groups;
 }
 
@@ -737,6 +835,137 @@ export function reportsScreen(ctx: Context, onOpen: (q: { source?: number; accou
 const linkTo = (text: string, go: () => void) => { const a = el('button', { type: 'button', class: 'sbx-link' }, text); a.addEventListener('click', go); return a; };
 
 /* =====================================================================================
+ * Give: anything the server has, to anyone in play
+ * ===================================================================================== */
+
+interface GiveKind { id: string; icon: string; label: string; fields: Field[]; run: (v: Record<string, string>) => [action: string, input: Record<string, unknown>] }
+
+/** What this staff member can hand out on this server, each with the form that asks for it. */
+function giveKinds(ctx: Context): GiveKind[] {
+  const can = (p: string) => ctx.perms.has(p);
+  const kinds: GiveKind[] = [];
+  if (can('admin.items') && ctx.items.length) kinds.push({
+    id: 'item', icon: 'box', label: T('c.item'),
+    fields: [
+      { name: 'item', label: T('c.item'), type: 'select', required: true, placeholder: T('pick.item'), options: itemChoices(ctx) },
+      { name: 'count', label: T('c.howMany'), type: 'chips', free: true, placeholder: T('give.other'), value: '1', options: ['1', '5', '10', '25', '100'].map((n) => ({ value: n, label: n })) },
+    ],
+    run: (v) => ['item', { item: v.item, count: Number(v.count) || 1 }],
+  });
+  if (can('admin.money')) kinds.push({
+    id: 'money', icon: 'coins', label: T('f.money'),
+    fields: [
+      { name: 'account', label: T('c.account'), type: 'chips', options: ['purse', 'gringotts'].map((k) => ({ value: k, label: accountName(k) })) },
+      { name: 'amount', label: T('c.amount'), type: 'chips', free: true, placeholder: '5g 3s 2k', value: '10g', options: ['1g', '10g', '50g', '100g', '1000g'].map((n) => ({ value: n, label: n })), hint: T('c.amountHint') },
+    ],
+    run: (v) => ['money', { account: v.account, amount: v.amount, op: 'give' }],
+  });
+  if (can('admin.items') && ctx.mounts.length) kinds.push({
+    id: 'mount', icon: 'broom', label: T('c.broom'),
+    fields: [{ name: 'mount', label: T('c.broom'), type: 'select', required: true, placeholder: T('pick.broom'), options: mountChoices(ctx) }],
+    run: (v) => ['mount', { mount: v.mount }],
+  });
+  if (can('admin.spells') && ctx.features.spells) kinds.push({
+    id: 'spell', icon: 'wand', label: T('c.spell'),
+    fields: [
+      { name: 'spell', label: T('c.spell'), type: 'select', required: true, free: true, placeholder: T('pick.spell'), options: [...new Set(ctx.spells)].sort().map((x) => ({ value: x, label: x })) },
+      { name: 'lesson', label: T('c.whenTeaching'), type: 'chips', value: 'no', options: [{ value: 'no', label: T('c.justUnlock') }, { value: 'yes', label: T('c.playLesson') }] },
+    ],
+    run: (v) => ['spell', { spell: v.spell, lesson: v.lesson === 'yes' }],
+  });
+  if (can('admin.jobs') && ctx.jobs.length) kinds.push({
+    id: 'job', icon: 'case', label: T('f.job'),
+    fields: [
+      { name: 'job', label: T('f.job'), type: 'select', options: rankedChoices(ctx.jobs) },
+      { name: 'grade', label: T('c.rank'), type: 'select', from: { field: 'job', options: (job) => gradeChoices(ctx.jobs, job) } },
+    ],
+    run: (v) => ['job', { job: v.job, grade: Number(v.grade) || 0 }],
+  });
+  if (can('admin.level') && ctx.features.leveling) kinds.push({
+    id: 'xp', icon: 'star', label: 'XP',
+    fields: [{ name: 'value', label: 'XP', type: 'chips', free: true, placeholder: T('give.other'), value: '500', options: ['100', '500', '1000', '5000', '25000'].map((n) => ({ value: n, label: n })) }],
+    run: (v) => ['level', { mode: 'add', value: Number(v.value) }],
+  });
+  if (can('admin.school') && ctx.features.school) kinds.push({
+    id: 'points', icon: 'goblet', label: T('f.housePoints'),
+    fields: [
+      { name: 'points', label: T('c.points'), type: 'chips', free: true, placeholder: T('give.other'), value: '10', options: ['5', '10', '25', '50'].map((n) => ({ value: n, label: n })) },
+      { name: 'reason', label: T('c.pointsReason'), placeholder: T('c.pointsExample') },
+    ],
+    run: (v) => ['points', { points: Math.abs(Number(v.points)), reason: v.reason }],
+  });
+  return kinds;
+}
+
+/** Whether this staff member can hand anything out at all (the Give tab is hidden when not). */
+export const canGive = (ctx: Context) => giveKinds(ctx).length > 0;
+
+/**
+ * One screen to hand things out: who, what kind of thing, which one, how much. Everything is
+ * picked from what the server really has, and the screen stays put so ten people can be given
+ * the same thing one after another.
+ */
+export function giveScreen(ctx: Context, onChanged: () => void) {
+  const kinds = giveKinds(ctx);
+  let kind = kinds[0];
+  let form = kind ? fields(kind.fields) : null;
+  let busy = false;
+  const who = picker({ choices: [], placeholder: T('give.nobody') });
+  const formBox = el('div', { class: 'sbx-give-form' });
+  const done = el('div', { class: 'sbx-list sbx-give-done' });
+  const tiles = el('div', { class: 'sbx-tiles' }, ...kinds.map((k) => {
+    const b = el('button', { type: 'button', class: `sbx-tile${k === kind ? ' on' : ''}`, 'data-kind': k.id }, icon(k.icon), el('span', {}, k.label));
+    b.addEventListener('click', () => { kind = k; tiles.querySelectorAll('.sbx-tile').forEach((x) => x.classList.toggle('on', x === b)); draw(); });
+    return b;
+  }));
+  const go = btn(T('give'), { kind: 'gold', icon: 'check', onClick: () => void give() });
+  function draw() {
+    form = kind ? fields(kind.fields) : null;
+    formBox.replaceChildren(...(form ? [form.root] : []));
+  }
+
+  async function give() {
+    if (busy || !kind || !form) return;
+    const target = who.get();
+    if (!target) { toast(T('give.pickSomeone'), false); return; }
+    const r = form.read();
+    if ('missing' in r) { toast(T('needed', { field: r.missing }), false); return; }
+    const [action, input] = kind.run(r.values);
+    busy = true; go.disabled = true;
+    try {
+      const res = await ctx.backend.act(action, { ...input, target: Number(target) });
+      told(res);
+      if (res.ok) {
+        done.prepend(el('div', { class: 'sbx-act' }, icon('check'), el('span', { class: 'sbx-act-text' }, res.message)));
+        while (done.children.length > 6) done.lastElementChild!.remove();
+        onChanged();
+      }
+    } finally { busy = false; go.disabled = false; }
+  }
+
+  async function load() {
+    const page = await ctx.backend.players({ limit: 200 }).catch(() => null);
+    const rows = (page?.rows ?? []).filter((p) => p.character);
+    // Yourself first: most of the time staff are kitting themselves out.
+    rows.sort((a, b) => Number(b.source === ctx.self) - Number(a.source === ctx.self) || a.character!.name.localeCompare(b.character!.name));
+    who.choices(rows.map((p) => ({ value: String(p.source), label: p.source === ctx.self ? `${p.character!.name} (${T('give.you')})` : p.character!.name, sub: `#${p.session} · ${p.nickname}` })), who.get() || String(rows[0]?.source ?? ''));
+  }
+
+  draw();
+  const root = el('section', { class: 'sbx-screen sbx-give' },
+    el('div', { class: 'sbx-row-head' }, el('h2', {}, T('give.title'))),
+    el('p', { class: 'sbx-hint' }, T('give.hint')),
+    ...(kinds.length ? [
+      el('div', { class: 'sbx-field' }, el('span', { class: 'sbx-label' }, T('give.who')), who.root),
+      el('div', { class: 'sbx-field' }, el('span', { class: 'sbx-label' }, T('give.what')), tiles),
+      formBox,
+      el('div', { class: 'sbx-btns sbx-give-go' }, go),
+      done,
+    ] : [el('div', { class: 'sbx-empty' }, T('give.nothing'))]));
+  return { root, load: () => void load(), /** Open on one player (from their card). */ target(source: number) { void load().then(() => who.set(String(source))); } };
+}
+
+/* =====================================================================================
  * Server controls
  * ===================================================================================== */
 
@@ -771,13 +1000,12 @@ export function serverScreen(ctx: Context, refresh: () => void) {
   if (can('admin.world')) {
     const hour = el('input', { type: 'number', min: '0', max: '23', placeholder: 'hh' }) as HTMLInputElement;
     const minute = el('input', { type: 'number', min: '0', max: '59', placeholder: 'mm' }) as HTMLInputElement;
-    const weather = el('input', { type: 'text', placeholder: T('server.weather'), list: 'sbx-weather' }) as HTMLInputElement;
-    const dl = el('datalist', { id: 'sbx-weather' }, ...ctx.weather.map((w) => el('option', { value: w })));
+    const weather = picker({ choices: ctx.weather.map((w) => ({ value: w, label: w })), value: '', free: true, placeholder: T('server.weather') });
     const presets: [string, number][] = [['dawn', 6], ['noon', 12], ['dusk', 19], ['night', 23]];
     blocks.push(el('div', { class: 'sbx-block' }, el('h3', {}, icon('sun'), T('server.world')), clockInfo,
       el('div', { class: 'sbx-inline' }, hour, el('span', {}, ':'), minute, btn(T('server.setTime'), { onClick: async () => { if (told(await ctx.backend.act('time', { hour: Number(hour.value), minute: Number(minute.value || 0) }))) refresh(); } })),
       el('div', { class: 'sbx-btns' }, ...presets.map(([n, h]) => btn(T(`server.${n}`), { kind: 'quiet', onClick: async () => { if (told(await ctx.backend.act('time', { hour: h, minute: 0 }))) refresh(); } }))),
-      el('div', { class: 'sbx-inline' }, weather, dl, btn(T('server.setWeather'), { onClick: async () => { if (weather.value.trim() && told(await ctx.backend.act('weather', { weather: weather.value }))) refresh(); } })),
+      el('div', { class: 'sbx-inline' }, weather.root, btn(T('server.setWeather'), { onClick: async () => { if (weather.get().trim() && told(await ctx.backend.act('weather', { weather: weather.get() }))) refresh(); } })),
       el('p', { class: 'sbx-hint' }, T('server.schoolClock'))));
   }
   if (!blocks.length) blocks.push(el('div', { class: 'sbx-empty' }, T('server.nothing')));

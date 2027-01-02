@@ -63,9 +63,6 @@ body.menu-open::before { content: ''; position: fixed; inset: 0; background: lin
 .adm-card .sbx-detail-head { padding-right: 2px; }
 .adm-card .sbx-avatar { width: 56px; height: 56px; font-size: 21px; border-color: var(--house, var(--gold)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--house, var(--gold)) 14%, transparent), 0 0 24px color-mix(in srgb, var(--house, var(--gold)) 25%, transparent); }
 .adm-card .sbx-detail-name h2 { font-size: 21px; }
-.adm-card .sbx-group { padding: 10px 12px 12px; border-radius: 8px; background: var(--sbx-card); border: 1px solid rgba(212,175,55,.09); }
-.adm-card .sbx-group h4 { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.adm-card .sbx-group h4::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, var(--sbx-line), transparent); }
 .adm-card .sbx-btns .sbx-btn { flex: 1 1 auto; }
 .adm-card .sbx-facts { font-size: 15.5px; gap: 6px 18px; }
 .adm-card .sbx-facts dt { font-family: var(--display); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; padding-top: 3px; }
@@ -120,6 +117,24 @@ body.menu-open::before { content: ''; position: fixed; inset: 0; background: lin
 .adm-quick { margin-top: 2px; }
 .adm-quick .sbx-btn[hidden] { display: none; }
 .adm-foot { margin: 2px 0 0; text-align: center; font-size: 14px; }
+
+/* ---------- the layout: a rail of tabs down the left, the page beside it ---------- */
+.adm-panel { width: clamp(500px, 30vw, 600px); display: grid; grid-template: auto minmax(0, 1fr) / 82px minmax(0, 1fr); overflow: hidden; }
+.adm-head { grid-column: 1 / -1; padding: 16px 16px 14px 20px; border-bottom: 1px solid var(--sbx-line); background: linear-gradient(180deg, rgba(212,175,55,.07), transparent); }
+.adm-tabs { flex-direction: column; gap: 4px; padding: 12px 8px; border-bottom: 0; border-right: 1px solid var(--sbx-line); background: rgba(0,0,0,.22); overflow-y: auto; scrollbar-width: none; }
+.adm-tabs::-webkit-scrollbar { display: none; }
+.adm-tab { flex: none; box-sizing: border-box; width: 100%; padding: 10px 2px 9px; border-radius: 8px; font-size: 9.5px; letter-spacing: .08em; border: 1px solid transparent; }
+.adm-tab .ic { width: 22px; height: 22px; }
+.adm-tab.on { color: var(--gold-hi); background: linear-gradient(180deg, rgba(212,175,55,.17), rgba(212,175,55,.05)); border-color: rgba(212,175,55,.3); box-shadow: inset 0 0 16px rgba(212,175,55,.06); }
+.adm-tab.on::after { left: -9px; right: auto; top: 22%; bottom: 22%; width: 3px; height: auto; border-radius: 0 3px 3px 0; }
+.adm-tab .badge { top: 3px; right: 8px; }
+.adm-body { padding: 18px 16px 20px 18px; }
+.adm-card { width: clamp(500px, 30vw, 600px); }
+.adm-card .sbx-scroll { gap: 18px; padding-top: 16px; }
+.adm-card .sbx-facts { background: rgba(0,0,0,.2); border-color: rgba(212,175,55,.12); border-radius: 8px; }
+.sbx-screen > .sbx-row-head:first-child { margin-top: 0; }
+.sbx-screen h2 { font-size: 15px; }
+.sbx-player { border-radius: 8px; }
 
 /* Bigger screens: the same layout, a size up, so it reads from the sofa at 1440p and 4K. */
 @media (min-height: 1300px) { #staff, .sbx-veil > .sbx-dialog, .sbx-toasts { zoom: 1.2; } }

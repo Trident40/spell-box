@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { waitForSpellBox, reportServerError } from '@spellbox/sdk';
 import { register, type AdminWorld, type DoorWorld } from './register.js';
+import type { MountWorld } from './mounts.js';
 
 const resourceDir = path.resolve(__dirname, '..');
 const warn = (what: string, e: unknown) => console.warn(`[sb-admin] ${what}: ${(e as Error)?.message ?? e}`);
@@ -64,6 +65,41 @@ const world: AdminWorld = {
     safe('stopping the process', () => process.exit(0), undefined);
   },
 };
+
+/** One inventory change, answered as what went wrong (or null). The game calls back when its own inventory has taken it. */
+const settle = (what: string, fn: (done: (e: { code?: string; message?: string } | null) => void) => void) => new Promise<string | null>((resolve) => {
+  const t = setTimeout(() => resolve('the game took too long to answer'), 15_000);
+  const done = (problem: string | null) => { clearTimeout(t); resolve(problem); };
+  try { fn((e) => done(e ? `${e.code ?? 'failed'}${e.message ? `: ${e.message}` : ''}` : null)); } catch (e) { warn(what, e); done((e as Error)?.message ?? String(e)); }
+});
+
+/** Brooms and mounts sit in the game's own inventory. Older servers have no catalog: then giving one says so. */
+const mounts: MountWorld | undefined = typeof InventoryCatalog === 'undefined' ? undefined : {
+  list: () => safe('listing mounts', () => InventoryCatalog.list({ kind: 'mount' }).map((d) => ({ id: d.itemId, type: d.itemType })), []),
+  owned: (source) => safe('reading mounts', () => PlayerManager.getById(source)?.inventory.list().filter((r) => r.kind === 'mount').map((r) => r.itemId) ?? null, null),
+  async give(source, id) {
+    const p = PlayerManager.getById(source);
+    if (!p) return 'not connected';
+    const problem = await settle('giving a mount', (done) => p.inventory.give(id, 1, {}, (e) => done(e)));
+    if (problem) return problem;
+    // Into the hand, not the cupboard: the game rides whatever sits in the active holder. Best effort.
+    const row = safe('reading mounts', () => p.inventory.list().find((r) => r.kind === 'mount' && r.itemId.toLowerCase() === id.toLowerCase()), undefined);
+    const pair = row ? safe('reading mount holders', () => InventoryCatalog.holderPair(row.holder), null) : null;
+    if (row && pair && row.holder.toLowerCase() === pair.storageHolder.toLowerCase()) {
+      const moved = await settle('equipping a mount', (done) => p.inventory.move(row.itemId, { fromHolder: pair.storageHolder, toHolder: pair.activeHolder }, (e) => done(e)));
+      if (moved) console.warn(`[sb-admin] ${id} was given to ${source} but not equipped: ${moved}`);
+    }
+    return null;
+  },
+  async take(source, id) {
+    const p = PlayerManager.getById(source);
+    if (!p) return 'not connected';
+    const row = safe('reading mounts', () => p.inventory.list().find((r) => r.kind === 'mount' && r.itemId.toLowerCase() === id.toLowerCase()), undefined);
+    if (!row) return null;
+    return settle('taking a mount', (done) => p.inventory.remove(row.itemId, row.count, { variation: row.variation, unique: row.unique }, (e) => done(e)));
+  },
+};
+if (mounts) world.mounts = mounts;
 
 /** The game's doors. Older servers have no Doors: then /doors and /door say so. */
 const doors: DoorWorld | undefined = typeof Doors === 'undefined' ? undefined : {

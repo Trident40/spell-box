@@ -16,6 +16,8 @@ Press **F7** (or type `/admin`). You get a panel on the left with tabs:
   message, go to, bring, send back, spectate, freeze, heal, warn, kick, ban, note, plus everything
   to edit their character (see below). Their details and full history sit underneath. After a
   "go to", a **Return** button on Main puts you back where you were.
+- **Give**: hand items, money, brooms, spells, a job, XP or house points to anyone in play, all
+  picked from dropdowns of what the server has.
 - **Reports**: what players sent with `/report`. Take one so the others know you've got it, then
   close it with a note (the player gets told).
 - **History**: every ban, warn, kick, note and character edit, searchable. Active bans have a filter
@@ -29,13 +31,25 @@ Warnings aren't just a chat line. The player gets a big box in the middle of the
 sit through for a few seconds and then click "I understand". If they were offline, it's waiting for
 them next time they join. Frozen players get a little bar at the top so they know why they can't move.
 
-The card can also change pretty much anything about a character that's in play: name and details,
-school year, house, student or graduate, O.W.L.s and N.E.W.T.s, house points, school roles, spells,
-level, job and grade (any job, requirements skipped), remove job, duty, group, money (give, take or
-set) and items (give or take). These are overrides, so the school's rules don't get in the way. Every
-change goes in the Log tab and is saved on the player's record as an edit (`E-...`) with the before
-and after, so it's still there after a restart. Typed versions: `/setyear`, `/sethouse`, `/setstage`,
-`/setexam`, `/removejob`, `/setname`, `/charselect`, `/setmoney`, `/takeitem`.
+The card can also change pretty much anything about a character that's in play. **Give and take**
+tiles at the top cover items, money, brooms, spells, level and house points. Under them, dropdowns
+show their job and rank, group, house and year: pick something else and it changes there and then
+(any job, requirements skipped). The rest is buttons: name and details, student or graduate,
+O.W.L.s and N.E.W.T.s, school roles. These are overrides, so the school's rules don't get in the
+way. Every change goes in the Log tab and is saved on the player's record as an edit (`E-...`) with
+the before and after, so it's still there after a restart. Typed versions: `/setyear`, `/sethouse`,
+`/setstage`, `/setexam`, `/removejob`, `/setname`, `/charselect`, `/setmoney`, `/takeitem`,
+`/givebroom`, `/takebroom`.
+
+The **Give** tab hands anything to anyone in play: who, what (item, money, broom, spell, job, XP,
+house points), which one, Give. Every list in the menu is a dropdown filled from what the server
+really has (items from every resource, your jobs and their ranks, the spells your lessons teach,
+the game's brooms), with a search box on the long ones. They're drawn by the page itself, because
+the game's web view doesn't open the browser's own `<select>` lists.
+
+Brooms live in the game's own inventory, which starts empty at every connect, so sb-admin keeps
+what staff gave on the character (metadata `admin:mounts`) and puts it back when the character is
+loaded. `/brooms` lists what the game has.
 
 Spectate glides your camera along behind someone. Backspace (or `/spectate` again) stops it and puts
 you back where you were.
@@ -112,6 +126,7 @@ The session number is the one from `/id`. Most commands also take a Spell-Box id
 | `/setmoney <id> purse\|gringotts <amount>` | `admin.money` |
 | `/giveitem <id> <item> [count]` | `admin.items` |
 | `/takeitem <id> <item> [count]` | `admin.items` |
+| `/givebroom <id> [broom]`, `/takebroom <id> [broom]`, `/brooms` | `admin.items` |
 | `/setyear <id> <1-7>` | `admin.school` |
 | `/sethouse <id> <house or none>` | `admin.school` |
 | `/setstage <id> student\|graduate` | `admin.school` |

@@ -5,7 +5,7 @@
 import { el, glyph, on, onLanguage, send, t, useLocales } from '@spellbox/ui-kit';
 import { locales } from '../locales/index.js';
 import {
-  activityScreen, ago, btn, dialogOpen, historyScreen, icon, playerScreen, playersScreen, reportsScreen, serverScreen, told, toast, listsFrom, type ServerState,
+  activityScreen, ago, btn, canGive, closePickers, dialogOpen, giveScreen, historyScreen, icon, playerScreen, playersScreen, reportsScreen, serverScreen, told, toast, listsFrom, type ServerState,
 } from '../shared/screens.js';
 import type { Backend, Context, Lists, ReportRecord } from '../shared/types.js';
 
@@ -78,6 +78,7 @@ let screens: {
   reports: ReturnType<typeof reportsScreen>;
   server: ReturnType<typeof serverScreen>;
   activity: ReturnType<typeof activityScreen>;
+  give: ReturnType<typeof giveScreen>;
 } | null = null;
 let card: ReturnType<typeof playerScreen> | null = null;
 const cardBox = el('aside', { class: 'adm-card' });
@@ -89,6 +90,7 @@ let poll = 0;
 const TABS: [id: string, icon: string, label: string, perm: string | null][] = [
   ['home', 'home', 'admin.menu.tab.home', null],
   ['players', 'users', 'admin.menu.tab.players', 'admin.players'],
+  ['give', 'hand', 'admin.menu.tab.give', 'give'],
   ['reports', 'flag', 'admin.menu.tab.reports', 'admin.reports'],
   ['history', 'clock', 'admin.menu.tab.history', 'admin.history'],
   ['activity', 'wand', 'admin.menu.tab.activity', 'admin.history'],
@@ -108,8 +110,9 @@ function build(s: MenuState) {
     reports: reportsScreen(ctx, openCard),
     server: serverScreen(ctx, () => void refresh()),
     activity: activityScreen(ctx),
+    give: giveScreen(ctx, () => void refresh()),
   };
-  const shown = TABS.filter(([, , , p]) => !p || perms.has(p));
+  const shown = TABS.filter(([, , , p]) => !p || (p === 'give' ? canGive(ctx!) : perms.has(p)));
   visibleTabs = shown.map(([id]) => id);
   if (!visibleTabs.includes(tab)) tab = 'home';
   tabs.replaceChildren(...shown.map(([id, ic, key], i) => {
@@ -153,10 +156,12 @@ function show(id: string) {
   tab = id;
   tabs.querySelectorAll<HTMLElement>('.adm-tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === id));
   if (!screens) return;
-  const pick: Record<string, HTMLElement> = { home: homeBox, players: screens.players.root, reports: screens.reports.root, history: screens.history.root, server: screens.server.root, activity: screens.activity.root };
+  const pick: Record<string, HTMLElement> = { home: homeBox, players: screens.players.root, reports: screens.reports.root, history: screens.history.root, server: screens.server.root, activity: screens.activity.root, give: screens.give.root };
   body.replaceChildren(pick[id] ?? homeBox);
   body.scrollTop = 0;
+  closePickers();
   if (id === 'players') screens.players.load();
+  if (id === 'give') screens.give.load();
   if (id === 'reports') screens.reports.load();
   if (id === 'history') screens.history.load();
   if (id === 'activity') void screens.activity.load();
@@ -342,6 +347,7 @@ on('menu-close', () => {
   document.body.classList.remove('menu-open');
   clearInterval(poll);
   cardBox.hidden = true;
+  closePickers();
   document.querySelectorAll('.sbx-veil').forEach((v) => v.remove());
 });
 

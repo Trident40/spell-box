@@ -1,6 +1,7 @@
 import { type SpellBoxPlayer, type SpellBoxServerApi } from '@spellbox/sdk';
 import { characterDetails, editLists, registerCharacterActions } from './character.js';
 import { formatDuration, parseDuration, type AdminConfig } from './config.js';
+import { registerMounts, type MountWorld } from './mounts.js';
 import type { ActionRecord, AdminStore, AuditRecord, ReportRecord } from './store.js';
 
 /*
@@ -34,6 +35,8 @@ export interface AdminWorld {
   setTimeScale(minutesPerSecond: number): boolean;
   /** Stop the server process (the host restarts it). */
   exit(): void;
+  /** Brooms and the game's other mounts. Left out (an older server), giving one says it can't. */
+  mounts?: MountWorld;
 }
 
 /** Who did it. `console` is the server console (and web logins made from it): it can do anything. */
@@ -70,7 +73,7 @@ export const PERMISSIONS: Record<string, string> = {
   'admin.ghost': 'Go invisible and god mode (yourself)',
   'admin.ids': 'Show session numbers over heads',
   'admin.money': 'Give, take and set money',
-  'admin.items': 'Give and take items',
+  'admin.items': 'Give and take items, brooms and mounts',
   'admin.jobs': 'Set any job at any grade (requirements skipped), remove jobs, duty and groups',
   'admin.character': "Change a character's name, birthdate, nationality and Witch/Wizard pick, and send them to character select",
   'admin.school': 'Change school records: year, house, student or graduate, O.W.L.s and N.E.W.T.s, house points, school roles',
@@ -157,7 +160,8 @@ export interface Admin {
 }
 
 export type StaffLists = ReturnType<typeof editLists> & {
-  items: { name: string; label: string }[];
+  items: { name: string; label: string; category: string }[];
+  mounts: { id: string; label: string; broom: boolean }[];
   jobs: { name: string; label: string; grades: { grade: number; label: string }[] }[];
 };
 
@@ -768,7 +772,9 @@ export function createAdmin(sb: SpellBoxServerApi, store: AdminStore, config: Ad
 
   // Everything that changes a character (school, spells, level, job, money, items, name) lives in
   // character.ts, and is logged there as an edit on the player's record too.
-  registerCharacterActions({ sb, store, action, needCharacter, record, label, yes, nope });
+  const { edited } = registerCharacterActions({ sb, store, action, needCharacter, record, label, yes, nope });
+  // Brooms and mounts live in the game's own inventory: mounts.ts gives them and puts them back at each login.
+  const mounts = registerMounts({ sb, world: world?.mounts, action, needCharacter, edited, label, yes, nope, warn: (m) => log.warn(m) });
 
   action('time', 'admin.world', (actor, input) => {
     const h = Number(input.hour), m = Number(input.minute ?? 0);
@@ -982,7 +988,7 @@ export function createAdmin(sb: SpellBoxServerApi, store: AdminStore, config: Ad
     return {
       live: live ?? null,
       connection: conn ? { ping: conn.ping, connectedAt: conn.connectedAt, discord: conn.discordName || conn.discordId || '', steam: conn.steamId, epic: conn.epicId, arcaneId: ids ? conn.arcaneId : '', ip: ids ? conn.ip : '', hardwareId: ids ? conn.hardwareId : '' } : null,
-      character: p ? characterDetails(sb, p) : null,
+      character: p ? { ...characterDetails(sb, p), mounts: world?.mounts ? mounts.of(p).map((id) => mounts.find(id)?.label ?? id) : null } : null,
       account: profile ? (ids ? profile : { ...profile, devices: [] }) : null,
       roles,
       history,
@@ -1007,7 +1013,11 @@ export function createAdmin(sb: SpellBoxServerApi, store: AdminStore, config: Ad
     lists(perms) {
       const has = new Set(perms);
       return {
-        items: has.has('admin.items') ? Object.entries(sb.items.all()).map(([name, d]) => ({ name, label: sb.i18n.label('en', `items.${name}`, d.label) })).sort((a, b) => a.label.localeCompare(b.label)) : [],
+        items: has.has('admin.items')
+          ? Object.entries(sb.items.all()).map(([name, d]) => ({ name, label: sb.i18n.label('en', `items.${name}`, d.label), category: d.gear ? (d.gear.slot === 'wand' ? 'wand' : 'clothing') : d.category ?? 'misc' }))
+            .sort((a, b) => a.label.localeCompare(b.label))
+          : [],
+        mounts: has.has('admin.items') ? mounts.all().map((m) => ({ id: m.id, label: m.label, broom: m.broom })) : [],
         jobs: has.has('admin.jobs') ? Object.entries(sb.jobs.all()).map(([name, d]) => ({ name, label: d.label, grades: Object.entries(d.grades ?? {}).map(([g, v]) => ({ grade: Number(g), label: (v as { label?: string }).label ?? g })) })) : [],
         ...editLists(sb, has),
       };

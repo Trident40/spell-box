@@ -95,6 +95,10 @@ export interface CharacterDetails {
   level: { level: number; xp: number; title: string; maxLevel: number } | null;
   /** Null when the server doesn't run sb-spells. */
   spells: string[] | null;
+  /** What's in their satchel, one line per kind of item. */
+  items?: { name: string; label: string; count: number }[];
+  /** The brooms and mounts staff gave them, by name. Null when this server's game can't hand them out. */
+  mounts?: string[] | null;
 }
 
 /** Jobs and groups with their grades, for the pickers. */
@@ -102,7 +106,10 @@ export interface Ranked { name: string; label: string; grades: { grade: number; 
 
 /** What the pickers on the player card are filled from. */
 export interface Lists {
-  items: { name: string; label: string }[];
+  /** Every item the server has, from every resource. `category` is the satchel's: food, potion, clothing, wand... */
+  items: { name: string; label: string; category?: string }[];
+  /** Every broom and mount the game knows. Empty when the game can't list them. */
+  mounts: { id: string; label: string; broom: boolean }[];
   jobs: Ranked[];
   gangs: Ranked[];
   subjects: { id: string; label: string }[];
