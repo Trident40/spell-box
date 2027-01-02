@@ -284,6 +284,42 @@ describe('core: listeners a stopped resource left behind', () => {
     assert.equal(bus.size, 2);
   });
 
+  it('drops a listener at once when the game says its resource has stopped', async () => {
+    const { Bus } = await import('../resources/sb-core/server/kernel/bus.js');
+    const said: string[] = [];
+    const log = { debug() {}, info: (m: string) => said.push(`INFO ${m}`), warn: (m: string) => said.push(`WARN ${m}`), error: (m: string) => said.push(`ERROR ${m}`), child: () => log };
+    const bus = new Bus(log as never);
+    let gone = 0;
+    bus.on('tick', () => { gone++; throw new Error('The function belongs to a resource that has stopped'); });
+    for (let i = 0; i < 5; i++) bus.emit('tick');
+    assert.equal(gone, 1, 'called once, never again');
+    assert.equal(bus.size, 0);
+    assert.deepEqual(said.map((l) => l.split(' ')[0]), ['INFO'], 'one quiet line, no error');
+  });
+
+  it('a resource takes its own timers and listeners back when it stops', async () => {
+    const world = await start();
+    const g = globalThis as { Events?: unknown };
+    const before = g.Events;
+    const stops: ((name: unknown) => void)[] = [];
+    g.Events = { on: (event: string, h: (name: unknown) => void) => { if (event === 'resourceStop') stops.push(h); } };
+    try {
+      // As the SDK hands it to a resource. Its name is the folder its code sits in: here, the SDK's own src.
+      const sb = withOwnDatabase({ ...world.sb });
+      let heard = 0;
+      sb.on('test:thing', () => { heard++; });
+      sb.every(3_600_000, () => {});
+      world.sb.emit('test:thing');
+      for (const h of stops) h('sb-someone-else');
+      world.sb.emit('test:thing');
+      assert.equal(heard, 2, 'another resource stopping changes nothing');
+      assert.equal(stops.length, 1, 'it listens for its own stop');
+      for (const h of stops) h('src');
+      world.sb.emit('test:thing');
+      assert.equal(heard, 2, 'its listener went with it');
+    } finally { g.Events = before; }
+  });
+
   it('takes its listener off the bus when a resource unsubscribes', async () => {
     const world = await start();
     const bus = (world.core as unknown as { api: { on: (e: string, h: () => void) => () => void } }).api;

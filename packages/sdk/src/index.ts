@@ -79,9 +79,44 @@ export function withOwnDatabase(api: SpellBoxServerApi): SpellBoxServerApi {
     { dialect: raw.dialect, execute: (...a) => raw.execute(...a), reserve: () => raw.reserve(), release: (c) => raw.release(c) },
     api.logger('sb-core:db'),
   );
-  const out: SpellBoxServerApi = { ...api, database: { ...own, execute: raw.execute, reserve: raw.reserve, release: raw.release } };
+  const out: SpellBoxServerApi = { ...api, database: { ...own, execute: raw.execute, reserve: raw.reserve, release: raw.release }, ...tidiedOnStop(api) };
   prepared.set(api, out);
   return out;
+}
+
+/** This resource's name: the folder its bundle (dist/server.js) sits in. Undefined where that can't be told. */
+function ownResourceName(): string | undefined {
+  // Not every script that pulls the SDK in has a __dirname (client scripts, pages), or types for it.
+  // @ts-ignore
+  const dir: string | undefined = typeof __dirname === 'string' ? __dirname : undefined;
+  if (!dir) return undefined;
+  const parts = dir.split(/[\\/]+/).filter(Boolean);
+  if (parts.at(-1) === 'dist') parts.pop();
+  return parts.at(-1);
+}
+
+/**
+ * `sb.every` and `sb.on` hand sb-core a function that lives in your resource. Stop or restart your
+ * resource on its own and sb-core would keep calling it ("The function belongs to a resource that
+ * has stopped") until it noticed. So the ones your resource adds are kept here and taken back off
+ * sb-core the moment your resource stops.
+ */
+function tidiedOnStop(api: SpellBoxServerApi): Pick<SpellBoxServerApi, 'every' | 'on'> {
+  const mine = new Set<() => void>();
+  const keep = (off: () => void) => {
+    const undo = () => { mine.delete(undo); try { off(); } catch { /* sb-core went first */ } };
+    mine.add(undo);
+    return undo;
+  };
+  const name = ownResourceName();
+  const events = (globalThis as { Events?: { on?: (event: string, handler: (name: unknown) => void) => void } }).Events;
+  if (name && typeof events?.on === 'function') {
+    try { events.on('resourceStop', (stopped) => { if (String(stopped) === name) for (const undo of [...mine]) undo(); }); } catch { /* no such event here */ }
+  }
+  return {
+    every: (ms, fn) => keep(api.every(ms, fn)),
+    on: ((event: string, handler: (...args: any[]) => void) => keep(api.on(event, handler))) as SpellBoxServerApi['on'],
+  };
 }
 
 /**

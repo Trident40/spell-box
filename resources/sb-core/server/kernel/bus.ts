@@ -55,6 +55,12 @@ export class Bus {
     for (const entry of [...set]) {
       const fail = (e: unknown) => {
         entry.failures++;
+        // The game says so itself when the listener's resource is gone: drop it now, quietly.
+        if (/resource that has stopped/i.test(String((e as Error)?.message ?? e))) {
+          set.delete(entry);
+          this.log.info(`dropped a listener for ${event} left behind by a resource that was stopped or restarted`);
+          return;
+        }
         if (entry.epoch < this.epoch && entry.failures >= DEAD_AFTER) {
           set.delete(entry);
           this.log.warn(`dropped a listener for ${event}: it failed ${entry.failures} times in a row since a resource stopped (${(e as Error)?.message ?? e}). `
