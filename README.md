@@ -42,6 +42,7 @@ Spell-Box is split up into pieces. There's a core that holds the important stuff
 | [`sb-jobs`](resources/sb-jobs) | Duty and wages, the Ministry job board, and bosses running their workplace. |
 | [`sb-gringotts`](resources/sb-gringotts) | The bank: deposits, withdrawals, transfers between vaults, statements. |
 | [`sb-owlpost`](resources/sb-owlpost) | Send letters from anywhere and post parcels at Owl Post Offices. |
+| [`sb-voicecast`](resources/sb-voicecast) | Say the incantation into voice chat and your wand casts it. Optional, and each player switches it on for themselves. |
 | [`sb-mirrors`](resources/sb-mirrors) | Exchange names, send lines offline and take written calls through a two-way mirror. |
 | [`sb-ministry`](resources/sb-ministry) | Issue and check Apparition and broom licences and trade permits. |
 | [`sb-creatures`](resources/sb-creatures) | Creature pens to feed, groom and calm, wild creatures to tame with a W/A/S/D key game, and stops for keeper rounds. |

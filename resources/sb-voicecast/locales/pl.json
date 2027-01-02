@@ -1,0 +1,18 @@
+{
+  "voicecast.title": "Zaklęcia głosem",
+  "voicecast.about": "Wypowiedz formułę, a różdżka rzuci zaklęcie",
+  "voicecast.key": "Zaklęcia głosem",
+  "voicecast.help": "Włącz lub wyłącz zaklęcia głosem: /voicecast [on|off]",
+  "voicecast.on": "Twoja różdżka słucha. Wypowiedz formułę, aby rzucić zaklęcie.",
+  "voicecast.on.hold": "Zaklęcia głosem są włączone. Przytrzymaj klawisz i wypowiedz formułę.",
+  "voicecast.off": "Twoja różdżka przestała słuchać.",
+  "voicecast.disabled": "Zaklęcia głosem są wyłączone na tym serwerze.",
+  "voicecast.unavailable": "Twoja różdżka cię nie słyszy. Zaklęcia głosem wymagają włączonego czatu głosowego, mikrofonu i modelu mowy gry.",
+  "voicecast.hud.listening": "Różdżka słucha",
+  "voicecast.hud.waiting": "Różdżka cię nie słyszy",
+  "voicecast.no.unknown": "Nie znasz jeszcze tego zaklęcia.",
+  "voicecast.no.blocked": "Tego zaklęcia nie można tu rzucić głosem.",
+  "voicecast.no.bound": "Nie możesz teraz rzucać zaklęć.",
+  "voicecast.no.wounded": "Masz zbyt ciężkie rany, by rzucać zaklęcia.",
+  "voicecast.no.refused": "Zaklęcie nie chce wyjść."
+}

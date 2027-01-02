@@ -1,0 +1,18 @@
+{
+  "voicecast.title": "Spreuken met je stem",
+  "voicecast.about": "Zeg de spreuk en je toverstok voert hem uit",
+  "voicecast.key": "Spreuken met je stem",
+  "voicecast.help": "Zet spreuken met je stem aan of uit: /voicecast [on|off]",
+  "voicecast.on": "Je toverstok luistert. Zeg een spreuk om hem uit te voeren.",
+  "voicecast.on.hold": "Spreuken met je stem staan aan. Houd de toets ingedrukt en zeg een spreuk.",
+  "voicecast.off": "Je toverstok luistert niet meer.",
+  "voicecast.disabled": "Spreuken met je stem staan uit op deze server.",
+  "voicecast.unavailable": "Je toverstok kan je niet horen. Hiervoor moet de voicechat aanstaan en heb je een microfoon en het spraakmodel van het spel nodig.",
+  "voicecast.hud.listening": "Toverstok luistert",
+  "voicecast.hud.waiting": "Toverstok hoort je niet",
+  "voicecast.no.unknown": "Die spreuk heb je nog niet geleerd.",
+  "voicecast.no.blocked": "Die spreuk kan hier niet met je stem worden uitgevoerd.",
+  "voicecast.no.bound": "Je kunt nu niet toveren.",
+  "voicecast.no.wounded": "Je bent te zwaar gewond om te toveren.",
+  "voicecast.no.refused": "De spreuk wil niet lukken."
+}

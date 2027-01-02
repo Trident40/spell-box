@@ -168,6 +168,7 @@ export function register(sb: SpellBoxServerApi, options: SpellsOptions): SpellBo
       return true;
     },
     open,
+    locked: () => config.lockSpells,
     revoke(p, spell) {
       const known = list(p);
       if (!known.includes(spell)) return false;

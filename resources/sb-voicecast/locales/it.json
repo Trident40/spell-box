@@ -1,0 +1,18 @@
+{
+  "voicecast.title": "Incantesimi a voce",
+  "voicecast.about": "Pronuncia la formula e la tua bacchetta la lancia",
+  "voicecast.key": "Incantesimi a voce",
+  "voicecast.help": "Attiva o disattiva gli incantesimi a voce: /voicecast [on|off]",
+  "voicecast.on": "La tua bacchetta è in ascolto. Pronuncia una formula per lanciarla.",
+  "voicecast.on.hold": "Gli incantesimi a voce sono attivi. Tieni premuto il tasto e pronuncia una formula.",
+  "voicecast.off": "La tua bacchetta ha smesso di ascoltare.",
+  "voicecast.disabled": "Gli incantesimi a voce sono disattivati su questo server.",
+  "voicecast.unavailable": "La tua bacchetta non ti sente. Gli incantesimi a voce richiedono la chat vocale attiva, un microfono e il modello vocale del gioco.",
+  "voicecast.hud.listening": "Bacchetta in ascolto",
+  "voicecast.hud.waiting": "La bacchetta non ti sente",
+  "voicecast.no.unknown": "Non hai ancora imparato quell'incantesimo.",
+  "voicecast.no.blocked": "Quell'incantesimo non si può lanciare a voce qui.",
+  "voicecast.no.bound": "In questo momento non puoi lanciare incantesimi.",
+  "voicecast.no.wounded": "Sei ferito troppo gravemente per lanciare incantesimi.",
+  "voicecast.no.refused": "L'incantesimo non vuole riuscire."
+}

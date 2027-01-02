@@ -1,0 +1,18 @@
+{
+  "voicecast.title": "Hangvarázslás",
+  "voicecast.about": "Mondd ki a varázsigét, és a pálcád elvégzi",
+  "voicecast.key": "Hangvarázslás",
+  "voicecast.help": "Hangvarázslás be- vagy kikapcsolása: /voicecast [on|off]",
+  "voicecast.on": "A pálcád figyel. Mondj ki egy varázsigét a varázsláshoz.",
+  "voicecast.on.hold": "A hangvarázslás be van kapcsolva. Tartsd lenyomva a gombot, és mondj ki egy varázsigét.",
+  "voicecast.off": "A pálcád már nem figyel.",
+  "voicecast.disabled": "A hangvarázslás ki van kapcsolva ezen a szerveren.",
+  "voicecast.unavailable": "A pálcád nem hall téged. A hangvarázsláshoz bekapcsolt hangcsevegés, mikrofon és a játék beszédmodellje kell.",
+  "voicecast.hud.listening": "A pálca figyel",
+  "voicecast.hud.waiting": "A pálca nem hall téged",
+  "voicecast.no.unknown": "Ezt a varázslatot még nem tanultad meg.",
+  "voicecast.no.blocked": "Ezt a varázslatot itt nem lehet hanggal elvégezni.",
+  "voicecast.no.bound": "Most nem tudsz varázsolni.",
+  "voicecast.no.wounded": "Túl súlyosan megsérültél a varázsláshoz.",
+  "voicecast.no.refused": "A varázslat nem akar sikerülni."
+}

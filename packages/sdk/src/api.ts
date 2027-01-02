@@ -154,6 +154,10 @@ export interface SpellBoxEvents {
   'player:spellLearned': [player: SpellBoxPlayer, spell: string];
   /** sb-spells */
   'player:spellForgotten': [player: SpellBoxPlayer, spell: string];
+  /** sb-voicecast: they said an incantation and the server let the cast through. `spell` is the name their spellbook uses. */
+  'player:voiceCast': [player: SpellBoxPlayer, spell: string];
+  /** sb-voicecast: they switched voice casting on or off for themselves. */
+  'player:voiceCastToggled': [player: SpellBoxPlayer, on: boolean];
   /** sb-leveling: XP landed (active time, or a resource's addXp). `amount` is after multipliers. */
   'player:xpGained': [player: SpellBoxPlayer, amount: number, reason: string, total: number];
   /** sb-leveling: the level went up (or down, when staff set it). Fired once per change, not once per level crossed. */
@@ -726,6 +730,28 @@ export interface SpellBoxSpellsApi {
   revoke(player: SpellBoxPlayer, spell: string): boolean;
   /** Opens the spellbook on their screen, the same as /spells or the spellbook key. */
   open(player: SpellBoxPlayer): void;
+  /** Whether unlearned spells are locked (`lockSpells` in spells.json). False: everyone can cast everything. */
+  locked(): boolean;
+}
+
+/* =====================================================================================
+ * sb-voicecast (server)
+ * ===================================================================================== */
+
+/**
+ * A rule of your own for spoken casts. Return false to refuse with the stock message, or a line of
+ * text to refuse and show that instead. Anything else lets the cast through.
+ */
+export type VoiceCastCheck = (player: SpellBoxPlayer, spell: string) => boolean | string | void | Promise<boolean | string | void>;
+
+/** What `getVoiceCast()` returns: the `voicecast` export of sb-voicecast. */
+export interface SpellBoxVoiceCastApi {
+  /** Whether this player's wand is listening for incantations: the server's switch and their own. */
+  isOn(player: SpellBoxPlayer): boolean;
+  /** Switches it on or off for them, without the toast /voicecast shows. */
+  setOn(player: SpellBoxPlayer, on: boolean): void;
+  /** Adds a rule every spoken cast has to pass: no magic in the Great Hall, a duel that allows three spells. */
+  canCast(check: VoiceCastCheck): void;
 }
 
 /* =====================================================================================

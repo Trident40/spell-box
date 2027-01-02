@@ -22,6 +22,9 @@ test('expansion archive mirrors only the staged resource and is reproducible', a
   const dir = path.join(root, 'resources/sb-creatures');
   const fixture = ['package.json', 'dist/server.js', 'dist/client.js', 'dist/ui/index.html', 'images/é.png'];
   fs.mkdirSync(path.join(root, 'resources/sb-core'), { recursive: true });
+  // Every other expansion is packaged alongside: a bare folder is enough for those.
+  fs.mkdirSync(path.join(root, 'resources/sb-voicecast'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'resources/sb-voicecast/package.json'), '{}');
   fs.mkdirSync(path.join(root, 'expansions'));
   fs.writeFileSync(path.join(root, 'expansions/old.zip'), '');
   for (const file of fixture) {
@@ -30,7 +33,7 @@ test('expansion archive mirrors only the staged resource and is reproducible', a
   }
   const pack = () => {
     packageExpansions(root, '0.2.38');
-    assert.deepEqual(fs.readdirSync(path.join(root, 'expansions')), ['sb-creatures-0.2.38.zip']);
+    assert.deepEqual(fs.readdirSync(path.join(root, 'expansions')).sort(), ['sb-creatures-0.2.38.zip', 'sb-voicecast-0.2.38.zip']);
     return fs.readFileSync(path.join(root, 'expansions/sb-creatures-0.2.38.zip'));
   };
   const zip = pack();

@@ -1,0 +1,18 @@
+{
+  "voicecast.title": "Stemmetrolldom",
+  "voicecast.about": "Si trylleformelen, så kaster tryllestaven den",
+  "voicecast.key": "Stemmetrolldom",
+  "voicecast.help": "Slå stemmetrolldom på eller av: /voicecast [on|off]",
+  "voicecast.on": "Tryllestaven din lytter. Si en trylleformel for å kaste den.",
+  "voicecast.on.hold": "Stemmetrolldom er på. Hold inne tasten og si en trylleformel.",
+  "voicecast.off": "Tryllestaven din har sluttet å lytte.",
+  "voicecast.disabled": "Stemmetrolldom er slått av på denne serveren.",
+  "voicecast.unavailable": "Tryllestaven kan ikke høre deg. Stemmetrolldom krever at talechat er på, en mikrofon og spillets talemodell.",
+  "voicecast.hud.listening": "Tryllestaven lytter",
+  "voicecast.hud.waiting": "Tryllestaven hører deg ikke",
+  "voicecast.no.unknown": "Du har ikke lært den trylleformelen ennå.",
+  "voicecast.no.blocked": "Den trylleformelen kan ikke kastes med stemmen her.",
+  "voicecast.no.bound": "Du kan ikke trylle akkurat nå.",
+  "voicecast.no.wounded": "Du er for hardt skadet til å trylle.",
+  "voicecast.no.refused": "Trylleformelen vil ikke komme."
+}
