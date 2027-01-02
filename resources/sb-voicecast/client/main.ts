@@ -122,7 +122,14 @@ async function heard(id: unknown) {
 }
 
 if (typeof Events !== 'undefined') {
-  safe('listen for incantations', () => Events.on('incantation', (e) => { void heard(e?.id); }), undefined);
+  // The game hands the event over as an object, or as the same thing in a JSON string.
+  safe('listen for incantations', () => Events.on('incantation', (e: unknown) => {
+    let word: unknown = e;
+    if (typeof word === 'string') { try { word = JSON.parse(word); } catch { word = { id: word }; } }
+    const id = (word as { id?: unknown } | null)?.id;
+    if (typeof id !== 'string') debug(`the game reported a word we couldn't read: ${safe('show', () => JSON.stringify(e), '?')}`);
+    void heard(id);
+  }), undefined);
 }
 
 /* ---------------- the key ---------------- */

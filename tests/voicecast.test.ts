@@ -189,6 +189,13 @@ describe('voice casting: the client', () => {
     assert.equal(c.fizzles(), 0);
   });
 
+  it('reads the word whether the game sends an object or a JSON string', async () => {
+    const c = await client({ spells: null, blocked: [] });
+    (c.game as any).fire('incantation', null, JSON.stringify({ id: 'Lumos' }));
+    await c.game.advance(50);
+    assert.deepEqual(c.casts, ['Lumos']);
+  });
+
   it('fizzles when the server says no, and never casts', async () => {
     const c = await client({ spells: null, blocked: [] }, () => ({ ok: false, reason: 'unknown' }));
     await c.hear('Stupefy');
