@@ -1,4 +1,5 @@
 {
+  "spells.learnedMany": "Je hebt {count} spreuken geleerd!",
   "spells.learned": "Je hebt {spell} geleerd!",
   "spells.known": "Je kent: {spells}",
   "spells.none": "Je kent nog geen spreuken. Ga naar de les!",
@@ -28,6 +29,6 @@
   "spells.book.keys.filter": "filter",
   "spells.book.keys.search": "zoeken",
   "spells.book.keys.close": "sluiten",
-  "spells.usage.teachspell": "Gebruik: /teachspell <id> <spell>, <id> is het sessienummer uit /id",
+  "spells.usage.teachspell": "Gebruik: /teachspell <id> <spell|all>, <id> is het sessienummer uit /id",
   "spells.usage.forgetspell": "Gebruik: /forgetspell <id> <spell>, <id> is het sessienummer uit /id"
 }

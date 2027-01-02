@@ -1,4 +1,5 @@
 {
+  "spells.learnedMany": "Tu as appris {count} sorts !",
   "spells.learned": "Tu as appris {spell} !",
   "spells.known": "Tu connais : {spells}",
   "spells.none": "Tu ne connais encore aucun sort. Va en cours !",
@@ -28,6 +29,6 @@
   "spells.book.keys.filter": "filtre",
   "spells.book.keys.search": "chercher",
   "spells.book.keys.close": "fermer",
-  "spells.usage.teachspell": "Utilisation: /teachspell <id> <spell>, <id> est le numéro de session indiqué par /id",
+  "spells.usage.teachspell": "Utilisation: /teachspell <id> <spell|all>, <id> est le numéro de session indiqué par /id",
   "spells.usage.forgetspell": "Utilisation: /forgetspell <id> <spell>, <id> est le numéro de session indiqué par /id"
 }
